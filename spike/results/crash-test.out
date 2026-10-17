@@ -1,0 +1,35 @@
+########## PROCESS 1: crash right after the implementer marks its 2nd defect fixed
+./crash_test.sh: line 19: 44223 Killed: 9               SPIKE_OWN_GROUP=1 SPIKE_KILL_AT=mark_fixed:2 python3 -u loop.py seeded $W > $W-p1.log 2>&1
+process 1 exit code: 137 (137 = killed by SIGKILL)
+scheduler process 44223 started (seeded)
+step 1: task T-1 is `in_review`
+  [review] codex: ok in 43s, 191,591 in / 833 out tokens, onto calls: get_task, report_defect, report_defect, report_defect, report_defect, finish_review
+step 2: task T-1 is `rework`
+  task status: rework | declared done but not committed: False
+  defects: D-1=fixed, D-2=fixed, D-3=open, D-4=open
+  uncommitted files in the implementer's worktree:  M pager.py  M test_pager.py 
+  leftover processes: 0
+
+########## PROCESS 2: resume; crash right after the implementer declares its work done
+./crash_test.sh: line 23: 44588 Killed: 9               SPIKE_OWN_GROUP=1 SPIKE_KILL_AT=submit_change:1 python3 -u loop.py resume $W > $W-p2.log 2>&1
+process 2 exit code: 137
+scheduler process 44588 started (resume)
+resuming T-1: found it `rework` in the store
+step 1: task T-1 is `rework`
+  task status: rework | declared done but not committed: True
+  defects: D-1=fixed, D-2=fixed, D-3=fixed, D-4=fixed
+  uncommitted files in the implementer's worktree:  M pager.py  M test_pager.py 
+  leftover processes: 0
+
+########## PROCESS 3: resume, no more crashes
+process 3 exit code: 0
+scheduler process 44647 started (resume)
+resuming T-1: found it `rework` in the store
+step 1: task T-1 is `rework`
+  recovered a change that was submitted but never committed
+step 2: task T-1 is `in_review`
+  [review] codex: ok in 42s, 168,752 in / 699 out tokens, onto calls: get_task, verify_fix, verify_fix, verify_fix, verify_fix, finish_review
+step 3: task T-1 is `accepted`
+step 4: task T-1 is `merged`
+  final status: merged | review rounds: 2 | defects filed: 4 | refused actions: 0 | decisions raised for a human: 0
+  tests on main after merge: pass (OK)

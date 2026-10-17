@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+spike/runs/
+.idea/
+.DS_Store
+.freehands/
+*.egg-info/
