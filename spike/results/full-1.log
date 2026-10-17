@@ -1,0 +1,4 @@
+step 0: human requirement goes to the planner
+  [plan] agy: ok in 8s, 11,606 in / 249 out tokens, onto calls: none
+planner created no task; stopping
+exit=1
