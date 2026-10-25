@@ -1,0 +1,70 @@
+# FreeHands
+
+让多个现成的编码 Agent 通过一份共享的、带规则的结构化状态协作完成"规划 → 实现 → 验收 → 返工"。人只在几个固定的点介入：提需求、确认计划、回答待决事项。
+
+设计见 [docs/design.md](docs/design.md)，可行性原型和实测日志见 [spike/](spike/)。
+
+## 环境
+
+- Python 3.12，只用标准库
+- 真实运行需要本机装有并登录 `codex`、`agy`（Antigravity CLI）和 DeepSeek Harness 桌面应用。dsh 命令行的路径可以用 `FREEHANDS_DSH` 指定
+- 测试只用不调模型的假 harness，不花 token
+
+## 用法
+
+```bash
+python3 -m freehands init --repo /path/to/your/repo        # 不给 --repo 就新建一个空仓库
+python3 -m freehands submit "我需要一个分页工具模块 pager.py……"
+python3 -m freehands run                                    # 规划者拆计划，然后退出码 3：等人确认
+python3 -m freehands plan R-1                               # 看计划
+python3 -m freehands approve R-1 --add "人追加的检查项"      # 或 replan R-1 --note "为什么重做"
+python3 -m freehands run                                    # 实现 → 验收 → 返工 → 合并 → 交付报告
+python3 -m freehands status
+python3 -m freehands log                                    # 存储上的每一次动作，包括被拒绝的
+```
+
+`run` 的退出码：0 表示全部交付或终止；3 表示有事等人（确认计划或回答待决事项，屏幕上会打印要执行的命令）；1 表示出错。
+
+状态全部存在 `--home` 目录里（默认 `./.freehands`，也可以用 `FREEHANDS_HOME` 指定），包括存储、两个工作区和每个会话的原始日志。调度器随时可以被杀掉，重新运行 `run` 就会接着跑。
+
+每个角色用哪个 harness 是配置项，默认规划者 `agy`、实现者 `dsh`、验收者 `codex`：
+
+```bash
+python3 -m freehands config harness.implementer "acp:dsh acp"   # 让 dsh 也走 ACP
+python3 -m freehands config timeout 1200                         # 单个会话的超时秒数
+```
+
+## 代码结构
+
+| 路径 | 内容 |
+|---|---|
+| `freehands/store.py` | 本体存储：对象、状态机、所有规则、会话令牌、操作日志 |
+| `freehands/tools.py` | 每个角色和用途能看到的工具 |
+| `freehands/mcp_server.py` | 把存储的动作暴露成 MCP 工具，身份只来自会话令牌 |
+| `freehands/scheduler.py` | 读状态、做一件事的调度循环 |
+| `freehands/gitops.py` | 幂等的 git 操作：每个任务一个分支、只提交任务的文件、提交号防重复 |
+| `freehands/adapters/` | codex、dsh、ACP（agy）适配器，以及不调模型的假 harness |
+| `freehands/prompts.py` | 给模型的固定提示词，不含任何任务内容 |
+| `freehands/cli.py` | 命令行：人的输入原样写库的唯一入口 |
+| `tests/` | 规则测试、会话与工具面测试、全流程测试、崩溃恢复测试 |
+
+## 测试
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+452 个测试，约 4 分钟，全部用不调模型的假 harness（`freehands/adapters/fake.py` + `tests/scenarios.py`），不花 token。
+
+| 文件 | 覆盖 |
+|---|---|
+| `tests/test_rules.py` | 设计 5.6 每一条前提、5.7 每一格权限、自动规则、待决事项的每种效果 |
+| `tests/test_sessions.py` | 会话令牌、无进展计数、MCP 工具面、残留进程清理 |
+| `tests/test_flow.py` | 从需求到交付的全流程：重做计划、先问再拆、异议、轮次上限、合并受阻、多需求 |
+| `tests/test_recovery.py` | 在确定时刻强杀调度器后恢复 |
+| `tests/test_fixes.py` | 三轮对抗审查发现的问题的回归测试，含 ACP 审批策略 |
+| `tests/test_session_end_headless.py` | 会话按目标结束（命令行类 harness）：等后台任务、续接提醒、进程家谱、超时、中断 |
+| `tests/test_session_end_acp.py` | 会话按目标结束（ACP）：等 agent 安静、自己接着说、退出、常驻助手进程 |
+| `tests/test_session_end_goals.py` | 每种用途的目标判定，以及"先回复、等后台、再回复"的完整链路 |
+
+正式版还没有用真实的 codex / agy / dsh 跑过，第一次真机运行前建议先跑 `spike/probe/` 里的接入探测。
