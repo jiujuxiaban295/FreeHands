@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FreeHands</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail" aria-label="需求">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"></span>
+        <span class="word">FreeHands</span>
+      </div>
+      <button type="button" class="new-req" id="new-req">新需求</button>
+      <nav id="list" class="list"></nav>
+      <p class="rail-foot" id="rail-foot"></p>
+    </aside>
+
+    <main class="thread" id="thread">
+      <header class="thread-head" id="head"></header>
+      <div class="scroller" id="scroller">
+        <ol class="items" id="items" aria-live="polite"></ol>
+      </div>
+      <form class="composer" id="composer" autocomplete="off"></form>
+    </main>
+  </div>
+</body>
+</html>

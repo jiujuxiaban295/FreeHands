@@ -38,8 +38,13 @@ TOOLS = {
         "so each must be a single observable behaviour. `files` are the repository paths this task owns (a path "
         "ending in `/` owns a directory). A person reviews the plan before any work starts.",
         {"title": STR, "spec": STR, "files": {"type": "array", "items": STR, "minItems": 1},
-         "checks": {"type": "array", "items": STR, "minItems": 2}},
-        ("title", "spec", "files", "checks")),
+         "checks": {"type": "array", "items": STR, "minItems": 2},
+         "summary": {**STR, "description": "The plan explained to the person, who approves it from this text, not "
+                                           "from the spec: in the language of their requirement, short sentences, "
+                                           "Markdown, no ids, no code. What will be built; the decisions you made "
+                                           "that they did not state; anything that goes beyond what they asked for, "
+                                           "so they can strike it out."}},
+        ("title", "spec", "files", "checks", "summary")),
     "submit_change": tool(
         "submit_change",
         "Declare your work finished. The system commits the task's files and sends them to review. Refused while "
@@ -91,7 +96,8 @@ TOOLS = {
     "escalate": tool(
         "escalate",
         "Ask a person to decide. Use it only when the work cannot go on without a decision that is not yours. The "
-        "work stops until they answer. Do not offer stopping the requirement as an option: the system always adds it. "
+        "work stops until they answer. Write the question and the options for someone who has not seen the code: "
+        "in the language of their requirement, plain words, no ids like T-1 or C-3, no code unless it is the point. Do not offer stopping the requirement as an option: the system always adds it. "
         "When the planner hands a round ruling to a person, the system also adds 'two more rounds' and 'accept as "
         "is', so offer only other options (or none).",
         {"question": STR, "options": {"type": "array", "items": STR}}, ("question", "options")),

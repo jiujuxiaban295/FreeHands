@@ -1015,7 +1015,7 @@ class RoundCap(StoreCase):
         self.assertEqual((d["id"], d["raised_by"]), (asked["decision_id"], "agy"))
         # The choices of a round ruling are fixed: a planner's own option could only resume, which would
         # look like a choice while doing nothing.
-        self.assertEqual(d["options"], ["再给两轮", "按现状通过，放行所有未关闭的缺陷", ABORT_OPTION])
+        self.assertEqual(d["options"], ["再给两轮", "按现状交付，剩下的问题先不管", ABORT_OPTION])
         self.assertEqual(self.effects(d["id"]), ["extend", "accept", "abort"])
         self.answer(d["id"], 0, note="继续，但别再加新要求")
         task = self.s.task(tid)
@@ -1120,9 +1120,9 @@ class Decisions(StoreCase):
         task = self.s.task(tid)
         self.assertEqual((task["status"], task["resume_status"]), ("escalated", "in_review"))
         d = self.decision(rid)
-        self.assertEqual((d["task_id"], d["raised_by"]), (tid, "codex"))
-        self.assertIn(did, d["question"])
-        self.assertIn(f"still [] #{MAX_FAILED_FIXES - 1}", d["question"])
+        self.assertEqual((d["task_id"], d["raised_by"]), (tid, "system"))  # raised by the rule, not the reviewer
+        self.assertIn(did, d["detail"])  # the id is for the person's details; the question names the requirement
+        self.assertIn(f"still [] #{MAX_FAILED_FIXES - 1}", d["detail"])
         self.assertEqual(self.effects(d["id"]), [f"retry:{did}", f"waive:{did}", "abort"])
         self.assertEqual(d["options"].count(ABORT_OPTION), 1)
         self.assertEqual(self.s.defects(tid)[0]["failed_fixes"], MAX_FAILED_FIXES)
@@ -1526,7 +1526,8 @@ class Sessions(StoreCase):
         self.assertEqual((d["task_id"], d["raised_by"]), (tid, "system"))
         self.assertNotIn("I looked around", d["question"], "an agent's words never reach a question")
         last = self.s.sessions(rid)[-1]
-        self.assertEqual(d["question"], f"连续 {MAX_STALLS} 个会话没有推动状态（最后一个：codex / review，会话 #{last['n']}）。")
+        self.assertEqual(d["question"], f"连续 {MAX_STALLS} 次尝试都没有任何进展，可能卡住了。要再试一次吗？")
+        self.assertEqual(d["detail"], f"最后一次：codex / review，会话 #{last['n']}")
         self.assertEqual(self.effects(d["id"]), ["resume", "abort"])
         self.assertEqual(self.s.task(tid)["status"], "escalated")
         self.choose(rid, "resume")

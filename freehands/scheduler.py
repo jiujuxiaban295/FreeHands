@@ -185,8 +185,8 @@ class Scheduler:
             task = self.store.current_task(rid)
             tid = task["id"] if task and task["status"] not in ("merged", "aborted", "void") else None
             self.store.act(*SYS, "escalate", requirement_id=rid, task_id=tid,
-                           question=f"git 操作失败：{summary}。详情见 `freehands status`。",
-                           options=["我已经处理好了，重试"], detail=detail)
+                           question="提交或合并代码时 git 出了问题，需要你看一下仓库。处理好之后选第一项重试。",
+                           options=["我已经处理好了，重试"], detail=f"{summary}\n{detail}".strip())
             return "continue"
 
     def _step(self, rid: str, n: int) -> str:

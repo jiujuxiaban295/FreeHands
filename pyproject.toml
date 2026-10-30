@@ -14,4 +14,7 @@ dependencies = []
 freehands = "freehands.cli:main"
 
 [tool.setuptools]
-packages = ["freehands", "freehands.adapters"]
+packages = ["freehands", "freehands.adapters", "freehands.web"]
+
+[tool.setuptools.package-data]
+"freehands.web" = ["static/*"]

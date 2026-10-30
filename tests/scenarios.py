@@ -42,12 +42,15 @@ def plan(agent) -> str:
     if m == "ask" and not req["human_answers"]:
         agent.call("escalate", question="非法参数时抛 ValueError 还是 TypeError？", options=["ValueError", "TypeError"])
         return "asked"
-    checks = ["paginate returns the items of 1-based page `page`, `size` per page.",
-              "paginate raises ValueError when page < 1 or size < 1."]
+    checks = ["按页码取出这一页的内容，页码从 1 开始，每页条数由调用方给定。",
+              "页码或每页条数小于 1 时抛出 ValueError，而不是返回空列表。"]
     if req["plans"]:  # an earlier plan was sent back: answer the person's note
         checks.append("Revised after: " + req["human_notes"][-1]["text"])
-    result = agent.call("create_task", title="paginate", spec="Write paginate() in pager.py with tests.",
-                        files=["pager.py", "test_pager.py"], checks=checks)
+    result = agent.call("create_task", title="分页函数 paginate", spec="Write paginate() in pager.py with tests.",
+                        files=["pager.py", "test_pager.py"], checks=checks,
+                        summary="我会在 pager.py 里写一个分页函数：给它一个列表、页码和每页条数，它返回这一页的内容，"
+                                "页码从 1 开始。页码或每页条数不合法时直接报错，不会悄悄返回空结果。"
+                                "另外会附上单元测试。我没有加你没提到的功能，比如总页数计算。")
     return result["task_id"]
 
 
@@ -106,8 +109,7 @@ def reviewer(agent) -> str:
     for d in task["defects"]:
         if d["status"] == "fixed":
             agent.call("verify_fix", defect_id=d["id"], passed="raise ValueError" in code, note="checked")
-    checks = {c["text"][:20]: c["id"] for c in task["acceptance_checks"]}
-    error_check = next(cid for text, cid in checks.items() if "raises" in text)
+    error_check = next(c["id"] for c in task["acceptance_checks"] if "ValueError" in c["text"])
     if m == "approve":
         pass
     elif "raise ValueError" not in code and not any(d["status"] == "open" for d in agent.call("get_task")["defects"]):

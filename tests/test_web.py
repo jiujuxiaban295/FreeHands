@@ -1,0 +1,260 @@
+"""The web page's server: the conversation rebuilt from the store, what the person can do at each
+point, and that only this page, on this machine, can write to the store. Fake harness only."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+from http.server import ThreadingHTTPServer
+
+from freehands import cli
+from freehands.scheduler import Paths
+from freehands.store import Store
+from freehands.web import server, timeline
+
+FAKE = {role: f"fake:tests.scenarios:{role}" for role in ("planner", "implementer", "reviewer")}
+REQ = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开始，参数不合法时要报错。\n第二行原样保留。"
+
+
+class WebCase(unittest.TestCase):
+    modes: dict = {}
+
+    def setUp(self):
+        self.saved = {k: os.environ.get(k) for k in ("FH_PLAN_MODE", "FH_IMPL_MODE", "FH_REVIEW_MODE", "FH_RULING_MODE")}
+        for k in self.saved:
+            os.environ.pop(k, None)
+        os.environ.update(self.modes)
+        self.tmp = tempfile.mkdtemp(prefix="fh-web-")
+        self.home = os.path.join(self.tmp, "home")
+        self.assertEqual(cli.main(["--home", self.home, "init", "--planner", FAKE["planner"],
+                                   "--implementer", FAKE["implementer"], "--reviewer", FAKE["reviewer"]]), 0)
+        self.paths = Paths(self.home)
+        self.runner = server.Runner(self.paths)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(self.paths, self.runner))
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.wait_idle()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        for k, v in self.saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # --- helpers ---------------------------------------------------------------------------
+
+    def request(self, method, path, body=None, headers=None, host=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        hdrs = {"Host": host or f"127.0.0.1:{self.port}"}
+        if body is not None:
+            hdrs.update({"Content-Type": "application/json", "X-FreeHands": "1"})
+        hdrs.update(headers or {})
+        conn.request(method, path, body=None if body is None else json.dumps(body), headers=hdrs)
+        resp = conn.getresponse()
+        raw = resp.read()
+        conn.close()
+        try:
+            return resp.status, json.loads(raw)
+        except ValueError:
+            return resp.status, raw.decode()
+
+    def post(self, path, body):
+        return self.request("POST", path, body)
+
+    def wait_idle(self, timeout=60):
+        end = time.time() + timeout
+        while self.runner.running and time.time() < end:
+            time.sleep(0.1)
+        self.assertFalse(self.runner.running, "the scheduler thread did not finish")
+
+    def detail(self, rid="R-1"):
+        status, data = self.request("GET", f"/api/requirements/{rid}")
+        self.assertEqual(status, 200, data)
+        return data
+
+    def kinds(self, rid="R-1"):
+        return [i["kind"] for i in self.detail(rid)["items"]]
+
+    def log(self, rid="R-1"):
+        status, data = self.request("GET", f"/api/requirements/{rid}?log=1")
+        self.assertEqual(status, 200, data)
+        return data["log"]
+
+
+class PageAndGuards(WebCase):
+    def test_the_page_and_its_files_are_served(self):
+        status, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("/static/app.js", body)
+        for name in ("app.js", "app.css"):
+            self.assertEqual(self.request("GET", f"/static/{name}")[0], 200)
+
+    def test_files_outside_the_static_folder_are_not_served(self):
+        for path in ("/static/../server.py", "/static/..%2fserver.py", "/static/../../store.py"):
+            self.assertEqual(self.request("GET", path)[0], 404, path)
+
+    def test_a_post_without_the_page_header_is_refused(self):
+        status, _ = self.request("POST", "/api/requirements", body={"text": "x"}, headers={"X-FreeHands": ""})
+        self.assertEqual(status, 403)
+        self.assertEqual(Store(self.paths.db).requirements(), [], "nothing was written")
+
+    def test_a_request_for_another_host_name_is_refused(self):
+        # A page on another site that resolves its own name to 127.0.0.1 (DNS rebinding) sends its own Host.
+        self.assertEqual(self.request("GET", "/api/requirements", host="evil.example:8765")[0], 403)
+        self.assertEqual(self.request("POST", "/api/requirements", body={"text": "x"}, host="evil.example")[0], 403)
+
+    def test_a_refusal_comes_back_as_409_with_the_rule(self):
+        status, data = self.post("/api/requirements", {"text": "   "})
+        self.assertEqual(status, 409)
+        self.assertIn("needs some text", data["error"])
+
+    def test_a_non_object_body_is_a_bad_request(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("POST", "/api/requirements", body="[1]", headers={
+            "Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json", "X-FreeHands": "1"})
+        self.assertEqual(conn.getresponse().status, 400)
+        conn.close()
+
+    def test_unknown_requirement_is_404(self):
+        self.assertEqual(self.request("GET", "/api/requirements/R-9")[0], 404)
+
+
+class Conversation(WebCase):
+    def test_the_whole_conversation_from_requirement_to_report(self):
+        status, data = self.post("/api/requirements", {"text": REQ})
+        self.assertEqual(status, 200, data)
+        self.wait_idle()
+        d = self.detail()
+        self.assertEqual(d["composer"], {"mode": "approve", "task": "T-1"})
+        first = d["items"][0]
+        self.assertEqual((first["kind"], first["who"], first["text"]), ("requirement", "human", REQ),
+                         "the person's words come back exactly as typed")
+        self.assertIn("plan", self.kinds())
+
+        self.assertEqual(self.post("/api/requirements/R-1/approve", {"add": ["错误信息要写明参数"], "drop": [],
+                                                                     "edit": {}})[0], 200)
+        self.wait_idle()
+        d = self.detail()
+        self.assertEqual(d["requirement"]["status"], "delivered")
+        self.assertEqual(d["composer"]["mode"], "done")
+        # The conversation has two voices only: the person and FreeHands. No agent, no session.
+        self.assertEqual({i["who"] for i in d["items"]}, {"human", "freehands"})
+        self.assertFalse(any("agent" in i for i in d["items"]), "which harness did what stays in the work log")
+        kinds = [i["kind"] for i in d["items"]]
+        for kind in ("requirement", "plan", "approval", "progress", "report"):
+            self.assertIn(kind, kinds)
+        plan = next(i for i in d["items"] if i["kind"] == "plan")
+        self.assertIn("pager.py", plan["summary"], "the planner explains the plan to the person")
+        approval = next(i for i in d["items"] if i["kind"] == "approval")
+        self.assertEqual(approval["add"], ["错误信息要写明参数"])
+        found = next(i for i in d["items"] if i["kind"] == "progress" and i.get("points"))
+        self.assertIn("ValueError", found["points"][0], "progress names the unmet requirement in its own words")
+        talk = [i for i in d["items"] if i["kind"] in ("progress", "ruling", "decision", "report")]
+        self.assertNotRegex(json.dumps(talk, ensure_ascii=False), r"\b[TCD]-\d", "no internal ids in what is said")
+        # The work log still has everything, agents included.
+        log = self.log()
+        for kind in ("say", "defect", "verdict", "verify", "report", "session"):
+            self.assertIn(kind, [i["kind"] for i in log])
+        defect = next(i for i in log if i["kind"] == "defect")
+        self.assertEqual((defect["who"], defect["check"]), ("reviewer", "C-2"))
+        self.assertTrue(defect["check_text"], "a defect shows the words of the check it cites")
+
+    def test_items_are_in_order_and_carry_no_session_token(self):
+        self.post("/api/requirements", {"text": REQ})
+        self.wait_idle()
+        self.post("/api/requirements/R-1/approve", {})
+        self.wait_idle()
+        _, raw = self.request("GET", "/api/requirements/R-1")
+        tokens = [s["token"] for s in Store(self.paths.db).sessions()]
+        self.assertTrue(tokens)
+        for token in tokens:
+            self.assertNotIn(token, json.dumps(raw), "a session token must never reach the page")
+        stamps = [i["order"] for i in raw["items"] if i["kind"] != "working"]
+        self.assertTrue(stamps)
+        self.assertEqual(stamps, sorted(stamps))
+
+    def test_the_list_marks_what_waits_for_the_person(self):
+        self.post("/api/requirements", {"text": REQ})
+        self.wait_idle()
+        _, data = self.request("GET", "/api/requirements")
+        self.assertEqual(data["requirements"][0]["id"], "R-1")
+        self.assertTrue(data["requirements"][0]["waiting"])
+        self.assertFalse(data["running"])
+
+    def test_replan_note_is_kept_verbatim_and_the_planner_plans_again(self):
+        self.post("/api/requirements", {"text": REQ})
+        self.wait_idle()
+        note = "检查项太少，\n请把错误信息也列出来"
+        self.assertEqual(self.post("/api/requirements/R-1/replan", {"note": note})[0], 200)
+        self.wait_idle()
+        items = self.detail()["items"]
+        replan = next(i for i in items if i["kind"] == "replan")
+        self.assertEqual(replan["text"], note)
+        self.assertEqual([i["task"] for i in items if i["kind"] == "plan"], ["T-1", "T-2"])
+        self.assertEqual(next(i for i in self.log() if i["kind"] == "replan")["voided"], ["T-1"])
+        self.assertEqual(self.detail()["composer"]["task"], "T-2")
+
+
+class Questions(WebCase):
+    modes = {"FH_PLAN_MODE": "ask"}
+
+    def test_a_question_then_its_answer(self):
+        self.post("/api/requirements", {"text": REQ})
+        self.wait_idle()
+        d = self.detail()
+        self.assertEqual(d["composer"]["mode"], "answer")
+        self.assertEqual(d["composer"]["decision"], "Q-1")
+        self.assertFalse(d["composer"]["can_add_check"], "a question on the requirement cannot add a check")
+        q = next(i for i in d["items"] if i["kind"] == "decision")
+        self.assertEqual((q["who"], q["status"]), ("freehands", "open"), "the person is asked by FreeHands")
+        self.assertEqual(next(i for i in self.log() if i["kind"] == "decision")["who"], "planner")
+
+        status, data = self.post("/api/decisions/Q-1/answer", {"choice": 0, "note": "就用 ValueError", "check": ""})
+        self.assertEqual(status, 200, data)
+        self.wait_idle()
+        items = self.detail()["items"]
+        answer = next(i for i in items if i["kind"] == "answer")
+        self.assertEqual((answer["choice"], answer["text"]), ("ValueError", "就用 ValueError"))
+        self.assertEqual(self.detail()["composer"]["mode"], "approve")
+
+    def test_answering_twice_is_refused(self):
+        self.post("/api/requirements", {"text": REQ})
+        self.wait_idle()
+        self.post("/api/decisions/Q-1/answer", {"choice": 0})
+        status, data = self.post("/api/decisions/Q-1/answer", {"choice": 1})
+        self.assertEqual(status, 409)
+        self.assertIn("already answered", data["error"])
+
+
+class Ordering(WebCase):
+    modes = {"FH_REVIEW_MODE": "picky", "FH_RULING_MODE": "extend"}
+
+    def test_a_question_the_rules_raise_comes_after_its_cause(self):
+        self.post("/api/requirements", {"text": REQ})
+        self.wait_idle()
+        self.post("/api/requirements/R-1/approve", {})
+        self.wait_idle(120)
+        items = self.log()
+        q = [n for n, i in enumerate(items) if i["kind"] == "decision"]
+        self.assertTrue(q, "the round limit raised a question")
+        before = items[q[-1] - 1]
+        self.assertEqual((before["kind"], before["verdict"]), ("verdict", "request_changes"))
+
+
+class ComposerUnit(unittest.TestCase):
+    def test_new_when_nothing_is_selected(self):
+        self.assertEqual(timeline.composer(None, None, False), {"mode": "new"})
+
+
+if __name__ == "__main__":
+    unittest.main()
