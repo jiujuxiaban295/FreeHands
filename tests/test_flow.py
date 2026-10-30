@@ -43,7 +43,7 @@ def reviewer_accepts_rulings(agent) -> str:
         if d["status"] == "fixed":
             agent.call("verify_fix", defect_id=d["id"], passed="raise ValueError" in code, note="checked")
     if task["task"]["round"] == 0 and "raise ValueError" not in code:
-        check = next(c["id"] for c in task["acceptance_checks"] if "raises" in c["text"])
+        check = next(c["id"] for c in task["acceptance_checks"] if "ValueError" in c["text"])
         agent.call("report_defect", check_id=check, file="pager.py", summary="paginate([1], 0, 1) returns []")
     open_now = [d for d in agent.call("get_task")["defects"] if d["status"] == "open"]
     agent.try_call("finish_review", verdict="request_changes" if open_now else "approve")
@@ -503,7 +503,7 @@ class DisputeDismissedStrictReviewer(FlowCase):
         self.assertEqual(code, 3, out)
         d = self.store().open_decision("R-1")
         self.assertEqual(d["raised_by"], "system")
-        self.assertEqual(d["options"][1], "按现状通过，放行所有未关闭的缺陷")
+        self.assertEqual(d["options"][1], "按现状交付，剩下的问题先不管")
 
 
 # --- the reviewer never runs out of things to say -----------------------------------------------
@@ -543,8 +543,8 @@ class PickyReviewer(FlowCase):
         d = self.store().open_decision("R-1")
         self.assertEqual(d["raised_by"], "system")
         self.assertEqual(d["task_id"], "T-1")
-        self.assertEqual(d["options"], ["再给两轮", "按现状通过，放行所有未关闭的缺陷", "终止这个需求"])
-        self.assertIn("规划者已经裁决过一次", d["question"])
+        self.assertEqual(d["options"], ["再给两轮", "按现状交付，剩下的问题先不管", "终止这个需求"])
+        self.assertIn("之前已经延长过一次", d["question"])
         self.assertIn("WAITING FOR A PERSON", self.out)
 
     def test_waiting_run_starts_no_agent(self):
@@ -597,7 +597,7 @@ class PlannerEscalatesAtRoundCap(FlowCase):
     to a person ends it (ruled=1) without touching the round limit, and the person is offered the
     ruling's own choices (two more rounds, or accept as is) besides the planner's and abort."""
 
-    OPTIONS = ["再给两轮", "按现状通过，放行所有未关闭的缺陷", "终止这个需求"]  # fixed for a round ruling
+    OPTIONS = ["再给两轮", "按现状交付，剩下的问题先不管", "终止这个需求"]  # fixed for a round ruling
 
     def build(self):
         self.set_modes(FH_REVIEW_MODE="picky", FH_RULING_MODE="escalate")
@@ -641,11 +641,11 @@ class PlannerEscalatesAtRoundCap(FlowCase):
         self.assertEqual(self.purposes().count("ruling"), 1, "the planner already ruled; it is not asked again")
         d = self.store().open_decision("R-1")
         self.assertEqual(d["raised_by"], "system")
-        self.assertEqual(d["options"], ["再给两轮", "按现状通过，放行所有未关闭的缺陷", "终止这个需求"])
+        self.assertEqual(d["options"], ["再给两轮", "按现状交付，剩下的问题先不管", "终止这个需求"])
         self.assertEqual(self.store().task("T-1")["round"], 8)
 
     def test_escalation_answered_with_accept_merges_and_delivers(self):
-        self.answer("按现状通过，放行所有未关闭的缺陷")
+        self.answer("按现状交付，剩下的问题先不管")
         self.assertEqual(self.store().task("T-1")["status"], "accepted")
         code, out = self.run_fh()
         self.assertEqual(code, 0, out)
@@ -672,7 +672,7 @@ class LazyImplementer(FlowCase):
         d = store.open_decision("R-1")
         self.assertEqual(d["raised_by"], "system")
         self.assertEqual(d["task_id"], "T-1")
-        self.assertIn("连续 2 个会话没有推动状态", d["question"])
+        self.assertIn("连续 2 次尝试都没有任何进展", d["question"])
         self.assertEqual(d["options"], ["再试一次", "终止这个需求"])
         task = store.task("T-1")
         self.assertEqual((task["status"], task["resume_status"]), ("escalated", "in_progress"))
@@ -817,7 +817,8 @@ class MergeBlocked(FlowCase):
         store = self.store()
         d = store.open_decision("R-1")
         self.assertIsNotNone(d)
-        self.assertTrue(d["question"].startswith("git 操作失败："), d["question"])
+        self.assertTrue(d["question"].startswith("提交或合并代码时 git 出了问题"), d["question"])
+        self.assertTrue(d["detail"], "the technical part goes to the detail, for the person only")
         self.assertEqual(d["options"], ["我已经处理好了，重试", "终止这个需求"])
         self.assertEqual(d["task_id"], "T-1")
         task = store.task("T-1")
@@ -842,7 +843,7 @@ class MergeBlocked(FlowCase):
         with open(path, "a", encoding="utf-8") as f:
             f.write("my-local-edit\n")
         d = self.assert_git_question(*self.run_fh())
-        self.assertIn("uncommitted changes", d["question"])
+        self.assertIn("uncommitted changes", d["detail"])
         with open(path, encoding="utf-8") as f:
             self.assertIn("my-local-edit", f.read(), "the person's edit is left alone")
         # Running again before answering waits; it does not retry the merge behind the person's back.
@@ -855,7 +856,7 @@ class MergeBlocked(FlowCase):
         git(self.repo, "checkout", "-q", "-b", "elsewhere")
         elsewhere = git(self.repo, "rev-parse", "elsewhere")
         d = self.assert_git_question(*self.run_fh())
-        self.assertIn("not on `main`", d["question"])
+        self.assertIn("not on `main`", d["detail"])
         self.assertEqual(git(self.repo, "symbolic-ref", "--short", "HEAD"), "elsewhere")
         self.assertEqual(git(self.repo, "rev-parse", "elsewhere"), elsewhere, "the other branch is not moved")
         git(self.repo, "checkout", "-q", "main")

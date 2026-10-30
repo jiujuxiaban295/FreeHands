@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL REFERENCES requirements(id), title TEXT NOT NULL,
     spec TEXT NOT NULL, files TEXT NOT NULL, status TEXT NOT NULL, round INTEGER NOT NULL DEFAULT 0,
     round_limit INTEGER NOT NULL, ruling INTEGER NOT NULL DEFAULT 0, ruled INTEGER NOT NULL DEFAULT 0,
-    resume_status TEXT, pending_summary TEXT, pending_submission TEXT);
+    resume_status TEXT, pending_summary TEXT, pending_submission TEXT, summary TEXT);
 CREATE TABLE IF NOT EXISTS checks (
     id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), text TEXT NOT NULL,
     source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active');
@@ -205,6 +205,9 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
+        for table, column in (("tasks", "summary"), ("decisions", "detail")):  # stores made by earlier versions
+            if column not in {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -256,9 +259,26 @@ class Store:
         return result
 
     def _log(self, ctx: Ctx, action: str, ok: bool, detail: dict) -> None:
+        detail["requirement"], detail["task"] = self._where(ctx, detail)
         self.db.execute("INSERT INTO events (ts, actor, role, action, ok, session, detail) VALUES (?,?,?,?,?,?,?)",
                         (time.time(), ctx.actor, ctx.role, action, int(ok), ctx.session,
                          json.dumps(detail, ensure_ascii=False, default=str)))
+
+    def _where(self, ctx: Ctx, detail: dict) -> tuple[str | None, str | None]:
+        """Which requirement and task an event belongs to, so the log can be read per requirement."""
+        rid, tid = ctx.requirement_id, ctx.task_id
+        result = detail.get("result") if isinstance(detail.get("result"), dict) else {}
+        args = detail.get("args") if isinstance(detail.get("args"), dict) else {}
+        tid = tid or result.get("task_id")
+        rid = rid or result.get("requirement_id")
+        if not rid and isinstance(args.get("decision_id"), str):
+            row = self._one("SELECT requirement_id, task_id FROM decisions WHERE id = ?", args["decision_id"])
+            if row:
+                rid, tid = row["requirement_id"], tid or row["task_id"]
+        if not rid and isinstance(tid, str):
+            row = self._one("SELECT requirement_id FROM tasks WHERE id = ?", tid)
+            rid = row["requirement_id"] if row else None
+        return rid, tid
 
     # --- helpers -----------------------------------------------------------------------------
 
@@ -501,7 +521,7 @@ class Store:
             "plans": plans,
         }
 
-    def _create_task(self, ctx, title: str, spec: str, files: list[str], checks: list[str]) -> dict:
+    def _create_task(self, ctx, title: str, spec: str, files: list[str], checks: list[str], summary: str = "") -> dict:
         rid = self._req_of(ctx)
         req = self._requirement(rid)
         if req["status"] != "draft":
@@ -519,9 +539,10 @@ class Store:
         if len(checks) < 2:
             raise RuleError("a task needs at least two acceptance checks the reviewer can test one by one")
         tid = self._next_id("T", "tasks")
-        self.db.execute("INSERT INTO tasks (id, requirement_id, title, spec, files, status, round_limit) "
-                        "VALUES (?,?,?,?,?, 'todo', ?)", (tid, rid, title.strip(), spec.strip(),
-                                                          json.dumps(files, ensure_ascii=False), ROUND_LIMIT))
+        self.db.execute("INSERT INTO tasks (id, requirement_id, title, spec, files, status, round_limit, summary) "
+                        "VALUES (?,?,?,?,?, 'todo', ?, ?)", (tid, rid, title.strip(), spec.strip(),
+                                                             json.dumps(files, ensure_ascii=False), ROUND_LIMIT,
+                                                             summary.strip() or None))
         for text in checks:
             self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'planner')",
                             (self._next_id("C", "checks"), tid, text.strip()))
@@ -729,11 +750,14 @@ class Store:
         self.db.execute("UPDATE defects SET status = 'open', failed_fixes = ?, verify_note = ? WHERE id = ?",
                         (failed, note.strip(), defect_id))
         if failed >= MAX_FAILED_FIXES:
+            # Asked in plain words, about the requirement the person approved; the technical part is detail,
+            # which only the person sees (agents read answered questions, and must not read each other).
             did = self._raise_decision(
-                task["requirement_id"], task["id"], ctx.actor,
-                f"{defect_id}（{defect['summary']}）已经 {failed} 次复验不通过。验收者最后一次的说明：{note.strip()}",
-                ["再给实现者一轮", "放行这个缺陷", ABORT_OPTION],
-                [f"retry:{defect_id}", f"waive:{defect_id}", "abort"])
+                task["requirement_id"], task["id"], "system",
+                f"有一处要求修了 {failed} 次，还是没通过检查：「{self._check_text(defect['check_id']).rstrip('。.')}」。要怎么办？",
+                ["再让它修一次", "这一处不管了，放行", ABORT_OPTION],
+                [f"retry:{defect_id}", f"waive:{defect_id}", "abort"],
+                detail=f"{defect_id}，{defect['file']}：{defect['summary']}\n最后一次检查的说明：{note.strip()}")
             return {"defect_id": defect_id, "status": "open", "escalated": did,
                     "note": "A person decides now; end your session."}
         return {"defect_id": defect_id, "status": "open", "failed_fixes": failed}
@@ -759,11 +783,13 @@ class Store:
         result = {"status": "rework", "open_defects": [d["id"] for d in blocking]}
         if rnd > task["round_limit"]:
             if task["ruled"]:  # the planner had its say once; now a person decides
+                unmet = list(dict.fromkeys(self._check_text(d["check_id"]) for d in blocking))
                 result["escalated"] = self._raise_decision(
                     task["requirement_id"], task["id"], "system",
-                    f"任务 {task['id']} 已经返工 {rnd} 轮，超过上限 {task['round_limit']} 轮（规划者已经裁决过一次）。"
-                    f"还没关闭的缺陷：" + "；".join(f"{d['id']} {d['summary']}" for d in blocking),
-                    ["再给两轮", "按现状通过，放行所有未关闭的缺陷", ABORT_OPTION], ["extend", "accept", "abort"])
+                    f"已经来回修改了 {rnd} 轮，还是没通过检查，超过了上限（之前已经延长过一次）。还没满足的要求："
+                    + "；".join(f"「{t.rstrip('。.')}」" for t in unmet) + "。要怎么办？",
+                    ["再给两轮", "按现状交付，剩下的问题先不管", ABORT_OPTION], ["extend", "accept", "abort"],
+                    detail="\n".join(f"{d['id']}，{d['file']}：{d['summary']}" for d in blocking))
                 result.update(status="escalated", note="A person decides now; end your session.")
             else:
                 self.db.execute("UPDATE tasks SET ruling = 1 WHERE id = ?", (task["id"],))
@@ -784,7 +810,7 @@ class Store:
         task_id = ctx.task_id
         task = self._task(task_id) if task_id else None
         ruling = bool(task and ctx.role == "planner" and task["ruling"] and task["status"] not in TERMINAL_TASK)
-        extra = ["再给两轮", "按现状通过，放行所有未关闭的缺陷"] if ruling else []
+        extra = ["再给两轮", "按现状交付，剩下的问题先不管"] if ruling else []
         unused = []
         if ruling:
             # The choices of a round ruling are fixed and carry real effects. A planner's own options could
@@ -816,6 +842,10 @@ class Store:
             result["note"] += (" The choices for a round ruling are fixed (two more rounds, accept as is, stop); "
                                "your options were not used.")
         return result
+
+    def _check_text(self, check_id: str) -> str:
+        row = self._one("SELECT text FROM checks WHERE id = ?", check_id)
+        return row["text"] if row else check_id
 
     def _raise_decision(self, rid: str, task_id: str | None, actor: str, question: str, options: list[str],
                         effects: list[str] | None = None, detail: str = "", void_submission: bool = True) -> str:
@@ -914,8 +944,9 @@ class Store:
             # must never reach another. The person sees the last output through the command line.
             result["escalated"] = self._raise_decision(
                 rid, task["id"] if task else None, "system",
-                f"连续 {stalls} 个会话没有推动状态（最后一个：{s['agent']} / {s['purpose']}，会话 #{s['n']}）。",
-                ["再试一次", ABORT_OPTION], ["resume", "abort"])
+                f"连续 {stalls} 次尝试都没有任何进展，可能卡住了。要再试一次吗？",
+                ["再试一次", ABORT_OPTION], ["resume", "abort"],
+                detail=f"最后一次：{s['agent']} / {s['purpose']}，会话 #{s['n']}")
         return result
 
     def stalls(self, rid: str) -> int:

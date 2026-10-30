@@ -87,9 +87,9 @@ class RulingEscalation(StoreCase):
         rid, tid = self.planned()
         self.to_ruling(tid)
         self.s.act("agy", "planner", "escalate", task_id=tid, question="q",
-                   options=["再给两轮", "按现状通过，放行所有未关闭的缺陷"])
+                   options=["再给两轮", "按现状交付，剩下的问题先不管"])
         d = self.s.open_decision(rid)
-        self.assertEqual(d["options"], ["再给两轮", "按现状通过，放行所有未关闭的缺陷", ABORT_OPTION])
+        self.assertEqual(d["options"], ["再给两轮", "按现状交付，剩下的问题先不管", ABORT_OPTION])
         result = self.s.act("person", "human", "answer_decision", decision_id=d["id"], choice=1)
         self.assertEqual(result["task_status"], "accepted", "choosing 'accept as is' accepts")
 
@@ -288,7 +288,7 @@ class RulingChoicesAreFixed(StoreCase):
         self.to_ruling(tid)
         result = self.s.act("agy", "planner", "escalate", task_id=tid, question="q", options=["再给两轮。", "按现状通过"])
         self.assertIn("your options were not used", result["note"])
-        self.assertEqual(self.s.open_decision(rid)["options"], ["再给两轮", "按现状通过，放行所有未关闭的缺陷", ABORT_OPTION])
+        self.assertEqual(self.s.open_decision(rid)["options"], ["再给两轮", "按现状交付，剩下的问题先不管", ABORT_OPTION])
 
 
 class RemovingTreesNeverTouchesWhatLinksPointTo(GitCase):

@@ -230,6 +230,8 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
                 break
             run.nudges += 1
             run.note(f"nudged ({run.nudges}): the turn ended without reaching the goal")
+            if "".join(chunks).strip():
+                chunks.append("\n\n")  # keep the turns apart in the session's text
             turn_start, turn_rejected = len(chunks), len(rejected)
             result = prompt(text)
         run.ok = not timed_out and result.get("stopReason") == "end_turn" and (launch.reached() or not gone[0])

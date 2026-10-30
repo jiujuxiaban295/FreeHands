@@ -581,7 +581,7 @@ class NeverSubmits(EndToEnd):
         d = self.store().open_decision("R-1")
         self.assertIsNotNone(d)
         self.assertEqual(d["raised_by"], "system")
-        self.assertIn(f"连续 {MAX_STALLS} 个会话没有推动状态", d["question"])
+        self.assertIn(f"连续 {MAX_STALLS} 次尝试都没有任何进展", d["question"])
 
     def test_default_two_nudges_then_no_progress_and_a_question(self):
         self.run_until_question()

@@ -19,7 +19,14 @@ PLAN = ("You are the planner agent in a multi-agent workflow, and the only one w
         "concrete options. Otherwise turn the requirement into exactly one task with create_task: a spec an "
         "implementer can follow without seeing anything else, the files the task owns, and acceptance checks a "
         "reviewer can test one by one, one observable behaviour each, including the error cases the person asked "
-        "for. Do not add requirements the person did not ask for. Reply with the task id only.")
+        "for. Do not add requirements the person did not ask for. Write each acceptance check as one sentence the "
+        "person can judge at a glance, in the language of their requirement; add at most one short example in "
+        "parentheses, and only when it removes an ambiguity. Fill `summary` for the person, who approves the plan "
+        "from it. Write it the way you would tell a colleague, in their language, short sentences, Markdown, no ids "
+        "and no code: first one or two sentences on what will be built; then a short list of the decisions you made "
+        "that they did not state; then a short list of every check or behaviour that goes beyond what they "
+        "literally asked for, so they can strike it out (leave this list out if there is none). Give each list a "
+        "heading in their language. Reply with the task id only.")
 
 RULING = ("You are the planner agent in a multi-agent workflow, and you rule on disagreements about a task you "
           "planned. " + COMMON + " Call get_requirement and get_task first. For every defect whose status is "
@@ -31,9 +38,10 @@ RULING = ("You are the planner agent in a multi-agent workflow, and you rule on 
 
 REPORT = ("You are the planner agent, and the only one who talks to the person. The work is merged. " + COMMON
           + " Call get_requirement and get_task, read the task's files in the current directory, and call "
-          "write_report with the delivery report for the person, in the language of their requirement, at most "
-          "eight lines: what was delivered, whether each acceptance check is covered by the code, and anything the "
-          "person still has to decide. Do not change any file and do not run shell commands.")
+          "write_report with the delivery report for the person, in the language of their requirement and in plain "
+          "words, at most eight lines: what was delivered and how to use it, which of their wishes are met and any "
+          "that are not, and anything they still have to decide. Do not use internal ids such as T-1, C-3 or D-2: "
+          "name things by what they are. Do not change any file and do not run shell commands.")
 
 IMPLEMENT = ("You are the implementer agent in a multi-agent workflow. " + COMMON + " Call get_task first; it "
              "returns your task, the files it owns, its acceptance checks, and any defect a reviewer filed. Work in "

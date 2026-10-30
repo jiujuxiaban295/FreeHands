@@ -490,7 +490,8 @@ class Stalls(StoreCase):
         self.assertIsNone(d["task_id"])
         self.assertEqual(d["raised_by"], "system")
         last = self.s.sessions(rid)[-1]
-        self.assertEqual(d["question"], f"连续 {MAX_STALLS} 个会话没有推动状态（最后一个：fake / plan，会话 #{last['n']}）。")
+        self.assertEqual(d["question"], f"连续 {MAX_STALLS} 次尝试都没有任何进展，可能卡住了。要再试一次吗？")
+        self.assertEqual(d["detail"], f"最后一次：fake / plan，会话 #{last['n']}")
         # Changed behaviour: an agent's final text never reaches the question; it stays on the session row.
         self.assertNotIn("I could not decide.", d["question"])
         self.assertEqual(last["final_text"], "I could not decide.")
@@ -524,8 +525,8 @@ class Stalls(StoreCase):
         token = self.begin(rid, "implementer", "implement", tid, agent="dsh")["token"]
         self.end(rid, token, ok=False, text="")
         question = self.s.open_decision(rid)["question"]
-        self.assertIn("（最后一个：dsh / implement，会话 #", question)
-        self.assertIn(f"会话 #{self.row(token)['n']}）", question)
+        self.assertIn("最后一次：dsh / implement，会话 #", self.s.open_decision(rid)["detail"])
+        self.assertTrue(self.s.open_decision(rid)["detail"].endswith(f"会话 #{self.row(token)['n']}"))
         self.assertNotIn("（没有输出）", question)  # the command line shows the last output, not the question
 
     def test_stall_count_restarts_after_a_person_answers(self):

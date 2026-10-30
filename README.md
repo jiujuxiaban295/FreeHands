@@ -23,6 +23,14 @@ python3 -m freehands status
 python3 -m freehands log                                    # 存储上的每一次动作，包括被拒绝的
 ```
 
+也可以在浏览器里用，效果和命令行一样：
+
+```bash
+python3 -m freehands web                                    # 打开 http://127.0.0.1:8765/
+```
+
+页面左边是需求列表，右边是你和 FreeHands 的对话，只有两方：你的话以"原样存档"的样子出现在右侧；FreeHands 那一侧是规划者写给你的计划说明、裁定、提问和交付报告，加上系统按状态生成的大白话进度（"第一版写好了，正在检查"）。哪个 agent 做了什么、会话和 token 这些，在右上角的"工作记录"里。等你确认或回答时，输入框会写明你这次写的话会存成什么。每次操作后调度器会在后台自动接着跑。页面只监听本机，并且只接受它自己发出的请求。
+
 `run` 的退出码：0 表示全部交付或终止；3 表示有事等人（确认计划或回答待决事项，屏幕上会打印要执行的命令）；1 表示出错。
 
 状态全部存在 `--home` 目录里（默认 `./.freehands`，也可以用 `FREEHANDS_HOME` 指定），包括存储、两个工作区和每个会话的原始日志。调度器随时可以被杀掉，重新运行 `run` 就会接着跑。
@@ -45,7 +53,8 @@ python3 -m freehands config timeout 1200                         # 单个会话�
 | `freehands/gitops.py` | 幂等的 git 操作：每个任务一个分支、只提交任务的文件、提交号防重复 |
 | `freehands/adapters/` | codex、dsh、ACP（agy）适配器，以及不调模型的假 harness |
 | `freehands/prompts.py` | 给模型的固定提示词，不含任何任务内容 |
-| `freehands/cli.py` | 命令行：人的输入原样写库的唯一入口 |
+| `freehands/cli.py` | 命令行：人的输入原样写库的入口之一 |
+| `freehands/web/` | 网页版：本地 HTTP 服务、从操作日志还原对话、单页前端 |
 | `tests/` | 规则测试、会话与工具面测试、全流程测试、崩溃恢复测试 |
 
 ## 测试
@@ -54,7 +63,7 @@ python3 -m freehands config timeout 1200                         # 单个会话�
 python3 -m unittest discover -s tests -t .
 ```
 
-452 个测试，约 4 分钟，全部用不调模型的假 harness（`freehands/adapters/fake.py` + `tests/scenarios.py`），不花 token。
+467 个测试，约 4 分钟，全部用不调模型的假 harness（`freehands/adapters/fake.py` + `tests/scenarios.py`），不花 token。
 
 | 文件 | 覆盖 |
 |---|---|
@@ -66,5 +75,6 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_session_end_headless.py` | 会话按目标结束（命令行类 harness）：等后台任务、续接提醒、进程家谱、超时、中断 |
 | `tests/test_session_end_acp.py` | 会话按目标结束（ACP）：等 agent 安静、自己接着说、退出、常驻助手进程 |
 | `tests/test_session_end_goals.py` | 每种用途的目标判定，以及"先回复、等后台、再回复"的完整链路 |
+| `tests/test_web.py` | 网页版：对话还原、各状态下能做什么、只接受本页面和本机的请求 |
 
-正式版还没有用真实的 codex / agy / dsh 跑过，第一次真机运行前建议先跑 `spike/probe/` 里的接入探测。
+用真实 harness 跑通过一次场景 A（从需求到交付，4 个会话约 6 分钟，输入 token 约 80% 命中缓存），结果见设计文档附录 C 末尾；三家 harness 对后台任务的处理见 8.3 节。返工、异议、轮次上限这些路径只在假 harness 下验证过。

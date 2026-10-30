@@ -10,6 +10,7 @@
     freehands status [R-1]
     freehands log [R-1]                          every action taken on the store
     freehands config KEY VALUE                   e.g. harness.reviewer codex, timeout 900
+    freehands web [--port 8765]                  the same, as a conversation page in the browser
 
 The home directory (store, worktrees, raw harness logs) is --home, or $FREEHANDS_HOME, or
 ./.freehands. Exit code 3 from `run` means a person is needed.
@@ -182,6 +183,12 @@ def cmd_log(args) -> int:
     return 0
 
 
+def cmd_web(args) -> int:
+    from .web.server import serve
+    serve(args.home, args.port, autorun=not args.no_run)
+    return 0
+
+
 def cmd_config(args) -> int:
     store, _ = open_home(args.home)
     store.set_config(args.key, args.value)
@@ -241,6 +248,11 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("log")
     s.add_argument("requirement", nargs="?")
     s.set_defaults(func=cmd_log)
+
+    s = sub.add_parser("web", help="open the conversation page on http://127.0.0.1:PORT/")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--no-run", action="store_true", help="do not start the scheduler by itself after each action")
+    s.set_defaults(func=cmd_web)
 
     s = sub.add_parser("config")
     s.add_argument("key")
