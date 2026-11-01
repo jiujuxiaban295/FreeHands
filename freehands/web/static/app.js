@@ -20,6 +20,8 @@ const TASK_STATUS = {
 };
 
 const state = {
+  project: null,         // the open project folder's id
+  projects: [],          // recently opened project folders
   selected: null,        // requirement id, or null for "new requirement"
   list: [],
   detail: null,
@@ -68,14 +70,17 @@ async function post(path, body) {
   return data;
 }
 
+const api = (path) => `/api/p/${state.project}${path}`;
+
 async function refresh() {
+  if (!state.project) return;
   try {
-    const list = await get("/api/requirements");
+    const list = await get(api("/requirements"));
     state.list = list.requirements;
     const key = JSON.stringify([list.requirements, list.running, list.error, state.selected]);
     if (key !== state.listKey) { state.listKey = key; renderList(list); }
     if (state.selected) {
-      const detail = await get(`/api/requirements/${state.selected}${state.showLog ? "?log=1" : ""}`);
+      const detail = await get(api(`/requirements/${state.selected}${state.showLog ? "?log=1" : ""}`));
       state.detail = detail;
       const dkey = JSON.stringify([detail.items, detail.log, detail.requirement, state.showLog]);
       if (dkey !== state.detailKey) { state.detailKey = dkey; renderThread(); }
@@ -95,7 +100,7 @@ function select(rid) {
   state.edits = freshEdits();
   state.error = "";
   if (!rid) { renderList({ requirements: state.list }); renderEmpty(); renderComposer(); }
-  history.replaceState(null, "", rid ? `#${rid}` : "#");
+  history.replaceState(null, "", `#${state.project}${rid ? "/" + rid : ""}`);
   refresh();
 }
 
@@ -483,7 +488,7 @@ function renderComposer() {
       h("div", { class: "row" }, h("span", { class: "spacer" }),
         h("button", { type: "submit", class: "btn primary" }, "提交需求")));
     form.onsubmit = act(async () => {
-      const r = await post("/api/requirements", { text: ta.value });
+      const r = await post(api("/requirements"), { text: ta.value });
       ta.value = "";
       select(r.result.requirement_id);
     });
@@ -497,12 +502,12 @@ function renderComposer() {
       ta,
       h("div", { class: "row" },
         h("button", { type: "button", class: "btn", onclick: act(async () => {
-          await post(`/api/requirements/${state.selected}/replan`, { note: ta.value }); ta.value = ""; }) }, "重做计划"),
+          await post(api(`/requirements/${state.selected}/replan`), { note: ta.value }); ta.value = ""; }) }, "重做计划"),
         h("span", { class: "spacer" }),
         h("button", { type: "submit", class: "btn primary" }, "确认计划，开工")));
     form.onsubmit = act(async () => {
       const edit = Object.fromEntries(Object.entries(e.edit).filter(([k, v]) => v.trim()));
-      await post(`/api/requirements/${state.selected}/approve`, { add: e.add, drop: [...e.drop], edit });
+      await post(api(`/requirements/${state.selected}/approve`), { add: e.add, drop: [...e.drop], edit });
       state.edits = freshEdits();
     });
   } else if (c.mode === "answer") {
@@ -520,7 +525,7 @@ function renderComposer() {
         h("button", { type: "submit", class: "btn primary" }, "回答")));
     form.onsubmit = act(async () => {
       const choice = Number(form.querySelector("input[name=choice]:checked")?.value ?? 0);
-      await post(`/api/decisions/${c.decision}/answer`, { choice, note: ta.value, check: check ? check.value : "" });
+      await post(api(`/decisions/${c.decision}/answer`), { choice, note: ta.value, check: check ? check.value : "" });
       ta.value = "";
     });
   } else if (c.mode === "working") {
@@ -528,7 +533,7 @@ function renderComposer() {
   } else if (c.mode === "idle") {
     content = inner(h("div", { class: "row" },
       h("p", { class: "status-line", text: "现在没有在跑。" }), h("span", { class: "spacer" }),
-      h("button", { type: "button", class: "btn primary", onclick: act(() => post("/api/run", {})) }, "继续运行")));
+      h("button", { type: "button", class: "btn primary", onclick: act(() => post(api("/run"), {})) }, "继续运行")));
   } else {
     content = inner(h("div", { class: "row" },
       h("p", { class: "status-line", text: c.status === "delivered" ? "这个需求已交付。" : "这个需求已终止。" }),
@@ -561,16 +566,136 @@ function act(fn) {
   };
 }
 
+// --- projects: which folder FreeHands works in -------------------------------------------------
+
+async function loadProjects() {
+  state.projects = (await get("/api/projects")).projects;
+  renderSwitcher();
+}
+
+function current() { return state.projects.find((p) => p.id === state.project); }
+
+function renderSwitcher() {
+  const p = current();
+  const box = document.getElementById("project");
+  box.replaceChildren(
+    h("button", { type: "button", class: "project-button", "aria-haspopup": "true", "aria-expanded": "false",
+      onclick: (ev) => toggleMenu(ev.currentTarget) },
+      h("span", { class: "project-name", text: p ? p.name : "选一个项目" }),
+      p ? h("span", { class: "project-path", text: p.path }) : null));
+  document.getElementById("new-req").hidden = !p;
+}
+
+function toggleMenu(button) {
+  const box = document.getElementById("project");
+  const open = box.querySelector(".project-menu");
+  if (open) { open.remove(); button.setAttribute("aria-expanded", "false"); return; }
+  button.setAttribute("aria-expanded", "true");
+  const items = state.projects.filter((p) => p.exists).map((p) =>
+    h("li", {}, h("button", { type: "button", class: `menu-item${p.id === state.project ? " current" : ""}`,
+      onclick: () => { box.querySelector(".project-menu")?.remove(); openProject(p.id); } },
+      h("span", { class: "project-name", text: p.name }), h("span", { class: "project-path", text: p.path }))));
+  box.append(h("div", { class: "project-menu", role: "menu" },
+    items.length ? h("ul", {}, items) : h("p", { class: "status-line", text: "还没有打开过项目。" }),
+    h("button", { type: "button", class: "btn", onclick: () => { box.querySelector(".project-menu")?.remove(); pickFolder(); } },
+      "打开文件夹…")));
+}
+
+function openProject(pid, rid = null) {
+  state.project = pid;
+  state.list = [];
+  renderSwitcher();
+  document.getElementById("list").replaceChildren();
+  select(rid);
+}
+
+// The folder picker: the page cannot see local paths, so the local server lists folders and the
+// person walks to the one they want.
+async function pickFolder(from) {
+  const dlg = document.getElementById("picker");
+  const err = h("p", { class: "form-error", role: "alert" });
+  const pathInput = h("input", { type: "text", "aria-label": "文件夹路径", spellcheck: "false" });
+  const list = h("ul", { class: "dirs" });
+  const here = h("p", { class: "status-line" });
+  let current = null;
+
+  async function go(path) {
+    err.textContent = "";
+    try {
+      const info = await get(`/api/fs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+      current = info;
+      pathInput.value = info.path;
+      here.textContent = info.project ? "这个文件夹已经是 FreeHands 项目。" : info.git ? "这是一个 git 仓库。"
+        : info.empty ? "空文件夹：会在这里新建一个 git 仓库。" : "这个文件夹还不是 git 仓库。";
+      list.replaceChildren(
+        info.parent ? h("li", {}, h("button", { type: "button", class: "dir", onclick: () => go(info.parent) }, h("span", { text: "上一级" }))) : null,
+        ...info.dirs.map((d) => h("li", {}, h("button", { type: "button", class: "dir", ondblclick: () => go(d.path), onclick: () => go(d.path) },
+          h("span", { text: d.name }), d.project ? h("span", { class: "badge", text: "FreeHands 项目" }) : d.git ? h("span", { class: "badge", text: "git 仓库" }) : null))));
+    } catch (e) { err.textContent = e.message; }
+  }
+
+  async function launch() {
+    err.textContent = "";
+    try {
+      const r = await post("/api/projects", { path: pathInput.value });
+      dlg.close();
+      await loadProjects();
+      openProject(r.project.id);
+    } catch (e) { err.textContent = e.message; }
+  }
+
+  dlg.replaceChildren(h("form", { method: "dialog", class: "picker", onsubmit: (ev) => { ev.preventDefault(); launch(); } },
+    h("h2", { text: "选一个项目文件夹" }),
+    h("p", { class: "status-line", text: "FreeHands 会在这个 git 仓库里干活：每个任务一个分支，做完合并回它当前的分支。" }),
+    h("div", { class: "row" }, pathInput, h("button", { type: "button", class: "btn", onclick: () => go(pathInput.value) }, "前往")),
+    here, list, err,
+    h("div", { class: "row" }, h("button", { type: "button", class: "btn", onclick: () => dlg.close() }, "取消"),
+      h("span", { class: "spacer" }), h("button", { type: "submit", class: "btn primary" }, "在这里启动"))));
+  dlg.showModal();
+  await go(from || null);
+}
+
+function renderNoProject() {
+  document.getElementById("head").replaceChildren(h("h1", { text: "FreeHands" }));
+  const recent = state.projects.filter((p) => p.exists);
+  document.getElementById("items").replaceChildren(h("li", { class: "empty" },
+    h("h2", { text: "先选一个项目文件夹" }),
+    h("p", { text: "FreeHands 会在你选的 git 仓库里干活：每个任务开一个分支，做完合并回仓库当前的分支。它的记录存在这个仓库的 .freehands 文件夹里，不会出现在 git status 里。" }),
+    recent.length ? h("ul", { class: "recent" }, recent.map((p) => h("li", {},
+      h("button", { type: "button", class: "menu-item", onclick: () => openProject(p.id) },
+        h("span", { class: "project-name", text: p.name }), h("span", { class: "project-path", text: p.path }))))) : null,
+    h("button", { type: "button", class: "btn primary", onclick: () => pickFolder() }, "打开文件夹…")));
+  document.getElementById("composer").replaceChildren();
+  document.getElementById("list").replaceChildren();
+}
+
 // --- start -------------------------------------------------------------------------------------
 
 document.getElementById("new-req").addEventListener("click", () => select(null));
+function fromHash() {
+  const [pid, rid] = location.hash.slice(1).split("/");
+  return { pid: pid || null, rid: rid || null };
+}
 window.addEventListener("hashchange", () => {
-  const rid = location.hash.slice(1) || null;
-  if (rid !== state.selected) select(rid);
+  const { pid, rid } = fromHash();
+  if (pid && pid !== state.project) openProject(pid, rid);
+  else if (rid !== state.selected) select(rid);
+});
+document.addEventListener("click", (ev) => {  // close the project menu when clicking elsewhere
+  const box = document.getElementById("project");
+  if (!box.contains(ev.target)) box.querySelector(".project-menu")?.remove();
 });
 (async () => {
-  await refresh();
-  const fromHash = location.hash.slice(1);
-  select(fromHash || (state.list[0] && state.list[0].id) || null);
+  await loadProjects();
+  const { pid, rid } = fromHash();
+  const known = state.projects.filter((p) => p.exists);
+  const pick = known.find((p) => p.id === pid) || null;
+  if (!pick) { renderNoProject(); }
+  else {
+    state.project = pick.id;
+    renderSwitcher();
+    await refresh();
+    select(rid || (state.list[0] && state.list[0].id) || null);
+  }
   setInterval(refresh, 1500);
 })();

@@ -10,7 +10,7 @@
     freehands status [R-1]
     freehands log [R-1]                          every action taken on the store
     freehands config KEY VALUE                   e.g. harness.reviewer codex, timeout 900
-    freehands web [--port 8765]                  the same, as a conversation page in the browser
+    freehands web [--port 8765]                  the same in the browser; pick any project folder there
 
 The home directory (store, worktrees, raw harness logs) is --home, or $FREEHANDS_HOME, or
 ./.freehands. Exit code 3 from `run` means a person is needed.
@@ -21,56 +21,25 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import secrets
 import signal
 import sys
 
 from . import adapters, gitops
-from .scheduler import Paths, Scheduler, open_home, plan_lines, report
+from .home import InitError, init_home
+from .scheduler import Scheduler, open_home, plan_lines, report
 from .store import RuleError, Store
 
 HUMAN = ("human", "human")
 
 
 def cmd_init(args) -> int:
-    paths = Paths(args.home)
-    if os.path.exists(paths.db):
-        print(f"{paths.home} is already a FreeHands home")
+    try:
+        _, repo, main = init_home(args.home, args.repo, args.main,
+                                  {role: getattr(args, role) for role in ("planner", "implementer", "reviewer")})
+    except InitError as problem:
+        print(problem)
         return 1
-    if args.repo:
-        repo = os.path.realpath(gitops.git(os.path.abspath(args.repo), "rev-parse", "--show-toplevel"))
-    else:
-        repo = os.path.join(paths.home, "repo")
-    home = os.path.realpath(paths.home) if os.path.exists(paths.home) else os.path.abspath(paths.home)
-    if args.repo and home == repo:
-        print("the FreeHands home cannot be the repository itself; pick a directory inside or outside it")
-        return 1
-    main = args.main or (gitops.current_branch(repo) if args.repo else "main")
-    if args.repo:
-        if not main:
-            print("the repository is on a detached HEAD; check out the branch work should merge into, or pass --main")
-            return 1
-        if not gitops.ok(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{main}"):
-            print(f"the repository has no branch `{main}`")
-            return 1
-    os.makedirs(paths.home, exist_ok=True)
-    if not args.repo:
-        gitops.init_repo(repo, main)
-    home = os.path.realpath(paths.home)
-    if os.path.commonpath([repo, home]) == repo:  # home inside the repo: keep it out of the user's status
-        common = gitops.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-        exclude = os.path.join(common, "info", "exclude")
-        os.makedirs(os.path.dirname(exclude), exist_ok=True)
-        with open(exclude, "a") as f:
-            f.write(f"\n/{os.path.relpath(home, repo)}/\n")
-    gitops.ensure_review_tree(repo, paths.review, main)  # all git work first: a failure leaves no half-made home
-    store = Store(paths.db)
-    store.set_config("repo", repo)
-    store.set_config("main", main)
-    store.set_config("home_id", secrets.token_hex(3))
-    for role in ("planner", "implementer", "reviewer"):
-        store.set_config(f"harness.{role}", getattr(args, role) or adapters.DEFAULTS[role])
-    print(f"FreeHands home at {paths.home}; repository {repo}; work merges into `{main}`")
+    print(f"FreeHands home at {os.path.abspath(args.home)}; repository {repo}; work merges into `{main}`")
     return 0
 
 
@@ -185,7 +154,9 @@ def cmd_log(args) -> int:
 
 def cmd_web(args) -> int:
     from .web.server import serve
-    serve(args.home, args.port, autorun=not args.no_run)
+    # With --home (or $FREEHANDS_HOME) that project opens first; any other folder can be opened from the page.
+    home = args.home if (args.home_given or os.environ.get("FREEHANDS_HOME")) else None
+    serve(home, args.port, autorun=not args.no_run)
     return 0
 
 
@@ -198,7 +169,7 @@ def cmd_config(args) -> int:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="freehands", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--home", default=os.environ.get("FREEHANDS_HOME", ".freehands"))
+    p.add_argument("--home", default=None)
     sub = p.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("init")
@@ -263,6 +234,9 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    args.home_given = args.home is not None
+    if args.home is None:
+        args.home = os.environ.get("FREEHANDS_HOME", ".freehands")
     try:
         return args.func(args)
     except RuleError as refusal:
