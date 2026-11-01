@@ -123,8 +123,8 @@ function renderEmpty() {
   document.getElementById("head").replaceChildren(h("h1", { text: "新需求" }));
   document.getElementById("items").replaceChildren(h("li", { class: "empty" },
     h("h2", { text: "说说要做什么" }),
-    h("p", { text: "你写的需求会原样存下来，不经过任何模型转述。规划者读它，拆成一个任务和一组检查项，先拿给你确认，确认后才会动手。" }),
-    h("p", { text: "之后实现者写代码、验收者逐条检查，有分歧时它们会停下来问你。" })));
+    h("p", { text: "你写的需求会原样存下来，不经过任何模型转述。FreeHands 会先把它拆成一份计划和一组要求，拿给你确认，确认之后才动手。" }),
+    h("p", { text: "之后写代码、检查、修改都由它自己完成。遇到需要你拿主意的事，它会停下来问你。" })));
 }
 
 function renderThread() {
