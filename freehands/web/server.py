@@ -1,20 +1,25 @@
 """A local web page for talking to FreeHands: standard library only, bound to 127.0.0.1.
 
-What a person types goes into the store through the same actions as the command line, as typed.
-After each of their actions the scheduler runs in a background thread until the work is done or
-waits for them again; the page polls for the result.
+The page works on project folders, the way an editor opens folders (see projects.py). What a
+person types goes into that project's store through the same actions as the command line, as
+typed. After each of their actions the project's scheduler runs in a background thread until
+the work is done or waits for them again; the page polls for the result.
 
-    GET  /                               the page
-    GET  /api/requirements               the list, and whether the scheduler is running
-    GET  /api/requirements/R-1           one requirement's conversation and what the person can do
-    POST /api/requirements               {text}                       a new requirement
-    POST /api/requirements/R-1/approve   {add, drop, edit}            approve the plan
-    POST /api/requirements/R-1/replan    {note}                       send the plan back
-    POST /api/decisions/Q-1/answer       {choice, note, check}        answer a question
-    POST /api/run                                                     drive the work now
+    GET  /                                        the page
+    GET  /api/projects                            recently opened projects
+    POST /api/projects              {path}        open a folder as a project
+    POST /api/projects/P/forget                   drop a project from the list (its files stay)
+    GET  /api/fs?path=...                         sub-folders, for the folder picker
+    GET  /api/p/P/requirements                    the project's requirements, and whether it is working
+    GET  /api/p/P/requirements/R-1[?log=1]        one requirement's conversation (and the work log)
+    POST /api/p/P/requirements      {text}        a new requirement
+    POST /api/p/P/requirements/R-1/approve        {add, drop, edit}
+    POST /api/p/P/requirements/R-1/replan         {note}
+    POST /api/p/P/decisions/Q-1/answer            {choice, note, check}
+    POST /api/p/P/run                             drive the work now
 
 Every POST must carry the header `X-FreeHands: 1` and a JSON body, and every request a local Host
-header, so another site open in the same browser cannot drive it.
+header, so another site open in the same browser cannot drive it or read the folder listing.
 """
 
 from __future__ import annotations
@@ -25,11 +30,11 @@ import os
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from ..scheduler import BUSY, Paths, Scheduler
 from ..store import RuleError, Store
-from . import timeline
+from . import projects, timeline
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -105,7 +110,31 @@ class Runner:
                 self.again = False
 
 
-def make_handler(paths: Paths, runner: Runner):
+class Projects:
+    """The open projects: each has its own home, store and scheduler thread."""
+
+    def __init__(self, autorun: bool = True):
+        self.autorun = autorun
+        self.runners: dict[str, Runner] = {}
+        self.lock = threading.Lock()
+
+    def get(self, pid: str) -> tuple[Paths, Runner] | None:
+        entry = next((p for p in projects.listing() if p["id"] == pid), None)
+        if entry is None or not entry["exists"]:
+            return None
+        with self.lock:
+            if pid not in self.runners:
+                paths = Paths(entry["home"])
+                self.runners[pid] = Runner(paths, self.autorun)
+                self.runners[pid].kick()  # carry on with whatever was waiting to run
+            runner = self.runners[pid]
+        return runner.paths, runner
+
+    def running(self, pid: str) -> bool:
+        return bool(self.runners.get(pid) and self.runners[pid].running)
+
+
+def make_handler(open_projects: Projects):
     class Handler(BaseHTTPRequestHandler):
         server_version = "FreeHands"
 
@@ -139,32 +168,55 @@ def make_handler(paths: Paths, runner: Runner):
                 raise ValueError("expected a JSON object")
             return data
 
-        def _store(self) -> Store:
-            return Store(paths.db)
+        def _project(self, pid: str):
+            found = open_projects.get(pid)
+            if found is None:
+                self._json(404, {"error": "这个项目不在列表里了，或者它的文件夹被移走了"})
+            return found
 
         # --- GET ----------------------------------------------------------------------------
 
         def do_GET(self):
             if not self._local():
                 return self._json(403, {"error": "local requests only"})
-            path = urlparse(self.path).path
+            url = urlparse(self.path)
+            path = url.path
             if path in ("/", "/index.html"):
                 return self._static("index.html")
             if path.startswith("/static/"):
                 return self._static(path[len("/static/"):])
-            store = self._store()
+            if path == "/api/projects":
+                items = projects.listing()
+                for p in items:
+                    p["running"] = open_projects.running(p["id"])
+                return self._json(200, {"projects": items})
+            if path == "/api/fs":
+                try:
+                    return self._json(200, projects.browse(parse_qs(url.query).get("path", [None])[0]))
+                except projects.FolderError as problem:
+                    return self._json(400, {"error": str(problem)})
+            m = re.fullmatch(r"/api/p/([0-9a-f]{10})(/.*)", path)
+            if not m:
+                return self._json(404, {"error": "no such page"})
+            found = self._project(m.group(1))
+            if found is None:
+                return None
+            paths, runner = found
+            rest = m.group(2)
+            store = Store(paths.db)
             try:
-                if path == "/api/requirements":
+                if rest == "/requirements":
                     return self._json(200, {"requirements": timeline.summary(store), "running": runner.running,
                                             "error": runner.error, "log": runner.out.tail()})
-                m = re.fullmatch(r"/api/requirements/(R-\d+)", path)
-                if m:
-                    rid = m.group(1)
+                m2 = re.fullmatch(r"/requirements/(R-\d+)", rest)
+                if m2:
+                    rid = m2.group(1)
                     req = store.requirement(rid)
+                    log = "log=1" in url.query
                     return self._json(200, {"requirement": {"id": rid, "text": req["text"], "status": req["status"],
                                                             "report": req["report"]},
                                             "items": timeline.conversation(store, rid),
-                                            "log": timeline.timeline(store, rid) if "log=1" in self.path else None,
+                                            "log": timeline.timeline(store, rid) if log else None,
                                             "composer": timeline.composer(store, rid, runner.running),
                                             "running": runner.running, "error": runner.error})
                 return self._json(404, {"error": "no such page"})
@@ -187,20 +239,41 @@ def make_handler(paths: Paths, runner: Runner):
                     "application/json" not in (self.headers.get("Content-Type") or ""):
                 return self._json(403, {"error": "requests from this page only"})
             path = urlparse(self.path).path
-            store = self._store()
             try:
                 body = self._body()
-                if path == "/api/requirements":
+            except (ValueError, TypeError) as bad:
+                return self._json(400, {"error": f"bad request: {bad}"})
+            if path == "/api/projects":
+                try:
+                    project = projects.open_folder(body.get("path") if isinstance(body.get("path"), str) else "")
+                except projects.FolderError as problem:
+                    return self._json(409, {"error": str(problem), "code": problem.code})
+                return self._json(200, {"project": project})
+            m = re.fullmatch(r"/api/projects/([0-9a-f]{10})/forget", path)
+            if m:
+                projects.forget(m.group(1))
+                return self._json(200, {"forgotten": m.group(1)})
+            m = re.fullmatch(r"/api/p/([0-9a-f]{10})(/.*)", path)
+            if not m:
+                return self._json(404, {"error": "no such action"})
+            found = self._project(m.group(1))
+            if found is None:
+                return None
+            paths, runner = found
+            rest = m.group(2)
+            store = Store(paths.db)
+            try:
+                if rest == "/requirements":
                     result = store.act(*HUMAN, "submit_requirement", text=body.get("text", ""))
-                elif m := re.fullmatch(r"/api/requirements/(R-\d+)/approve", path):
-                    result = store.act(*HUMAN, "approve_plan", requirement_id=m.group(1), add=body.get("add") or [],
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/approve", rest):
+                    result = store.act(*HUMAN, "approve_plan", requirement_id=m2.group(1), add=body.get("add") or [],
                                        drop=body.get("drop") or [], edit=body.get("edit") or {})
-                elif m := re.fullmatch(r"/api/requirements/(R-\d+)/replan", path):
-                    result = store.act(*HUMAN, "replan", requirement_id=m.group(1), note=body.get("note", ""))
-                elif m := re.fullmatch(r"/api/decisions/(Q-\d+)/answer", path):
-                    result = store.act(*HUMAN, "answer_decision", decision_id=m.group(1), choice=body.get("choice"),
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/replan", rest):
+                    result = store.act(*HUMAN, "replan", requirement_id=m2.group(1), note=body.get("note", ""))
+                elif m2 := re.fullmatch(r"/decisions/(Q-\d+)/answer", rest):
+                    result = store.act(*HUMAN, "answer_decision", decision_id=m2.group(1), choice=body.get("choice"),
                                        note=body.get("note") or "", new_check=body.get("check") or "")
-                elif path == "/api/run":
+                elif rest == "/run":
                     runner.kick(force=True)
                     return self._json(200, {"running": True})
                 else:
@@ -217,15 +290,18 @@ def make_handler(paths: Paths, runner: Runner):
     return Handler
 
 
-def serve(home: str, port: int = 8765, autorun: bool = True) -> None:
-    paths = Paths(home)
-    if not os.path.exists(paths.db):
-        raise SystemExit(f"no FreeHands home at {paths.home}; run `freehands init` first")
-    runner = Runner(paths, autorun)
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(paths, runner))
+def serve(home: str | None = None, port: int = 8765, autorun: bool = True) -> None:
+    """Serve the page. With `home`, that project is opened (and remembered) first."""
+    if home:
+        paths = Paths(home)
+        if not os.path.exists(paths.db):
+            raise SystemExit(f"no FreeHands home at {paths.home}; run `freehands init` first")
+        store = Store(paths.db)
+        projects.remember_home(paths.home, store.config("repo"))
+        store.close()
+    open_projects = Projects(autorun)
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(open_projects))
     print(f"FreeHands is at http://127.0.0.1:{httpd.server_address[1]}/  (Ctrl-C to stop)", flush=True)
-    if autorun:
-        runner.kick()  # carry on with whatever was waiting to run
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

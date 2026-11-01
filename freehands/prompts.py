@@ -23,7 +23,8 @@ PLAN = ("You are the planner agent in a multi-agent workflow, and the only one w
         "person can judge at a glance, in the language of their requirement; add at most one short example in "
         "parentheses, and only when it removes an ambiguity. Fill `summary` for the person, who approves the plan "
         "from it. Write it the way you would tell a colleague, in their language, short sentences, Markdown, no ids "
-        "and no code: first one or two sentences on what will be built; then a short list of the decisions you made "
+        "and no code; keep technical terms exactly as the person wrote them (do not translate LSTM, bootstrap or "
+        "PDF into words they did not use): first one or two sentences on what will be built; then a short list of the decisions you made "
         "that they did not state; then a short list of every check or behaviour that goes beyond what they "
         "literally asked for, so they can strike it out (leave this list out if there is none). Give each list a "
         "heading in their language. Reply with the task id only.")

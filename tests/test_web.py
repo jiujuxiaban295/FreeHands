@@ -16,7 +16,7 @@ from http.server import ThreadingHTTPServer
 from freehands import cli
 from freehands.scheduler import Paths
 from freehands.store import Store
-from freehands.web import server, timeline
+from freehands.web import projects, server, timeline
 
 FAKE = {role: f"fake:tests.scenarios:{role}" for role in ("planner", "implementer", "reviewer")}
 REQ = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开始，参数不合法时要报错。\n第二行原样保留。"
@@ -35,8 +35,12 @@ class WebCase(unittest.TestCase):
         self.assertEqual(cli.main(["--home", self.home, "init", "--planner", FAKE["planner"],
                                    "--implementer", FAKE["implementer"], "--reviewer", FAKE["reviewer"]]), 0)
         self.paths = Paths(self.home)
-        self.runner = server.Runner(self.paths)
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(self.paths, self.runner))
+        self.saved_registry = os.environ.get("FREEHANDS_REGISTRY")
+        os.environ["FREEHANDS_REGISTRY"] = os.path.join(self.tmp, "projects.json")
+        self.pid = projects.remember_home(self.home, Store(self.paths.db).config("repo"))["id"]
+        self.open_projects = server.Projects()
+        self.runner = self.open_projects.get(self.pid)[1]
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(self.open_projects))
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
@@ -44,6 +48,10 @@ class WebCase(unittest.TestCase):
         self.wait_idle()
         self.httpd.shutdown()
         self.httpd.server_close()
+        if self.saved_registry is None:
+            os.environ.pop("FREEHANDS_REGISTRY", None)
+        else:
+            os.environ["FREEHANDS_REGISTRY"] = self.saved_registry
         for k, v in self.saved.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -54,6 +62,8 @@ class WebCase(unittest.TestCase):
     # --- helpers ---------------------------------------------------------------------------
 
     def request(self, method, path, body=None, headers=None, host=None):
+        if path.startswith(("/api/requirements", "/api/decisions", "/api/run")):
+            path = f"/api/p/{self.pid}{path[len('/api'):]}"  # this project's routes
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         hdrs = {"Host": host or f"127.0.0.1:{self.port}"}
         if body is not None:
@@ -258,3 +268,131 @@ class ComposerUnit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProjectFolders(unittest.TestCase):
+    """Opening folders as projects: what is accepted, what is refused, and that nothing of the
+    person's files is committed on their behalf."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="fh-proj-")
+        self.saved = os.environ.get("FREEHANDS_REGISTRY")
+        os.environ["FREEHANDS_REGISTRY"] = os.path.join(self.tmp, "registry", "projects.json")
+
+    def tearDown(self):
+        if self.saved is None:
+            os.environ.pop("FREEHANDS_REGISTRY", None)
+        else:
+            os.environ["FREEHANDS_REGISTRY"] = self.saved
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def repo(self, name="proj", files=("README.md",), commit=True):
+        from freehands import gitops
+        path = os.path.join(self.tmp, name)
+        os.makedirs(path)
+        gitops.git(path, "init", "-q", "-b", "main")
+        for f in files:
+            with open(os.path.join(path, f), "w") as fh:
+                fh.write("x\n")
+        if commit:
+            gitops.git(path, "add", "-A")
+            gitops.git(path, "-c", "user.name=u", "-c", "user.email=u@example.invalid", "-c", "commit.gpgsign=false",
+                       "commit", "-q", "-m", "first")
+        return path
+
+    def test_a_repository_becomes_a_project_with_its_data_inside_and_excluded(self):
+        from freehands import gitops
+        path = self.repo()
+        p = projects.open_folder(path)
+        self.assertEqual((p["path"], p["exists"]), (os.path.realpath(path), True))
+        self.assertTrue(os.path.exists(os.path.join(path, ".freehands", "freehands.db")))
+        self.assertEqual(gitops.git(path, "status", "--porcelain"), "", "the project's data stays out of git status")
+        self.assertEqual([x["id"] for x in projects.listing()], [p["id"]])
+        self.assertEqual(projects.open_folder(path)["id"], p["id"], "opening it again reuses the project")
+        self.assertEqual(len(projects.listing()), 1)
+
+    def test_a_folder_inside_a_repository_opens_the_whole_repository(self):
+        path = self.repo(files=("README.md",))
+        os.makedirs(os.path.join(path, "src", "deep"))
+        p = projects.open_folder(os.path.join(path, "src", "deep"))
+        self.assertEqual(p["path"], os.path.realpath(path))
+
+    def test_an_empty_folder_and_a_new_path_get_a_new_repository(self):
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(empty)
+        self.assertTrue(projects.open_folder(empty)["exists"])
+        fresh = os.path.join(self.tmp, "fresh")
+        self.assertTrue(projects.open_folder(fresh)["exists"])
+        self.assertTrue(os.path.exists(os.path.join(fresh, ".git")))
+
+    def test_a_folder_with_files_but_no_repository_is_refused_and_left_alone(self):
+        path = os.path.join(self.tmp, "plain")
+        os.makedirs(path)
+        with open(os.path.join(path, "notes.txt"), "w") as f:
+            f.write("mine")
+        with self.assertRaises(projects.FolderError) as caught:
+            projects.open_folder(path)
+        self.assertEqual(caught.exception.code, "not_git")
+        self.assertEqual(sorted(os.listdir(path)), ["notes.txt"], "nothing was created or committed")
+
+    def test_a_repository_without_commits_but_with_files_is_refused(self):
+        path = self.repo(commit=False)
+        with self.assertRaises(projects.FolderError) as caught:
+            projects.open_folder(path)
+        self.assertEqual(caught.exception.code, "no_commit")
+
+    def test_a_detached_head_is_refused(self):
+        from freehands import gitops
+        path = self.repo()
+        gitops.git(path, "checkout", "-q", "--detach")
+        with self.assertRaises(projects.FolderError) as caught:
+            projects.open_folder(path)
+        self.assertEqual(caught.exception.code, "detached")
+
+    def test_browse_lists_sub_folders_and_marks_repositories(self):
+        path = self.repo()
+        projects.open_folder(path)
+        os.makedirs(os.path.join(self.tmp, "other"))
+        info = projects.browse(self.tmp)
+        names = {d["name"]: d for d in info["dirs"]}
+        self.assertTrue(names["proj"]["git"] and names["proj"]["project"])
+        self.assertFalse(names["other"]["git"])
+        self.assertNotIn("registry", [n for n in names if n.startswith(".")])
+        self.assertEqual(projects.browse(path)["parent"], os.path.dirname(os.path.abspath(path)))
+
+    def test_forget_drops_the_project_but_keeps_its_files(self):
+        path = self.repo()
+        p = projects.open_folder(path)
+        projects.forget(p["id"])
+        self.assertEqual(projects.listing(), [])
+        self.assertTrue(os.path.exists(os.path.join(path, ".freehands", "freehands.db")))
+
+
+class ProjectsOverHttp(WebCase):
+    def test_projects_and_folders_over_the_api(self):
+        status, data = self.request("GET", "/api/projects")
+        self.assertEqual(status, 200)
+        self.assertEqual([p["id"] for p in data["projects"]], [self.pid])
+        status, data = self.request("GET", "/api/fs?path=" + self.tmp)
+        self.assertEqual(status, 200)
+        self.assertIn("home", [d["name"] for d in data["dirs"]])
+        fresh = os.path.join(self.tmp, "new-project")
+        status, data = self.post("/api/projects", {"path": fresh})
+        self.assertEqual(status, 200, data)
+        other = data["project"]["id"]
+        status, data = self.request("GET", f"/api/p/{other}/requirements")
+        self.assertEqual((status, data["requirements"]), (200, []))
+        self.assertEqual(self.post(f"/api/projects/{other}/forget", {})[0], 200)
+        self.assertEqual(self.request("GET", f"/api/p/{other}/requirements")[0], 404)
+
+    def test_a_refused_folder_says_why(self):
+        plain = os.path.join(self.tmp, "plain")
+        os.makedirs(plain)
+        open(os.path.join(plain, "a.txt"), "w").close()
+        status, data = self.post("/api/projects", {"path": plain})
+        self.assertEqual((status, data["code"]), (409, "not_git"))
+        self.assertIn("git init", data["error"])
+
+    def test_folder_listing_needs_a_local_host(self):
+        self.assertEqual(self.request("GET", "/api/fs", host="evil.example")[0], 403)
+        self.assertEqual(self.request("POST", "/api/projects", body={"path": self.tmp}, host="evil.example")[0], 403)
