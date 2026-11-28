@@ -19,6 +19,12 @@ Task lifecycle:
                  ^             |
                  +-- rework <--+      any state -> escalated: a decision waits for a person.
     todo -> void (the plan was sent back)       escalated -> aborted, or back to where it was.
+
+A plan (v0.2, design 5.8) is several tasks of kind `dev`, with dependencies, and later one of kind
+`integration` the system creates. A dev task goes todo -> in_progress -> developed -> merged (into
+the requirement branch), or, marked review_first, through review first like a v0.1 task. The
+integration task starts in_review on the requirement branch and ends merged into main. A task
+made with v0.1's create_task has no kind and keeps v0.1's flow.
 """
 
 from __future__ import annotations
@@ -52,7 +58,8 @@ ABORT_OPTION = "终止这个需求"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS requirements (
-    id TEXT PRIMARY KEY, text TEXT NOT NULL, status TEXT NOT NULL, report TEXT, created REAL NOT NULL);
+    id TEXT PRIMARY KEY, text TEXT NOT NULL, status TEXT NOT NULL, report TEXT, created REAL NOT NULL,
+    summary TEXT);
 CREATE TABLE IF NOT EXISTS notes (
     id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL REFERENCES requirements(id), kind TEXT NOT NULL,
     text TEXT NOT NULL, ts REAL NOT NULL);
@@ -60,7 +67,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL REFERENCES requirements(id), title TEXT NOT NULL,
     spec TEXT NOT NULL, files TEXT NOT NULL, status TEXT NOT NULL, round INTEGER NOT NULL DEFAULT 0,
     round_limit INTEGER NOT NULL, ruling INTEGER NOT NULL DEFAULT 0, ruled INTEGER NOT NULL DEFAULT 0,
-    resume_status TEXT, pending_summary TEXT, pending_submission TEXT, summary TEXT);
+    resume_status TEXT, pending_summary TEXT, pending_submission TEXT, summary TEXT, kind TEXT, name TEXT,
+    depends_on TEXT, review_first INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS checks (
     id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), text TEXT NOT NULL,
     source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active');
@@ -103,6 +111,8 @@ ALLOWED = {
     "answer_decision": {"human"},
     "get_requirement": {"planner", "system"},
     "create_task": {"planner"},
+    "create_plan": {"planner"},
+    "create_integration": {"system"},
     "get_task": {"planner", "implementer", "reviewer", "system"},
     "start_work": {"system"},
     "submit_change": {"implementer"},
@@ -160,6 +170,38 @@ def owns(files: list[str], path: str) -> bool:
     return any(path == f or (f.endswith("/") and path.startswith(f)) for f in files)
 
 
+def same_place(a: str, b: str) -> bool:
+    """Do two owned paths name the same place on disk? Case-folded (a default macOS disk does not tell
+    Config.py from config.py), and a path is a directory of everything under it: `pkg` and `pkg/x.py`
+    cannot both exist (design 5.2, D10)."""
+    p, q = a.casefold().rstrip("/"), b.casefold().rstrip("/")
+    return p == q or p.startswith(q + "/") or q.startswith(p + "/")
+
+
+def cycle(deps: dict[str, list[str]]) -> list[str] | None:
+    """A dependency cycle as a list of names, or None."""
+    state: dict[str, int] = {}
+
+    def visit(node: str, path: list[str]) -> list[str] | None:
+        state[node] = 1
+        for nxt in deps.get(node, []):
+            if state.get(nxt) == 1:
+                return path[path.index(nxt):] + [nxt] if nxt in path else [node, nxt]
+            if state.get(nxt) is None:
+                found = visit(nxt, path + [nxt])
+                if found:
+                    return found
+        state[node] = 2
+        return None
+
+    for start in deps:
+        if state.get(start) is None:
+            found = visit(start, [start])
+            if found:
+                return found
+    return None
+
+
 def _matches(value, hint) -> bool:
     origin = typing.get_origin(hint)
     if hint is typing.Any:
@@ -192,7 +234,10 @@ def _describe(hint) -> str:
     if origin is list:
         return f"a list of {_describe(args[0]).removeprefix('a ').removeprefix('an ')}s" if args else "a list"
     if origin is dict:
-        return "an object mapping strings to strings"
+        key, val = args or (str, str)
+        return f"an object mapping {_describe(key).removeprefix('a ')}s to {_describe(val).removeprefix('a ')}s"
+    if hint is dict:
+        return "an object"
     return {bool: "true or false", int: "an integer", float: "a number", str: "a string"}.get(hint, str(hint))
 
 
@@ -221,7 +266,10 @@ class Store:
         for table, column, kind in (("tasks", "summary", "TEXT"), ("decisions", "detail", "TEXT"),  # older stores
                                     ("decisions", "kind", "TEXT"), ("decisions", "harness", "TEXT"),
                                     ("sessions", "harness", "TEXT"), ("sessions", "limited", "TEXT"),
-                                    ("sessions", "limited_until", "REAL"), ("sessions", "reaped", "INTEGER")):
+                                    ("sessions", "limited_until", "REAL"), ("sessions", "reaped", "INTEGER"),
+                                    ("requirements", "summary", "TEXT"), ("tasks", "kind", "TEXT"),
+                                    ("tasks", "name", "TEXT"), ("tasks", "depends_on", "TEXT"),
+                                    ("tasks", "review_first", "INTEGER NOT NULL DEFAULT 0")):
             if column not in {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
@@ -345,15 +393,53 @@ class Store:
             raise RuleError(f"no defect {defect_id} on {task_id}")
         return row
 
+    def _plan_tasks(self, requirement_id: str, kind: str = "dev") -> list[dict]:
+        return self._all("SELECT * FROM tasks WHERE requirement_id = ? AND status != 'void' AND kind = ? "
+                         "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", requirement_id, kind)
+
+    def _task_files(self, task) -> list[str]:
+        """What a task owns: its own files; for the integration task, those of every part of its plan."""
+        if task["kind"] == "integration":
+            return [f for t in self._plan_tasks(task["requirement_id"]) for f in json.loads(t["files"])]
+        return json.loads(task["files"])
+
+    def _task_check_ids(self, task) -> list[str]:
+        """The checks a task answers to: its own; for the integration task, every part's too (referred to,
+        not copied, so what a person changes on a part's check holds for the whole)."""
+        ids = [task["id"]]
+        if task["kind"] == "integration":
+            ids = [t["id"] for t in self._plan_tasks(task["requirement_id"])] + ids
+        return ids
+
+    def _checks_of(self, task) -> list[dict]:
+        ids = self._task_check_ids(task)
+        marks = ",".join("?" * len(ids))
+        return self._all(f"SELECT id, text, source FROM checks WHERE task_id IN ({marks}) AND status = 'active' "
+                         "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", *ids)
+
+    def _waiting_on(self, task) -> list[dict]:
+        """The tasks this dev task depends on that are not yet merged into the requirement branch."""
+        deps = json.loads(task["depends_on"] or "[]")
+        return [self._task(d) for d in deps if self._task(d)["status"] != "merged"]
+
     def _active_tasks(self, requirement_id: str) -> list[dict]:
         return self._all("SELECT * FROM tasks WHERE requirement_id = ? AND status != 'void' "
                          "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", requirement_id)
 
     def _open_decision(self, requirement_id: str) -> sqlite3.Row | None:
-        """The open question that stops this requirement. An account question (design 8.6) is not one:
-        it only pauses the sessions that use that account, wherever they are."""
+        """The first open question on this requirement, on any of its tasks or on itself. An account question
+        (design 8.6) is not one: it only pauses the sessions that use that account, wherever they are."""
         return self._one("SELECT * FROM decisions WHERE requirement_id = ? AND status = 'open' AND kind IS NULL "
                          "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER) LIMIT 1", requirement_id)
+
+    def _open_on(self, requirement_id: str, task_id: str | None) -> sqlite3.Row | None:
+        """The open question on one task, or (task None) on the requirement itself. A question on a part of a
+        plan stops that part and what waits for it; one on the requirement stops all of it (design 6.3)."""
+        if task_id:
+            return self._one("SELECT * FROM decisions WHERE requirement_id = ? AND status = 'open' AND kind IS NULL "
+                             "AND task_id = ? LIMIT 1", requirement_id, task_id)
+        return self._one("SELECT * FROM decisions WHERE requirement_id = ? AND status = 'open' AND kind IS NULL "
+                         "AND task_id IS NULL LIMIT 1", requirement_id)
 
     def _open_accounts(self, requirement_id: str | None = None) -> list[dict]:
         return self._all("SELECT * FROM decisions WHERE status = 'open' AND kind = 'account' AND "
@@ -414,7 +500,7 @@ class Store:
         return {"requirement_id": rid, "status": "draft"}
 
     def _approve_plan(self, ctx, add: list[str] | None = None, drop: list[str] | None = None,
-                      edit: dict[str, str] | None = None) -> dict:
+                      edit: dict[str, str] | None = None, add_to: dict[str, list[str]] | None = None) -> dict:
         """Accept the plan, optionally changing its checks first. Checks a person adds or rewrites
         are stored as typed and carry source `human`."""
         rid = ctx.requirement_id
@@ -444,10 +530,20 @@ class Store:
                 raise RuleError("an added check needs text")
             target = ctx.task_id or (tasks[0]["id"] if len(tasks) == 1 else None)
             if target not in task_ids:
-                raise RuleError("say which task the new check belongs to")
+                raise RuleError("the plan has several parts: say which part (task) the new check belongs to")
             cid = self._next_id("C", "checks")
             self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'human')", (cid, target, text))
             added.append(cid)
+        for target, texts in (add_to or {}).items():  # a plan of parts: new checks, each for the part it names
+            if target not in task_ids:
+                raise RuleError(f"{target} is not a part of this plan")
+            for text in texts:
+                if not text.strip():
+                    raise RuleError("an added check needs text")
+                cid = self._next_id("C", "checks")
+                self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'human')",
+                                (cid, target, text))
+                added.append(cid)
         for t in tasks:
             n = self._one("SELECT COUNT(*) AS n FROM checks WHERE task_id = ? AND status = 'active'", t["id"])["n"]
             if n < 2:
@@ -545,12 +641,14 @@ class Store:
         for t in self._all("SELECT * FROM tasks WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", rid):
             plans.append({
                 "task_id": t["id"], "status": t["status"], "title": t["title"], "spec": t["spec"],
-                "files": json.loads(t["files"]),
+                "files": json.loads(t["files"]), "kind": t["kind"],
+                "depends_on": json.loads(t["depends_on"] or "[]"), "review_first": bool(t["review_first"]),
                 "checks": self._all("SELECT id, text, source, status FROM checks WHERE task_id = ? ORDER BY "
                                     "CAST(SUBSTR(id, 3) AS INTEGER)", t["id"]),
             })
         return {
-            "requirement": {"id": rid, "text": req["text"], "status": req["status"], "report": req["report"]},
+            "requirement": {"id": rid, "text": req["text"], "status": req["status"], "report": req["report"],
+                            "plan_summary": req["summary"]},
             "human_notes": self._all("SELECT id, kind, text FROM notes WHERE requirement_id = ? ORDER BY ts", rid),
             "human_answers": self._answers(rid, None, every=True),
             "open_question": (lambda d: d and {"decision_id": d["id"], "question": d["question"]})(
@@ -586,6 +684,128 @@ class Store:
         self.db.execute("UPDATE requirements SET status = 'awaiting_approval' WHERE id = ?", (rid,))
         return {"task_id": tid, "checks": len(checks), "requirement_status": "awaiting_approval",
                 "note": "A person reviews the plan before any work starts."}
+
+    def _create_plan(self, ctx, summary: str, tasks: list[dict]) -> dict:
+        """The whole plan in one call (design 5.8, 5.6): every part, its dependencies, and the explanation
+        for the person. All or nothing: a refusal creates nothing and names everything to change."""
+        rid = self._req_of(ctx)
+        req = self._requirement(rid)
+        if req["status"] != "draft":
+            raise RuleError(f"requirement {rid} is `{req['status']}`; a plan is made only while it is `draft`")
+        if self._open_on(rid, None):
+            raise RuleError("a question to a person on this requirement is still open; wait for the answer")
+        if self._active_tasks(rid):
+            raise RuleError("this requirement already has its plan")
+        problems = []
+        if not summary.strip():
+            problems.append("write `summary`, the plan explained to the person, who approves it from that text")
+        if not tasks:
+            raise RuleError("a plan needs at least one part")
+        parts: dict[str, dict] = {}
+        for i, t in enumerate(tasks):
+            if not isinstance(t, dict):
+                raise RuleError(f"part {i + 1} must be an object")
+            name = str(t.get("name") or "").strip()
+            label = name or f"#{i + 1}"
+            if not name:
+                problems.append(f"part {label} needs a `name`")
+            elif name in parts:
+                problems.append(f"two parts are named {name}; names must be unique in the plan")
+            for key in ("title", "spec"):
+                if not isinstance(t.get(key), str) or not t[key].strip():
+                    problems.append(f"part {label} needs a `{key}`")
+            raw_files = t.get("files")
+            files: list[str] = []
+            if not isinstance(raw_files, list) or not raw_files or not all(isinstance(f, str) for f in raw_files):
+                problems.append(f"part {label} must list the files it owns in `files`")
+            else:
+                try:
+                    files = self._clean_files(raw_files)
+                except RuleError as bad:
+                    problems.append(f"part {label}: {bad}")
+            checks = t.get("checks")
+            if not isinstance(checks, list) or len([c for c in checks if isinstance(c, str) and c.strip()]) < 2:
+                problems.append(f"part {label} needs at least two acceptance checks the reviewer can test one by one")
+            deps = t.get("depends_on", [])
+            if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
+                problems.append(f"part {label}: `depends_on` must be a list of part names")
+                deps = []
+            if not isinstance(t.get("review_first", False), bool):
+                problems.append(f"part {label}: `review_first` must be true or false")
+            for i2, a in enumerate(files):  # the same place twice in one part's own list
+                for b in files[i2 + 1:]:
+                    if same_place(a, b):
+                        problems.append(f"part {label} lists {a} and {b}, which are the same place on disk")
+            parts[name or label] = {"t": t, "files": files, "deps": [d.strip() for d in deps]}
+        for name, p in parts.items():
+            for d in p["deps"]:
+                if d not in parts:
+                    problems.append(f"part {name} depends on {d}, which is not a part of this plan")
+                elif d == name:
+                    problems.append(f"part {name} depends on itself")
+        if not problems:
+            found = cycle({n: p["deps"] for n, p in parts.items()})
+            if found:
+                problems.append("the dependencies go round in a circle: " + " -> ".join(found))
+        names = list(parts)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                for fa in parts[a]["files"]:
+                    for fb in parts[b]["files"]:
+                        if same_place(fa, fb):
+                            problems.append(f"parts {a} and {b} both own {fa} / {fb}; give every file to exactly "
+                                            "one part")
+        if problems:
+            raise RuleError("the plan was not created; change these and call create_plan again: "
+                            + "; ".join(dict.fromkeys(problems)))
+        ids = {}
+        for name in names:
+            ids[name] = self._next_id("T", "tasks")
+            p = parts[name]
+            self.db.execute("INSERT INTO tasks (id, requirement_id, title, spec, files, status, round_limit, kind, "
+                            "name, depends_on, review_first) VALUES (?,?,?,?,?, 'todo', ?, 'dev', ?, '[]', ?)",
+                            (ids[name], rid, p["t"]["title"].strip(), p["t"]["spec"].strip(),
+                             json.dumps(p["files"], ensure_ascii=False), ROUND_LIMIT, name,
+                             int(bool(p["t"].get("review_first")))))
+            for text in [c for c in p["t"]["checks"] if isinstance(c, str) and c.strip()]:
+                self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'planner')",
+                                (self._next_id("C", "checks"), ids[name], text.strip()))
+        for name in names:
+            self.db.execute("UPDATE tasks SET depends_on = ? WHERE id = ?",
+                            (json.dumps([ids[d] for d in parts[name]["deps"]]), ids[name]))
+        self.db.execute("UPDATE requirements SET status = 'awaiting_approval', summary = ? WHERE id = ?",
+                        (summary.strip(), rid))
+        return {"parts": {n: ids[n] for n in names}, "requirement_status": "awaiting_approval",
+                "note": "A person reviews the plan before any work starts."}
+
+    def _create_integration(self, ctx, sha: str) -> dict:
+        """When every part is merged into the requirement branch: the one task that reviews the whole and
+        fixes what it finds (design 5.8). It starts in review, on the requirement branch's latest commit."""
+        rid = self._req_of(ctx)
+        req = self._requirement(rid)
+        if req["status"] != "approved":
+            raise RuleError(f"requirement {rid} is `{req['status']}`")
+        parts = self._plan_tasks(rid)
+        if not parts:
+            raise RuleError(f"requirement {rid} has no plan of parts")
+        if self._plan_tasks(rid, "integration"):
+            raise RuleError(f"requirement {rid} already has its integration task")
+        left = [t["id"] for t in parts if t["status"] != "merged"]
+        if left:
+            raise RuleError("these parts are not merged into the requirement branch yet: " + ", ".join(left))
+        if not sha.strip():
+            raise RuleError("the integration task needs the requirement branch's commit")
+        tid = self._next_id("T", "tasks")
+        files = [f for t in parts for f in json.loads(t["files"])]
+        self.db.execute("INSERT INTO tasks (id, requirement_id, title, spec, files, status, round_limit, kind, "
+                        "depends_on) VALUES (?,?,?,?,?, 'in_review', ?, 'integration', ?)",
+                        (tid, rid, "整体检查", "Integration of the whole plan: the parts were built separately and "
+                         "merged into one branch; make them work together. You may change any file of the plan.",
+                         json.dumps(files, ensure_ascii=False), ROUND_LIMIT, json.dumps([t["id"] for t in parts])))
+        cid = self._next_id("CH", "changes")
+        self.db.execute("INSERT INTO changes (id, task_id, sha, round, summary, author, submission, ignored) "
+                        "VALUES (?,?,?, 0, 'the merged parts', 'system', ?, '[]')", (cid, tid, sha.strip(), f"{tid}.0"))
+        return {"task_id": tid, "change_id": cid, "status": "in_review"}
 
     def _rule_dispute(self, ctx, defect_id: str, verdict: str, reason: str, quote: str) -> dict:
         task = self._task(ctx.task_id)
@@ -644,6 +864,8 @@ class Store:
         unmerged = [t["id"] for t in self._active_tasks(rid) if t["status"] != "merged"]
         if unmerged:
             raise RuleError("these tasks are not merged yet: " + ", ".join(unmerged))
+        if self._plan_tasks(rid) and not any(t["status"] == "merged" for t in self._plan_tasks(rid, "integration")):
+            raise RuleError("the whole has not been reviewed and merged into main yet; the report comes after that")
         if not text.strip():
             raise RuleError("the report needs text")
         self.db.execute("UPDATE requirements SET status = 'delivered', report = ? WHERE id = ?", (text.strip(), rid))
@@ -671,19 +893,28 @@ class Store:
             latest["ignored_paths"] = json.loads(latest.pop("ignored"))
         # Short and decisive first, the long spec last: a harness that cuts a long tool result down to its
         # beginning and end (agy keeps a preview of both) still shows the person's words and every check.
-        return {
+        view = {
             "requirement": {"id": req["id"], "text": req["text"]},
-            "acceptance_checks": self._all("SELECT id, text, source FROM checks WHERE task_id = ? AND status = 'active' "
-                                           "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task["id"]),
-            "human_answers": self._answers(req["id"], task["id"]),
+            "acceptance_checks": self._checks_of(task),
+            # The integration task may rewrite every part: it sees what the person answered on each of them.
+            "human_answers": self._answers(req["id"], task["id"], every=task["kind"] == "integration"),
             "defects": self._all("SELECT id, check_id, file, summary, status, failed_fixes, fix_note, verify_note, "
                                  "dispute_reason, ruling_note FROM defects WHERE task_id = ? AND status != 'closed' "
                                  "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task["id"]),
             "latest_change": latest,
-            "task": {"id": task["id"], "title": task["title"], "files": json.loads(task["files"]),
+            "task": {"id": task["id"], "title": task["title"], "files": self._task_files(task),
                      "status": task["status"], "round": task["round"], "round_limit": task["round_limit"],
                      "waiting_for_ruling": bool(task["ruling"]), "spec": task["spec"]},
         }
+        if task["kind"] == "dev":  # a part: what it builds on, read only, and who owns the rest (design 5.8)
+            view["depends_on_parts"] = [{"title": d["title"], "spec": d["spec"], "files": json.loads(d["files"])}
+                                        for d in (self._task(x) for x in json.loads(task["depends_on"] or "[]"))]
+            view["other_parts"] = [{"title": t["title"], "files": json.loads(t["files"])}
+                                   for t in self._plan_tasks(task["requirement_id"]) if t["id"] != task["id"]]
+        elif task["kind"] == "integration":
+            view["parts"] = [{"title": t["title"], "spec": t["spec"], "files": json.loads(t["files"])}
+                             for t in self._plan_tasks(task["requirement_id"])]
+        return view
 
     def _start_work(self, ctx) -> dict:
         task = self._task(ctx.task_id)
@@ -691,6 +922,11 @@ class Store:
         req = self._requirement(task["requirement_id"])
         if req["status"] != "approved":
             raise RuleError(f"requirement {req['id']} is `{req['status']}`; work starts only after a person approves the plan")
+        if task["kind"] == "integration":
+            raise RuleError("the integration task is created in review; it is never started")
+        waiting = self._waiting_on(task)
+        if waiting:
+            raise RuleError(f"{task['id']} waits for the parts it depends on: " + ", ".join(t["id"] for t in waiting))
         self.db.execute("UPDATE tasks SET status = 'in_progress' WHERE id = ?", (task["id"],))
         return {"status": "in_progress"}
 
@@ -728,9 +964,11 @@ class Store:
                         "VALUES (?,?,?,?,?,?,?,?)", (cid, task["id"], sha, task["round"], task["pending_summary"],
                                                      author, task["pending_submission"],
                                                      json.dumps(ignored or [], ensure_ascii=False)))
-        self.db.execute("UPDATE tasks SET status = 'in_review', pending_summary = NULL, pending_submission = NULL "
-                        "WHERE id = ?", (task["id"],))
-        return {"change_id": cid, "status": "in_review"}
+        # A part with no review of its own is done once committed; it is reviewed with the whole (design 5.8).
+        status = "developed" if task["kind"] == "dev" and not task["review_first"] else "in_review"
+        self.db.execute("UPDATE tasks SET status = ?, pending_summary = NULL, pending_submission = NULL "
+                        "WHERE id = ?", (status, task["id"]))
+        return {"change_id": cid, "status": status}
 
     def _mark_fixed(self, ctx, defect_id: str, note: str) -> dict:
         task = self._task(ctx.task_id)
@@ -761,10 +999,10 @@ class Store:
     def _report_defect(self, ctx, check_id: str, file: str, summary: str) -> dict:
         task = self._task(ctx.task_id)
         self._require(task, "in_review")
-        if self._one("SELECT 1 FROM checks WHERE id = ? AND task_id = ? AND status = 'active'", check_id, task["id"]) is None:
+        if check_id not in {c["id"] for c in self._checks_of(task)}:
             raise RuleError(f"{check_id} is not an acceptance check of {task['id']}. A defect must cite the "
                             "check it violates; if no check covers the problem, call escalate instead.")
-        files = json.loads(task["files"])
+        files = self._task_files(task)
         if not owns(files, file):
             raise RuleError(f"{file} is not one of this task's files: {files}. If the problem lies outside them, "
                             "call escalate instead.")
@@ -893,8 +1131,10 @@ class Store:
 
     def _raise_decision(self, rid: str, task_id: str | None, actor: str, question: str, options: list[str],
                         effects: list[str] | None = None, detail: str = "", void_submission: bool = True) -> str:
-        """Stop for a person. A task keeps the status it had, so it can go on from there."""
-        if self._open_decision(rid):
+        """Stop for a person. A task keeps the status it had, so it can go on from there. One open question
+        per task, and one on the requirement itself: two parts of a plan may ask at the same time."""
+        planned = any(t["kind"] for t in self._active_tasks(rid))  # v0.1's single task: one question at a time
+        if self._open_on(rid, task_id) or (not planned and self._open_decision(rid)):
             raise RuleError(f"requirement {rid} is already waiting for a person")
         effects = list(effects or ["resume"] * len(options))
         if "abort" not in effects:  # a person can always stop
@@ -917,7 +1157,9 @@ class Store:
 
     def _merge(self, ctx) -> dict:
         task = self._task(ctx.task_id)
-        if task["status"] != "accepted":
+        if task["status"] == "developed":
+            pass  # a part without a review of its own, merged into the requirement branch
+        elif task["status"] != "accepted":
             raise RuleError(f"task {task['id']} is `{task['status']}`; only an accepted task can be merged")
         self.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (task["id"],))
         return {"status": "merged"}
@@ -1020,7 +1262,8 @@ class Store:
                             (s["harness"] or s["agent"], time.time()))
         stalls = self.stalls(rid, s["task_id"])
         result["stalls"] = stalls
-        if not limited and stalls >= MAX_STALLS and not self._open_decision(rid) and \
+        if not limited and stalls >= MAX_STALLS and not self._open_on(rid, s["task_id"]) and \
+                not self._open_on(rid, None) and \
                 self._requirement(rid)["status"] not in TERMINAL_REQUIREMENT:
             # Counted per task, asked about that task: only it, and what waits on it, stops (design 6.3).
             task = self._task(s["task_id"]) if s["task_id"] else None

@@ -242,6 +242,21 @@ def commit_submission(impl: str, owns, message: str, submission: str, base: str 
     return git(impl, "rev-parse", "HEAD"), ignored
 
 
+def merge_into(tree: str, branch: str, message: str) -> str:
+    """Merge `branch` into the branch checked out in `tree`, one of FreeHands' own worktrees (a part into
+    its requirement branch, design 7.3). Already merged is fine. A conflict undoes only this merge and
+    raises. Returns the tree's new tip."""
+    tip = git(tree, "rev-parse", branch)
+    if ok(tree, "merge-base", "--is-ancestor", tip, "HEAD"):
+        return git(tree, "rev-parse", "HEAD")
+    proc = subprocess.run(["git", "-C", tree, *NO_HOOKS, "merge", "-q", "--no-ff", "--no-verify", "-m", message,
+                           branch], capture_output=True, text=True, env=_env())
+    if proc.returncode != 0:
+        subprocess.run(["git", "-C", tree, "merge", "--abort"], capture_output=True, env=_env())
+        raise GitError(f"merging {branch} into the requirement branch conflicts", proc.stderr.strip() or proc.stdout.strip())
+    return git(tree, "rev-parse", "HEAD")
+
+
 def checkout_review(review: str, sha: str) -> None:
     git(review, "checkout", "-q", "--detach", "-f", sha)
     git(review, "clean", "-q", "-fdx")

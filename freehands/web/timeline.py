@@ -59,9 +59,15 @@ def timeline(store: Store, rid: str) -> list[dict]:
             items.append({**base, "kind": "plan", "task": task["id"], "title": task["title"], "spec": task["spec"],
                           "files": json.loads(task["files"]), "task_status": task["status"],
                           "checks": store.checks(task["id"], active_only=False)})
+        elif a == "create_plan":
+            for tid_ in (result.get("parts") or {}).values():
+                task = store.task(tid_)
+                items.append({**base, "id": f"{base['id']}-{tid_}", "kind": "plan", "task": task["id"],
+                              "title": task["title"], "spec": task["spec"], "files": json.loads(task["files"]),
+                              "task_status": task["status"], "checks": store.checks(task["id"], active_only=False)})
         elif a == "approve_plan":
-            items.append({**base, "kind": "approval", "add": args.get("add") or [], "drop": args.get("drop") or [],
-                          "edit": args.get("edit") or {}})
+            items.append({**base, "kind": "approval", "drop": args.get("drop") or [], "edit": args.get("edit") or {},
+                          "add": (args.get("add") or []) + [t for ts in (args.get("add_to") or {}).values() for t in ts]})
         elif a == "replan":
             items.append({**base, "kind": "replan", "text": args.get("note", ""), "voided": result.get("voided", [])})
         elif a == "answer_decision":
@@ -72,10 +78,15 @@ def timeline(store: Store, rid: str) -> list[dict]:
             items.append({**base, "kind": "system", "text": f"{base['task']} 开工"})
         elif a == "record_change":
             ignored = args.get("ignored") or []
-            items.append({**base, "kind": "system", "text": f"提交 {args.get('sha', '')[:10]}，送去验收"
+            done = "，写好了（和其他部分一起检查）" if result.get("status") == "developed" else "，送去验收"
+            items.append({**base, "kind": "system", "text": f"提交 {args.get('sha', '')[:10]}{done}"
                           + (f"；任务之外的改动没有提交：{', '.join(ignored)}" if ignored else "")})
+        elif a == "create_integration":
+            items.append({**base, "kind": "system", "text": f"各部分都已合进需求分支，建 {result.get('task_id')} 整体检查"})
         elif a == "merge":
-            items.append({**base, "kind": "system", "text": f"{base['task']} 已合并到主分支"})
+            kind = (store._one("SELECT kind FROM tasks WHERE id = ?", base["task"]) or {"kind": None})["kind"]
+            items.append({**base, "kind": "system", "text": f"{base['task']} 已合进需求分支" if kind == "dev"
+                          else f"{base['task']} 已合并到主分支"})
         elif a == "end_session":
             s = sessions.get(_session_n(store, args.get("token")))
             if s:
@@ -175,9 +186,22 @@ def summary(store: Store) -> list[dict]:
         task = store.current_task(req["id"])
         waiting = bool(store.open_decision(req["id"]) or store.open_account_decisions(req["id"])) \
             or req["status"] == "awaiting_approval"
+        shown = task and {"id": task["id"], "status": task["status"], "round": task["round"],
+                          "round_limit": task["round_limit"]}
+        parts = [t for t in store._active_tasks(req["id"]) if t["kind"] == "dev"]
+        if parts:  # a plan: the integration once it exists; before, the parts together (design 6.1)
+            integ = next((t for t in store._active_tasks(req["id"]) if t["kind"] == "integration"), None)
+            if integ:
+                shown = {"id": integ["id"], "status": integ["status"], "round": integ["round"],
+                         "round_limit": integ["round_limit"]}
+            else:
+                started = any(t["status"] != "todo" for t in parts)
+                shown = {"id": None, "status": "escalated" if any(t["status"] == "escalated" for t in parts)
+                         else "in_progress" if started else "todo",
+                         "round": max(t["round"] for t in parts), "round_limit": None,
+                         "parts": len(parts), "parts_done": sum(t["status"] == "merged" for t in parts)}
         out.append({"id": req["id"], "text": req["text"], "status": req["status"], "waiting": waiting,
-                    "task": task and {"id": task["id"], "status": task["status"], "round": task["round"],
-                                      "round_limit": task["round_limit"]}})
+                    "task": shown})
     return out
 
 
@@ -205,7 +229,14 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
     def check_text(task_id, check_id):
         if check_id not in texts and task_id:
             texts.update({c["id"]: c["text"] for c in store.checks(task_id, active_only=False)})
+        if check_id and check_id not in texts:  # the whole's review cites the parts' checks
+            row = store._one("SELECT text FROM checks WHERE id = ?", check_id)
+            texts[check_id] = row["text"] if row else ""
         return texts.get(check_id, "")
+
+    def title(task_id):
+        row = store._one("SELECT title, kind, review_first FROM tasks WHERE id = ?", task_id) if task_id else None
+        return dict(row) if row else {"title": "", "kind": None, "review_first": 0}
 
     def defect_text(task_id, defect_id):
         if defect_id not in defect_check and task_id:
@@ -231,24 +262,52 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
                 voided=task["status"] == "void",
                 spec=task["spec"], files=json.loads(task["files"]),
                 checks=store.checks(task["id"], active_only=False))
+        elif a == "create_plan":
+            parts = []
+            ids = list((result.get("parts") or {}).values())
+            for tid_ in ids:
+                task = store.task(tid_)
+                after = [store.task(d)["title"] for d in json.loads(task["depends_on"] or "[]")]
+                parts.append({"task": tid_, "title": task["title"], "after": after,
+                              "review_first": bool(task["review_first"]), "spec": task["spec"],
+                              "files": json.loads(task["files"]), "checks": store.checks(tid_, active_only=False)})
+            voided = bool(ids) and store.task(ids[0])["status"] == "void"
+            say(e, "plan", who="freehands", task=ids[-1] if ids else None, summary=args.get("summary", ""),
+                voided=voided, parts=parts, checks=[c for p in parts for c in p["checks"]], title="", spec="", files=[])
         elif a == "approve_plan":
             say(e, "approval", who="human", add=args.get("add") or [], drop=args.get("drop") or [],
                 edit=args.get("edit") or {}, texts={c: check_text(tid or _task_of_check(store, c), c)
-                                                    for c in (args.get("drop") or [])})
+                                                    for c in (args.get("drop") or [])},
+                add_to=args.get("add_to") or {})
         elif a == "replan":
             say(e, "replan", who="human", text=args.get("note", ""))
         elif a == "answer_decision":
             say(e, "answer", who="human", choice=result.get("choice"), text=args.get("note", ""),
                 check=args.get("new_check", ""))
         elif a == "start_work":
-            say(e, "progress", who="freehands", text="计划确认了，开始写代码。")
+            t = title(tid)
+            # By part (design 6.1): named by its title, never by an id.
+            say(e, "progress", who="freehands", text=f"「{t['title']}」开始写了。" if t["kind"] == "dev"
+                else "计划确认了，开始写代码。")
         elif a == "record_change":
             n = changes.get(tid, 0)
             changes[tid] = n + 1
-            say(e, "progress", who="freehands", text="第一版写好了，正在检查。" if n == 0 else "改好了，正在重新检查。")
+            t = title(tid)
+            if t["kind"] == "dev" and n == 0:
+                text = f"「{t['title']}」写好了，先检查一下，再让后面的部分接着做。" if t["review_first"] \
+                    else f"「{t['title']}」写好了。"
+            elif t["kind"] == "integration":  # its first change is the merged parts, recorded by the system
+                text = "改好了，正在重新检查。"
+            else:
+                text = "第一版写好了，正在检查。" if n == 0 else "改好了，正在重新检查。"
+            say(e, "progress", who="freehands", text=text)
+        elif a == "create_integration":
+            say(e, "progress", who="freehands", text="各部分都写好了，合在一起，开始整体检查。")
         elif a == "finish_review":
             if args.get("verdict") == "approve":
-                say(e, "progress", who="freehands", text="检查通过了。")
+                t = title(tid)
+                say(e, "progress", who="freehands", text=f"「{t['title']}」检查通过了，后面的部分可以开始了。"
+                    if t["kind"] == "dev" else "检查通过了。")
             else:
                 unmet = list(dict.fromkeys(t for t in (defect_text(tid, d) for d in result.get("open_defects", [])) if t))
                 say(e, "progress", who="freehands", text=f"检查发现还有 {len(unmet) or '几'} 处没满足要求，正在修改：",
@@ -264,7 +323,8 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
             say(e, "progress", who="freehands", text="修改的轮数到上限了。我判断剩下的问题还能修好，再给两轮。",
                 reason=args.get("reason", ""))
         elif a == "merge":
-            say(e, "progress", who="freehands", text="代码已经合并到主分支。")
+            if title(tid)["kind"] != "dev":  # a part going into the requirement branch is not news to the person
+                say(e, "progress", who="freehands", text="代码已经合并到主分支。")
         elif a == "write_report":
             say(e, "report", who="freehands", text=args.get("text", ""))
 
@@ -291,12 +351,22 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
 
     running = [s for s in store.sessions(rid) if s["ended"] is None and s["valid"]]
     # Once it is the person's turn, an agent still wrapping up its own turn is not news to them.
-    their_turn = store.open_decision(rid) or store.open_account_decisions(rid) \
-        or store.requirement(rid)["status"] == "awaiting_approval"
+    planned = any(t["kind"] for t in store._active_tasks(rid))
+    # In a plan, a question on one part stops only that part: the others' work is still news.
+    asked = store._open_on(rid, None) if planned else store.open_decision(rid)
+    their_turn = asked or store.open_account_decisions(rid) or store.requirement(rid)["status"] == "awaiting_approval"
     if running and not their_turn:
         s = running[-1]
-        items.append({"id": f"live{s['n']}", "ts": s["started"], "order": s["started"], "kind": "working",
-                      "who": "freehands", "doing": DOING.get(s["purpose"], "工作"), "started": s["started"]})
+        doing = DOING.get(s["purpose"], "工作")
+        parts = [store.task(x["task_id"])["title"] for x in running if x["task_id"] and x["purpose"] == "implement"
+                 and store.task(x["task_id"])["kind"] == "dev"]
+        if len(parts) > 1:  # several parts at once (design 6.1): said by part, by title
+            doing = f"同时写 {len(parts)} 部分：" + "、".join(f"「{t}」" for t in parts)
+        elif len(running) > 1:
+            doing = "同时做 " + "、".join(dict.fromkeys(DOING.get(x["purpose"], "工作") for x in running))
+        first = min(x["started"] for x in running)
+        items.append({"id": f"live{s['n']}", "ts": first, "order": first, "kind": "working",
+                      "who": "freehands", "doing": doing, "started": first})
     return items
 
 

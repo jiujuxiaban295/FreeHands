@@ -45,6 +45,39 @@ TOOLS = {
                                            "that they did not state; anything that goes beyond what they asked for, "
                                            "so they can strike it out."}},
         ("title", "spec", "files", "checks", "summary")),
+    "create_plan": tool(
+        "create_plan",
+        "Create the whole plan in one call: the explanation for the person and every part. Parts with no "
+        "dependency between them are developed at the same time, each in its own copy of the repository; when "
+        "every part is in, one review of the whole covers all the checks. All or nothing: a refused plan creates "
+        "nothing, and the refusal says what to change. A person reviews the plan before any work starts.",
+        {"summary": {**STR, "description": "The plan explained to the person, who approves it from this text "
+                                           "alone: in the language of their requirement, short sentences, Markdown, "
+                                           "no ids and no code."},
+         "tasks": {"type": "array", "minItems": 1, "items": {
+             "type": "object", "additionalProperties": False,
+             "required": ["name", "title", "spec", "files", "checks", "depends_on", "review_first"],
+             "properties": {
+                 "name": {**STR, "description": "A short name for this part, used only to refer to it in depends_on."},
+                 "title": {**STR, "description": "What this part is, in the language of the requirement. The person "
+                                                 "sees it as the part's name in progress reports."},
+                 "spec": {**STR, "description": "Everything an implementer needs who sees only this part, the titles "
+                                                "and specs of the parts it depends on, and the code they left in the "
+                                                "repository. Spell out every interface other parts rely on: names, "
+                                                "signatures, file formats."},
+                 "files": {"type": "array", "items": STR, "minItems": 1,
+                           "description": "Repository paths this part owns; a path ending in `/` owns a directory. No "
+                                          "two parts may own the same path, and only owned files are committed."},
+                 "checks": {"type": "array", "items": STR, "minItems": 2,
+                            "description": "Acceptance checks, one observable behaviour each."},
+                 "depends_on": {"type": "array", "items": STR,
+                                "description": "Names of parts whose code must be in the repository before this part "
+                                               "starts. Empty if it can start at once."},
+                 "review_first": {"type": "boolean",
+                                  "description": "Review and fix this part before any part that depends on it starts. "
+                                                 "Use it for a foundation many parts build on; otherwise false: every "
+                                                 "part is reviewed together at the end."}}}}},
+        ("summary", "tasks")),
     "submit_change": tool(
         "submit_change",
         "Declare your work finished. The system commits the task's files and sends them to review. Refused while "
@@ -104,7 +137,7 @@ TOOLS = {
 }
 
 BY_PURPOSE = {
-    ("planner", "plan"): ["get_requirement", "create_task", "escalate"],
+    ("planner", "plan"): ["get_requirement", "create_plan", "escalate"],
     ("planner", "ruling"): ["get_requirement", "get_task", "rule_dispute", "dismiss_defect", "extend_rounds",
                             "escalate"],
     ("planner", "report"): ["get_requirement", "get_task", "write_report", "escalate"],
@@ -113,5 +146,16 @@ BY_PURPOSE = {
 }
 
 
+# Accepted but never listed: v0.1's single-task create_task, kept for homes made before plans and for the
+# fake harness's v0.1 scenarios. A model is shown create_plan only.
+UNLISTED = {("planner", "plan"): ["create_task"]}
+
+
 def tools_for(role: str, purpose: str) -> list[str]:
+    """What a session is shown (tools/list)."""
     return BY_PURPOSE.get((role, purpose), [])
+
+
+def callable_for(role: str, purpose: str) -> list[str]:
+    """What a session may call: what it is shown, and the unlisted v0.1 tools."""
+    return tools_for(role, purpose) + UNLISTED.get((role, purpose), [])
