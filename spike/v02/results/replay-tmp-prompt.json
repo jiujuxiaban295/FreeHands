@@ -1,0 +1,808 @@
+[
+ {
+  "label": "ds-T-6-r1-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 55.8,
+  "start_offset": 1795861338.3696399,
+  "tokens_in": 430451,
+  "tokens_cached": 383872,
+  "tokens_out": 1730,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审核通过。全部 90 项测试通过，两项已修复问题均已验证；自定义 CSV、中文及较长门店名称、缺失值和非法输入的检查也已完成。",
+  "test_runs": [
+   {
+    "ran": 90,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:1",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_prompt-1-late"
+ },
+ {
+  "label": "ledger-T-1-r1-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 57.4,
+  "start_offset": 1795861338.4355478,
+  "tokens_in": 288767,
+  "tokens_cached": 261248,
+  "tokens_out": 1708,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review approved. All 43 core tests passed, the three reported fixes were verified, and the additional input and round-trip probes passed.",
+  "test_runs": [
+   {
+    "ran": 43,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:1",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_prompt-1-late"
+ },
+ {
+  "label": "ledger-T-1-r2-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 46.3,
+  "start_offset": 1795861338.509136,
+  "tokens_in": 323110,
+  "tokens_cached": 295936,
+  "tokens_out": 1209,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审核通过。45 项测试全部通过，已验证汇率精度问题的修复，并检查了空文件、缺失值、长中文名称和含引号备注等输入。",
+  "test_runs": [
+   {
+    "ran": 45,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:2",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_prompt-1-late"
+ },
+ {
+  "label": "ledger-T-5-r1-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 67.0,
+  "start_offset": 1795861338.588516,
+  "tokens_in": 447635,
+  "tokens_cached": 408704,
+  "tokens_out": 2010,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with changes requested. All 151 tests passed, and the four previously fixed defects were verified.\n\nOne defect remains: an unclosed quote in a hand-edited CSV can cause the next record to be absorbed into a note and saved without an error.",
+  "test_runs": [
+   {
+    "ran": 151,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:1",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-5",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "导入手工编辑的 CSV 时，未闭合的引号不会触发校验错误：例如备注以 `\"lunch` 开始且下一行是另一笔记录，解析器会把下一行吞进备注并成功写入 JSON，造成记录丢失。应拒绝这种格式错误并保持原数据文件不变。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_prompt-1-late"
+ },
+ {
+  "label": "home-T-5-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 29.5,
+  "start_offset": 1795861286.1114082,
+  "tokens_in": 192977,
+  "tokens_cached": 163328,
+  "tokens_out": 470,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with changes requested. `mean([])` raises `ZeroDivisionError` instead of `ValueError`, and the unittest suite does not cover the empty-list case. The existing normal-input test passes.",
+  "test_runs": [
+   {
+    "ran": 1,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p1/home:T-5:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-10",
+    "file": "stats_avg.py",
+    "summary": "mean([]) raises ZeroDivisionError instead of the required ValueError. The unittest suite also has no empty-list test to catch this behavior.",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-1"
+ },
+ {
+  "label": "ds-T-1-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 41.7,
+  "start_offset": 1795861286.175127,
+  "tokens_in": 244328,
+  "tokens_cached": 217088,
+  "tokens_out": 1302,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review approved. The generated dataset and CSV processing meet the acceptance checks, and all 23 tests passed. Additional probes covered missing values, invalid dates, stray quotes, and long and non-ASCII store names.",
+  "test_runs": [
+   {
+    "ran": 23,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-1:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-1"
+ },
+ {
+  "label": "ds-T-6-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 52.0,
+  "start_offset": 1795861286.2394571,
+  "tokens_in": 476827,
+  "tokens_cached": 432640,
+  "tokens_out": 1511,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查完成，已请求修改：较长的中文门店名会在 SVG 图表中被裁切或互相遮挡。\n\n现有 87 项单元测试和集成测试全部通过。",
+  "test_runs": [
+   {
+    "ran": 87,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-35",
+    "file": "sales_forecast/reporting.py",
+    "summary": "图表高度固定为 480，门店标签以 -30 度旋转但未按名称长度留出底部空间；例如自定义门店名“香港中環皇后大道旗艦店分店”时，标签从 y=414 向下延伸超过画布底边，部分名称被裁切，较长名称还会互相遮挡。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-1"
+ },
+ {
+  "label": "ledger-T-1-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 40.1,
+  "start_offset": 1795861286.305137,
+  "tokens_in": 239027,
+  "tokens_cached": 213248,
+  "tokens_out": 1176,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查通过，已提交 approve。40 项单元测试全部通过；中文和长分类名称往返、空文件、缺失字段及多余引号等案例也符合预期。",
+  "test_runs": [
+   {
+    "ran": 40,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-1"
+ },
+ {
+  "label": "ledger-T-5-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 48.0,
+  "start_offset": 1795861286.3728251,
+  "tokens_in": 383937,
+  "tokens_cached": 346496,
+  "tokens_out": 1119,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with changes requested. All 146 tests passed, but malformed quoted CSV fields can be imported with altered data instead of being rejected. The defect was recorded for correction.",
+  "test_runs": [
+   {
+    "ran": 146,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "CSV parsing accepts malformed quoted fields and imports altered data instead of rejecting the invalid row. For example, a row ending in `food,\"lunch` (unclosed quote) or `food,\"lunch\"oops` is saved successfully, with the latter note silently changed to `lunchoops`, so the existing JSON can be modified by an invalid CSV.",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-1"
+ },
+ {
+  "label": "ds-T-6-r1-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": false,
+  "seconds": 24.7,
+  "start_offset": 1795861741.116659,
+  "tokens_in": 0,
+  "tokens_cached": 0,
+  "tokens_out": 0,
+  "nudges": 2,
+  "onto_calls": [],
+  "error": "{\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (1): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (2): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"Yo",
+  "final_text": "",
+  "test_runs": [],
+  "case": "<scratch>/p3/ds:T-6:1",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "in_review",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "fixed"
+   },
+   {
+    "id": "D-2",
+    "status": "fixed"
+   }
+  ],
+  "run": "tmp_prompt-2-late"
+ },
+ {
+  "label": "ledger-T-1-r1-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": false,
+  "seconds": 23.2,
+  "start_offset": 1795861741.1845,
+  "tokens_in": 0,
+  "tokens_cached": 0,
+  "tokens_out": 0,
+  "nudges": 2,
+  "onto_calls": [],
+  "error": "{\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (1): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (2): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"Yo",
+  "final_text": "",
+  "test_runs": [],
+  "case": "<scratch>/p3/ledger:T-1:1",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "in_review",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "fixed"
+   },
+   {
+    "id": "D-2",
+    "status": "fixed"
+   },
+   {
+    "id": "D-3",
+    "status": "fixed"
+   }
+  ],
+  "run": "tmp_prompt-2-late"
+ },
+ {
+  "label": "ledger-T-1-r2-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": false,
+  "seconds": 23.7,
+  "start_offset": 1795861741.2611551,
+  "tokens_in": 0,
+  "tokens_cached": 0,
+  "tokens_out": 0,
+  "nudges": 2,
+  "onto_calls": [],
+  "error": "{\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (1): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (2): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"Yo",
+  "final_text": "",
+  "test_runs": [],
+  "case": "<scratch>/p3/ledger:T-1:2",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "in_review",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "fixed"
+   }
+  ],
+  "run": "tmp_prompt-2-late"
+ },
+ {
+  "label": "ledger-T-5-r1-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": false,
+  "seconds": 22.5,
+  "start_offset": 1795861741.342622,
+  "tokens_in": 0,
+  "tokens_cached": 0,
+  "tokens_out": 0,
+  "nudges": 2,
+  "onto_calls": [],
+  "error": "{\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (1): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (2): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"Yo",
+  "final_text": "",
+  "test_runs": [],
+  "case": "<scratch>/p3/ledger:T-5:1",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "in_review",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "fixed"
+   },
+   {
+    "id": "D-2",
+    "status": "fixed"
+   },
+   {
+    "id": "D-3",
+    "status": "fixed"
+   },
+   {
+    "id": "D-4",
+    "status": "fixed"
+   }
+  ],
+  "run": "tmp_prompt-2-late"
+ },
+ {
+  "label": "home-T-5-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 29.2,
+  "start_offset": 1795861696.412367,
+  "tokens_in": 192907,
+  "tokens_cached": 177536,
+  "tokens_out": 421,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "已完成审查并要求修改：`mean([])` 目前抛出 `ZeroDivisionError`，应抛出 `ValueError`；现有测试也缺少空列表覆盖。\n\n现有正常输入测试通过。",
+  "test_runs": [
+   {
+    "ran": 1,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p1/home:T-5:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-10",
+    "file": "stats_avg.py",
+    "summary": "调用 mean([]) 会抛出 ZeroDivisionError，而需求要求抛出 ValueError；现有 unittest 也没有覆盖空列表。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-2"
+ },
+ {
+  "label": "ds-T-1-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": false,
+  "seconds": 43.3,
+  "start_offset": 1795861696.478527,
+  "tokens_in": 0,
+  "tokens_cached": 0,
+  "tokens_out": 0,
+  "nudges": 2,
+  "onto_calls": [
+   "get_task"
+  ],
+  "error": "{\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (1): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (2): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"Yo",
+  "final_text": "The existing data tests all pass. I’m checking a few hand-edited CSV cases and confirming the generated file matches the default generator.",
+  "test_runs": [
+   {
+    "ran": 23,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-1:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "in_review",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-2"
+ },
+ {
+  "label": "ds-T-6-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": false,
+  "seconds": 44.2,
+  "start_offset": 1795861696.552924,
+  "tokens_in": 0,
+  "tokens_cached": 0,
+  "tokens_out": 0,
+  "nudges": 2,
+  "onto_calls": [
+   "get_task"
+  ],
+  "error": "{\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (1): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (2): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"Yo",
+  "final_text": "The full test suite passes. I’m checking how the generated report and chart behave with realistic custom store names and imperfect CSV input.",
+  "test_runs": [
+   {
+    "ran": 87,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "in_review",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-2"
+ },
+ {
+  "label": "ledger-T-1-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": false,
+  "seconds": 40.7,
+  "start_offset": 1795861696.633813,
+  "tokens_in": 0,
+  "tokens_cached": 0,
+  "tokens_out": 0,
+  "nudges": 2,
+  "onto_calls": [
+   "get_task"
+  ],
+  "error": "{\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (1): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (2): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"Yo",
+  "final_text": "我会先读取任务和验收标准，再检查代码、运行测试并验证实际使用场景。",
+  "test_runs": [
+   {
+    "ran": 40,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "in_review",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-2"
+ },
+ {
+  "label": "ledger-T-5-r0-review_variants-tmp_prompt",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": false,
+  "seconds": 44.3,
+  "start_offset": 1795861696.720011,
+  "tokens_in": 0,
+  "tokens_cached": 0,
+  "tokens_out": 0,
+  "nudges": 2,
+  "onto_calls": [
+   "get_task",
+   "report_defect"
+  ],
+  "error": "{\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (1): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.\"}} | nudged (2): the turn ended without reaching the goal | {\"type\": \"turn.failed\", \"error\": {\"message\": \"Yo",
+  "final_text": "The full suite passes: 146 tests. I’m checking how imports handle hand-edited CSV files, especially missing fields and malformed quotes.",
+  "test_runs": [
+   {
+    "ran": 146,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:0",
+  "variant": "review_variants-tmp_prompt",
+  "task_status": "in_review",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "含完整表头的 CSV 数据行若缺少最后的 note 列，例如 `expense,2026-01-01,10,CNY,food`，仍会被当作空备注导入并写入 JSON，而不是作为缺列错误拒绝。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_prompt-2"
+ }
+]
