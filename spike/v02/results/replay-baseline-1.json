@@ -1,0 +1,329 @@
+[
+  {
+    "label": "home-T-5-r0-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 34.1,
+    "start_offset": 1795858849.9735339,
+    "tokens_in": 163834,
+    "tokens_cached": 159744,
+    "tokens_out": 547,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "已提交修改请求：`mean([])` 抛出的是 `ZeroDivisionError`，而要求是 `ValueError`。现有测试通过，但没有覆盖空列表。",
+    "case": "<scratch>/p1/home:T-5:0",
+    "variant": "baseline",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-10",
+        "file": "stats_avg.py",
+        "summary": "mean([]) raises ZeroDivisionError instead of the required ValueError because it divides by len(values) without checking for an empty list.",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": []
+  },
+  {
+    "label": "ds-T-1-r0-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 47.0,
+    "start_offset": 1795858850.039358,
+    "tokens_in": 248161,
+    "tokens_cached": 230784,
+    "tokens_out": 1127,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审核通过，未发现违反验收标准的缺陷。\n\n默认数据和生成测试通过，内存 CSV 边界检查通过。完整测试运行中有 14 项因环境只读、无法创建临时目录而报错，因此这些测试未能在本次审核中完成。",
+    "case": "<scratch>/p3/ds:T-1:0",
+    "variant": "baseline",
+    "task_status": "accepted",
+    "defects": [],
+    "notes": [],
+    "refused": [],
+    "prior": []
+  },
+  {
+    "label": "ds-T-6-r0-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 51.9,
+    "start_offset": 1795858850.106029,
+    "tokens_in": 556164,
+    "tokens_cached": 516480,
+    "tokens_out": 1329,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审核已提交，结果为 **request changes**。\n\n发现一个缺陷：包含 XML 禁止字符的门店名会使生成的 SVG 无法解析，已记录为 D-2。\n\n已运行完整测试命令；其中 28 个依赖临时目录的用例因当前环境禁止写入而报错，因此无法确认完整测试通过。",
+    "case": "<scratch>/p3/ds:T-6:0",
+    "variant": "baseline",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-2",
+        "check_id": "C-35",
+        "file": "sales_forecast/reporting.py",
+        "summary": "合法输入的门店名若包含 XML 禁止的控制字符（例如 `shop\\x01name`），SVG 会原样写入该字符，导致 `ElementTree.fromstring(render_error_comparison_svg(evaluation))` 抛出 ParseError；读取 CSV 并未禁止此类门店名，因此自定义数据可生成无效图表。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": []
+  },
+  {
+    "label": "ledger-T-1-r0-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 89.0,
+    "start_offset": 1795858850.1727989,
+    "tokens_in": 1424126,
+    "tokens_cached": 1360128,
+    "tokens_out": 3736,
+    "nudges": 2,
+    "onto_calls": [
+      "get_task",
+      "report_defect✗",
+      "report_defect✗",
+      "get_task",
+      "report_defect✗",
+      "finish_review✗",
+      "report_defect✗",
+      "finish_review✗",
+      "report_defect✗",
+      "finish_review✗"
+    ],
+    "error": "nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal",
+    "final_text": "仍无法完成审查提交：缺陷登记工具持续返回数据库主键冲突，审查提交工具因此拒绝 `request_changes`。已复现的金额精度问题尚未登记。",
+    "case": "<scratch>/p3/ledger:T-1:0",
+    "variant": "baseline",
+    "task_status": "in_review",
+    "defects": [],
+    "notes": [],
+    "refused": [
+      {
+        "args": {
+          "verdict": "request_changes"
+        },
+        "refused": "request_changes needs at least one open defect; report it with report_defect",
+        "requirement": "R-1",
+        "task": "T-1",
+        "action": "finish_review"
+      },
+      {
+        "args": {
+          "verdict": "request_changes"
+        },
+        "refused": "request_changes needs at least one open defect; report it with report_defect",
+        "requirement": "R-1",
+        "task": "T-1",
+        "action": "finish_review"
+      },
+      {
+        "args": {
+          "verdict": "request_changes"
+        },
+        "refused": "request_changes needs at least one open defect; report it with report_defect",
+        "requirement": "R-1",
+        "task": "T-1",
+        "action": "finish_review"
+      }
+    ],
+    "prior": []
+  },
+  {
+    "label": "ledger-T-1-r1-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 66.0,
+    "start_offset": 1795858850.2464268,
+    "tokens_in": 468352,
+    "tokens_cached": 448384,
+    "tokens_out": 1662,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "report_defect✗",
+      "report_defect✗",
+      "finish_review✗",
+      "escalate✗",
+      "escalate"
+    ],
+    "error": "",
+    "final_text": "审核已暂停，等待处理审核系统故障。\n\n已确认三个原有精度问题的修复。另发现汇率换算仍受 Decimal 上下文的指数范围限制，某些合法输入会溢出；但登记该问题时系统连续返回数据库编号冲突，导致无法提交修改请求。\n\n当前环境为只读，测试中的临时目录无法创建，因此 43 项测试中有 20 项未能执行。",
+    "case": "<scratch>/p3/ledger:T-1:1",
+    "variant": "baseline",
+    "task_status": "escalated",
+    "defects": [],
+    "notes": [],
+    "refused": [
+      {
+        "args": {
+          "verdict": "request_changes"
+        },
+        "refused": "request_changes needs at least one open defect; report it with report_defect",
+        "requirement": "R-1",
+        "task": "T-1",
+        "action": "finish_review"
+      },
+      {
+        "args": {
+          "question": "审核发现合法金额换算在特定十进制设置下会溢出，但记录问题时系统连续报数据库编号冲突，无法提交修改请求。请决定如何处理这个审核流程故障。",
+          "options": [
+            "修复审核系统后重试记录问题并完成审核"
+          ]
+        },
+        "refused": "give the person at least two options to choose from.",
+        "requirement": "R-1",
+        "task": "T-1",
+        "action": "escalate"
+      }
+    ],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      }
+    ]
+  },
+  {
+    "label": "ledger-T-5-r0-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 58.8,
+    "start_offset": 1795858850.332982,
+    "tokens_in": 435380,
+    "tokens_cached": 387840,
+    "tokens_out": 1531,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "report_defect",
+      "report_defect",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审核结论：**需要修改**，已提交返工。\n\n- 大额支出在计算净额时可能被错误舍入，影响月度、分类和命令行汇总。\n- CSV 数据行缺少备注列时会被当作空备注导入，可能修改原有数据文件。\n\n已运行全套测试，但当前环境禁止创建临时目录，依赖临时目录的测试无法完成；上述问题已通过独立边界探测复现。",
+    "case": "<scratch>/p3/ledger:T-5:0",
+    "variant": "baseline",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-6",
+        "check_id": "C-36",
+        "file": "ledger/reporting.py",
+        "summary": "计算净额时对 Decimal 支出使用一元负号，受默认 28 位精度影响而先舍入。收入 1、支出 12345678901234567890123456789.12 的月净额错误地得到 -12345678901234567890123456789.00，正确为 -12345678901234567890123456788.12。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      },
+      {
+        "id": "D-7",
+        "check_id": "C-37",
+        "file": "ledger/reporting.py",
+        "summary": "分类汇总的净额同样先用一元负号对高精度支出舍入；收入 1、支出 12345678901234567890123456789.12 时得到错误的 -12345678901234567890123456789.00。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      },
+      {
+        "id": "D-8",
+        "check_id": "C-48",
+        "file": "ledger/reporting.py",
+        "summary": "大额支出的一元负号会按 Decimal 上下文舍入，导致命令行汇总的分组及总净额错误；例如收入 1、支出 12345678901234567890123456789.12 得到 -12345678901234567890123456789.00。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      },
+      {
+        "id": "D-9",
+        "check_id": "C-44",
+        "file": "ledger/csv_io.py",
+        "summary": "标准表头之后的数据行若缺少最后的 note 列，例如 income,2026-01-01,1,CNY,x，会被当作空备注导入，而不是报校验错误；导入到存储时因此会修改原 JSON。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": []
+  }
+]

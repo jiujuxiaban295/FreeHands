@@ -1,0 +1,47 @@
+[17:16:25] plan ledger: [('core', [], True), ('reporting', ['core'], False), ('csv_io', ['core'], False), ('cli', ['core', 'reporting', 'csv_io'], False)]
+[17:16:25] start dev-core (implementer/implement)
+[17:17:58] done dev-core: ok=True 92.2s in=276,201 (cached 269,952) out=18,016 calls=['get_task', 'submit_change']
+[17:17:58]   core is review_first: reviewing before release
+[17:17:58] start core-review0 (reviewer/review)
+[17:18:53] done core-review0: ok=True 55.2s in=248,526 (cached 219,904) out=870 calls=['get_task', 'report_defect', 'report_defect', 'report_defect', 'finish_review']
+[17:18:53]   core review round 0: rework; defects [('D-1', 'open'), ('D-2', 'open'), ('D-3', 'open')]
+[17:18:53] start core-rework1 (implementer/implement)
+[17:19:42] done core-rework1: ok=True 49.3s in=347,391 (cached 331,648) out=5,922 calls=['get_task', 'mark_fixed', 'mark_fixed', 'mark_fixed', 'submit_change']
+[17:19:42] start core-review1 (reviewer/review)
+[17:20:38] done core-review1: ok=True 55.5s in=343,888 (cached 299,904) out=1,448 calls=['get_task', 'verify_fix', 'verify_fix', 'verify_fix', 'report_defect', 'finish_review']
+[17:20:38]   core review round 1: rework; defects [('D-1', 'closed'), ('D-2', 'closed'), ('D-3', 'closed'), ('D-4', 'open')]
+[17:20:38] start core-rework2 (implementer/implement)
+[17:21:30] done core-rework2: ok=True 51.9s in=322,669 (cached 310,272) out=5,386 calls=['get_task', 'mark_fixed', 'submit_change']
+[17:21:30] start core-review2 (reviewer/review)
+[17:22:14] done core-review2: ok=True 43.8s in=334,192 (cached 314,240) out=981 calls=['get_task', 'verify_fix', 'report_defect', 'finish_review']
+[17:22:14]   core review round 2: rework; defects [('D-1', 'closed'), ('D-2', 'closed'), ('D-3', 'closed'), ('D-4', 'closed'), ('D-5', 'open')]
+[17:22:14] start core-rework3 (implementer/implement)
+[17:23:08] done core-rework3: ok=True 54.0s in=348,259 (cached 334,592) out=7,356 calls=['get_task', 'mark_fixed', 'get_task', 'submit_change']
+[17:23:08] start core-review3 (reviewer/review)
+[17:24:04] done core-review3: ok=True 56.6s in=334,146 (cached 315,904) out=1,558 calls=['get_task', 'verify_fix', 'finish_review']
+[17:24:04]   core review round 3: accepted; defects [('D-1', 'closed'), ('D-2', 'closed'), ('D-3', 'closed'), ('D-4', 'closed'), ('D-5', 'closed')]
+[17:24:05]   core merged into the requirement branch
+[17:24:05] start dev-reporting (implementer/implement)
+[17:24:05] start dev-csv_io (implementer/implement)
+[17:25:05] done dev-csv_io: ok=True 60.4s in=284,908 (cached 273,152) out=10,341 calls=['get_task', 'submit_change']
+[17:25:05]   csv_io merged into the requirement branch
+[17:25:48] done dev-reporting: ok=True 103.9s in=422,689 (cached 406,144) out=22,609 calls=['get_task', 'get_task', 'submit_change']
+[17:25:49]   reporting merged into the requirement branch
+[17:25:49] start dev-cli (implementer/implement)
+[17:28:06] done dev-cli: ok=True 137.0s in=636,952 (cached 610,688) out=32,348 calls=['get_task', 'submit_change']
+[17:28:06]   cli merged into the requirement branch
+[17:28:06] integration task T-5: 14 files, 26 checks, code {'files': 15, 'lines': 3364}
+[17:28:06] start integration-review0 (reviewer/review)
+[17:29:02] done integration-review0: ok=True 55.9s in=455,764 (cached 425,216) out=1,355 calls=['get_task', 'report_defect', 'report_defect', 'report_defect', 'report_defect', 'finish_review']
+[17:29:02]   integration review round 0: rework; defects [('D-6', 'open'), ('D-7', 'open'), ('D-8', 'open'), ('D-9', 'open')]
+[17:29:02] start integration-rework1 (implementer/implement)
+[17:30:18] done integration-rework1: ok=True 76.4s in=787,114 (cached 760,320) out=6,977 calls=['get_task', 'mark_fixed', 'mark_fixed', 'mark_fixed', 'mark_fixed', 'submit_change']
+[17:30:18] start integration-review1 (reviewer/review)
+[17:31:19] done integration-review1: ok=True 60.8s in=488,466 (cached 435,968) out=1,693 calls=['get_task', 'verify_fix', 'verify_fix', 'verify_fix', 'verify_fix', 'report_defect', 'finish_review']
+[17:31:19]   integration review round 1: rework; defects [('D-6', 'closed'), ('D-7', 'closed'), ('D-8', 'closed'), ('D-9', 'closed'), ('D-10', 'open')]
+[17:31:19] start integration-rework2 (implementer/implement)
+[17:31:57] done integration-rework2: ok=True 38.0s in=319,696 (cached 303,872) out=4,560 calls=['get_task', 'mark_fixed', 'submit_change']
+[17:31:57] start integration-review2 (reviewer/review)
+[17:32:50] done integration-review2: ok=True 53.0s in=429,221 (cached 403,712) out=1,418 calls=['get_task', 'verify_fix', 'finish_review']
+[17:32:50]   integration review round 2: accepted; defects [('D-6', 'closed'), ('D-7', 'closed'), ('D-8', 'closed'), ('D-9', 'closed'), ('D-10', 'closed')]
+[17:32:51] done: developed=True integration=True tests rc=0

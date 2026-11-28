@@ -1,0 +1,178 @@
+[
+  {
+    "label": "ds-T-6-r1-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 67.4,
+    "start_offset": 1795860162.7295418,
+    "tokens_in": 601877,
+    "tokens_cached": 565120,
+    "tokens_out": 1514,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "已提交 **request_changes** 审查结论。\n\n两个已修复问题核查通过；新发现的问题是，门店名包含 XML 不允许的控制字符时，生成的 SVG 无法解析，已记录为 D-3。\n\n完整测试运行受到只读环境限制：30 项需要创建临时目录的测试未能执行。",
+    "case": "<scratch>/p3/ds:T-6:1",
+    "variant": "baseline",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-3",
+        "check_id": "C-35",
+        "file": "sales_forecast/reporting.py",
+        "summary": "CSV 允许门店名包含 XML 1.0 禁止的控制字符，图表生成时直接写入文本和属性，导致 SVG 不合法。例如门店名为 'store\\x01name' 时，对 render_error_comparison_svg 的结果调用 ElementTree.fromstring 抛出 ParseError。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      }
+    ]
+  },
+  {
+    "label": "ledger-T-1-r2-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 35.3,
+    "start_offset": 1795860162.794406,
+    "tokens_in": 248822,
+    "tokens_cached": 228480,
+    "tokens_out": 707,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审核已退回修改：超长有效数字的合法金额在汇率换算时会触发 Python 的整数转字符串位数限制，无法得到精确结果。\n\n此前的极端指数换算问题已验证修复。测试运行受到环境只读限制：45 项中有 22 项因无法创建临时目录而报错，未能完成完整测试。",
+    "case": "<scratch>/p3/ledger:T-1:2",
+    "variant": "baseline",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-5",
+        "check_id": "C-5",
+        "file": "ledger/rates.py",
+        "summary": "Python 3.11+ 默认限制整数转字符串的位数，合法的超长金额无法换算：convert_to_cny(Decimal('9'*4301), 'USD', {'USD': Decimal('1')}) 在 _multiply_exact 中抛出 ValueError，而非返回精确乘积。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ]
+  },
+  {
+    "label": "ledger-T-5-r1-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 66.0,
+    "start_offset": 1795860162.868674,
+    "tokens_in": 494839,
+    "tokens_cached": 465408,
+    "tokens_out": 1654,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查结果：**要求修改**。已记录缺陷 D-5：未闭合引号的非法 CSV 行会被接受并导入。\n\n四项已有修复均通过针对性验证。全套测试已尝试运行，但当前只读环境无法创建临时目录，151 项中有 93 项因此报错，无法确认全套通过。",
+    "case": "<scratch>/p3/ledger:T-5:1",
+    "variant": "baseline",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-5",
+        "check_id": "C-44",
+        "file": "ledger/csv_io.py",
+        "summary": "CSV 未闭合的引号被默认的非严格 DictReader 接受，导致非法行被导入并写入原 JSON。例如完整表头后接 `income,2026-01-01,1,CNY,food,\"unterminated` 并在文件末尾结束，import_csv 返回 imported=1 而不是抛出校验错误。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ]
+  }
+]

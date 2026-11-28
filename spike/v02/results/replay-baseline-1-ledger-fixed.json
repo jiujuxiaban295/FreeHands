@@ -1,0 +1,134 @@
+[
+  {
+    "label": "ledger-T-1-r0-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 39.3,
+    "start_offset": 1795858971.412936,
+    "tokens_in": 248414,
+    "tokens_cached": 230784,
+    "tokens_out": 873,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "report_defect",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "已提交审查，结论为 **request_changes**。\n\n发现高精度金额在序列化时会被舍入，导致记录往返后金额改变；汇率换算也会受默认 Decimal 精度限制而舍入。相关缺陷已登记。\n\n测试运行了 40 项，其中 19 项因当前只读环境无法创建临时目录而报错，其余通过。",
+    "case": "<scratch>/p3/ledger:T-1:0",
+    "variant": "baseline",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-1",
+        "file": "ledger/models.py",
+        "summary": "金额序列化使用受 Decimal 当前精度限制的 normalize，会悄悄四舍五入合法金额：12345678901234567890123456789.12 经 to_dict/from_dict 后变为 12345678901234567890123456790，无法正确序列化和反序列化。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      },
+      {
+        "id": "D-2",
+        "check_id": "C-3",
+        "file": "ledger/models.py",
+        "summary": "保存时 to_dict 对超过默认 28 位精度的合法金额进行舍入，因此 JSON 保存再读取不能完整保留金额；例如 12345678901234567890123456789.12 变为 12345678901234567890123456790。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      },
+      {
+        "id": "D-3",
+        "check_id": "C-5",
+        "file": "ledger/rates.py",
+        "summary": "汇率乘法受默认 Decimal 精度限制而舍入：12345678901234567890123456789.12 × 1.1 返回 1.358024679135802467913580247E+28，而不是精确结果 13580246791358024679135802468.032。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": []
+  },
+  {
+    "label": "ledger-T-1-r1-baseline",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 53.5,
+    "start_offset": 1795858971.481728,
+    "tokens_in": 334687,
+    "tokens_cached": 299264,
+    "tokens_out": 1364,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "Review completed with **changes requested**. The three previously fixed defects were verified and closed.\n\nOne defect remains: currency conversion can underflow to zero for valid values with very small exponents, violating the exact-conversion check.\n\nThe test suite could not complete because the re",
+    "case": "<scratch>/p3/ledger:T-1:1",
+    "variant": "baseline",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-4",
+        "check_id": "C-5",
+        "file": "ledger/rates.py",
+        "summary": "精确乘法只调整精度而沿用 Decimal 上下文的指数范围，合法极小金额和汇率会下溢为零：convert_to_cny(Decimal('1e-999999'), 'USD', {'USD': Decimal('1e-30')}) 返回 0E-1000001，而精确结果应为 1E-1000029；极大值也会触发 Overflow。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      }
+    ]
+  }
+]

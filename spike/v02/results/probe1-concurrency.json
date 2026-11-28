@@ -1,0 +1,205 @@
+[
+  {
+    "round": "A: one dsh alone",
+    "wall_seconds": 15.6,
+    "sessions": [
+      {
+        "label": "A-dsh",
+        "harness": "dsh",
+        "purpose": "implement",
+        "ok": true,
+        "seconds": 15.6,
+        "start_offset": 0.0,
+        "tokens_in": 68516,
+        "tokens_cached": 61952,
+        "tokens_out": 895,
+        "nudges": 0,
+        "onto_calls": [
+          "get_task",
+          "submit_change"
+        ],
+        "error": "",
+        "final_text": "Implementation is complete and submitted for review.\n\n- `stats_mean.py`: added `mean(values)` returning the arithmetic mean, raising `ValueError` on an empty list.\n- `test_stats_mean.py`: added `unittest` coverage for single value, positive values, negative/float values, and the empty-list error.\n- ",
+        "goal_reached": true,
+        "limit_words_in_error": false,
+        "limit_words_in_raw": [],
+        "committed": [
+          "stats_mean.py",
+          "test_stats_mean.py"
+        ],
+        "left_out": [],
+        "tests_pass": true
+      }
+    ]
+  },
+  {
+    "round": "B: three dsh at once",
+    "wall_seconds": 19.3,
+    "sessions": [
+      {
+        "label": "B-dsh1",
+        "harness": "dsh",
+        "purpose": "implement",
+        "ok": true,
+        "seconds": 12.6,
+        "start_offset": 0.0,
+        "tokens_in": 50937,
+        "tokens_cached": 49024,
+        "tokens_out": 709,
+        "nudges": 0,
+        "onto_calls": [
+          "get_task",
+          "submit_change"
+        ],
+        "error": "",
+        "final_text": "Implemented `T-2`:\n\n- **`stats_span.py`** — `span(values)` returns `max - min`, raises `ValueError` for an empty sequence.\n- **`test_stats_span.py`** — unittest coverage for regular, single-value, negative, and empty (ValueError) inputs.\n\n`python3 -m unittest test_stats_span -v` → 4 tests, all passi",
+        "goal_reached": true,
+        "limit_words_in_error": false,
+        "limit_words_in_raw": [],
+        "committed": [
+          "stats_span.py",
+          "test_stats_span.py"
+        ],
+        "left_out": [],
+        "tests_pass": true
+      },
+      {
+        "label": "B-dsh2",
+        "harness": "dsh",
+        "purpose": "implement",
+        "ok": true,
+        "seconds": 19.3,
+        "start_offset": 0.0,
+        "tokens_in": 64934,
+        "tokens_cached": 62464,
+        "tokens_out": 2127,
+        "nudges": 0,
+        "onto_calls": [
+          "get_task",
+          "submit_change"
+        ],
+        "error": "",
+        "final_text": "Task T-3 is complete.\n\n**Implementation** (`stats_mode.py`):\n- `mode(values)` counts items with `collections.Counter`, returns the value with the highest frequency, and breaks ties by returning the smallest such value.\n- Empty input raises `ValueError`.\n- The input is copied to a list first, so the ",
+        "goal_reached": true,
+        "limit_words_in_error": false,
+        "limit_words_in_raw": [],
+        "committed": [
+          "stats_mode.py",
+          "test_stats_mode.py"
+        ],
+        "left_out": [],
+        "tests_pass": true
+      },
+      {
+        "label": "B-dsh3",
+        "harness": "dsh",
+        "purpose": "implement",
+        "ok": true,
+        "seconds": 14.1,
+        "start_offset": 0.0,
+        "tokens_in": 52208,
+        "tokens_cached": 50176,
+        "tokens_out": 1152,
+        "nudges": 0,
+        "onto_calls": [
+          "get_task",
+          "submit_change"
+        ],
+        "error": "",
+        "final_text": "Implemented and submitted:\n\n- `stats_median.py`: `median(values)` sorts a copy of the input (leaving the original untouched), returns the middle element for odd lengths and the mean of the two middle elements for even lengths, and raises `ValueError` on empty input.\n- `test_stats_median.py`: 8 `unit",
+        "goal_reached": true,
+        "limit_words_in_error": false,
+        "limit_words_in_raw": [],
+        "committed": [
+          "stats_median.py",
+          "test_stats_median.py"
+        ],
+        "left_out": [],
+        "tests_pass": true
+      }
+    ]
+  },
+  {
+    "round": "C: agy + codex + dsh at once",
+    "wall_seconds": 150.9,
+    "sessions": [
+      {
+        "label": "C-agy",
+        "harness": "agy",
+        "purpose": "plan",
+        "ok": true,
+        "seconds": 150.9,
+        "start_offset": 0.0,
+        "tokens_in": 73644,
+        "tokens_cached": 48351,
+        "tokens_out": 6571,
+        "nudges": 0,
+        "onto_calls": [
+          "get_requirement",
+          "create_task"
+        ],
+        "error": "",
+        "final_text": "Waiting for codebase exploration to finish.\n\nT-7",
+        "goal_reached": true,
+        "limit_words_in_error": false,
+        "limit_words_in_raw": [
+          "quota"
+        ],
+        "requirement_status": "awaiting_approval"
+      },
+      {
+        "label": "C-codex",
+        "harness": "codex",
+        "purpose": "review",
+        "ok": true,
+        "seconds": 35.1,
+        "start_offset": 0.0,
+        "tokens_in": 165649,
+        "tokens_cached": 141056,
+        "tokens_out": 718,
+        "nudges": 0,
+        "onto_calls": [
+          "get_task",
+          "report_defect",
+          "finish_review"
+        ],
+        "error": "",
+        "final_text": "审查结果：**需要修改**。\n\n`mean([])` 抛出 `ZeroDivisionError`，而验收标准要求 `ValueError`。该问题已记录并退回修改。\n\n现有的正常输入测试通过；测试文件目前也缺少需求中要求的空列表测试。",
+        "goal_reached": true,
+        "limit_words_in_error": false,
+        "limit_words_in_raw": [],
+        "defects": [
+          "mean([]) 因除以零抛出 ZeroDivisionError，而验收标准要求 ValueError。"
+        ],
+        "task_status": "rework"
+      },
+      {
+        "label": "C-dsh",
+        "harness": "dsh",
+        "purpose": "implement",
+        "ok": true,
+        "seconds": 15.2,
+        "start_offset": 0.0,
+        "tokens_in": 70005,
+        "tokens_cached": 67584,
+        "tokens_out": 1385,
+        "nudges": 0,
+        "onto_calls": [
+          "get_task",
+          "submit_change"
+        ],
+        "error": "",
+        "final_text": "Done. Implemented `iqr(values)` in `stats_iqr.py` using `statistics.quantiles` defaults (`n=4`, `method=\"exclusive\"`) and returning the third-minus-first quartile, with a `ValueError` when fewer than two values are given. `test_stats_iqr.py` uses `unittest` and covers normal input (including an even",
+        "goal_reached": true,
+        "limit_words_in_error": false,
+        "limit_words_in_raw": [],
+        "committed": [
+          "stats_iqr.py",
+          "test_stats_iqr.py"
+        ],
+        "left_out": [],
+        "tests_pass": true
+      }
+    ]
+  }
+]

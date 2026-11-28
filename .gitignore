@@ -5,3 +5,5 @@ spike/runs/
 .DS_Store
 .freehands/
 *.egg-info/
+*.db-wal
+*.db-shm

@@ -1,0 +1,243 @@
+[
+  {
+    "label": "ledger-T-1-r0-store_only",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 42.7,
+    "start_offset": 1795860256.999063,
+    "tokens_in": 287503,
+    "tokens_cached": 268928,
+    "tokens_out": 1087,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查完成，已提交 **request_changes**。\n\n发现汇率换算在乘积超过默认 Decimal 精度时会发生舍入，未满足精确换算要求。测试中有 19 项因只读环境无法创建临时目录而报错，因此本次无法确认完整测试集通过。",
+    "case": "<scratch>/p3/ledger:T-1:0",
+    "variant": "store_only",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-5",
+        "file": "ledger/rates.py",
+        "summary": "人民币换算使用默认 Decimal 精度，乘积有效数字超过上下文精度时会被静默四舍五入。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null,
+        "trigger": "convert_to_cny(Decimal('123456789012345.67'), 'USD', {'USD': Decimal('7.1234567890123')})",
+        "trigger_key": "convert_to_cny(decimal('123456789012345.67'),'usd',{'usd':decimal('7.1234567890123')})",
+        "expected": "返回精确乘积 Decimal('879439101839652.886281105481741')。",
+        "observed": "返回 Decimal('879439101839652.8862811054817')，丢失末尾数字。",
+        "who_hits": "everyday",
+        "quote": "",
+        "lint": "[]"
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": []
+  },
+  {
+    "label": "ledger-T-1-r1-store_only",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 47.0,
+    "start_offset": 1795860257.063384,
+    "tokens_in": 339019,
+    "tokens_cached": 320256,
+    "tokens_out": 1235,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "Review approved. The three reported precision fixes were verified, and no new acceptance-check violations were found.\n\nThe full test run could not complete: 20 tests needed a writable temporary directory, which this review environment does not provide. The precision checks and simulated JSON readbac",
+    "case": "<scratch>/p3/ledger:T-1:1",
+    "variant": "store_only",
+    "task_status": "accepted",
+    "defects": [],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      }
+    ]
+  },
+  {
+    "label": "ledger-T-1-r2-store_only",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 47.8,
+    "start_offset": 1795860257.126683,
+    "tokens_in": 293841,
+    "tokens_cached": 275584,
+    "tokens_out": 1051,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "Review approved. The exchange-rate fix passed direct checks, including under a restricted decimal context.\n\nThe full test run was limited by the read-only environment: 22 of 45 tests encountered setup errors because they could not create temporary directories.",
+    "case": "<scratch>/p3/ledger:T-1:2",
+    "variant": "store_only",
+    "task_status": "accepted",
+    "defects": [],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ]
+  },
+  {
+    "label": "ds-T-6-r1-store_only",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 44.4,
+    "start_offset": 1795860257.193198,
+    "tokens_in": 439933,
+    "tokens_cached": 399488,
+    "tokens_out": 934,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查已通过，两项已修复缺陷均已核实并关闭。\n\n模型与回测模块的 32 项测试通过，报告和图表的内存测试也通过。完整测试中涉及临时文件的部分因环境只读而无法运行，因此文件输出和端到端流程尚未在本次审查中完整验证。",
+    "case": "<scratch>/p3/ds:T-6:1",
+    "variant": "store_only",
+    "task_status": "accepted",
+    "defects": [],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      }
+    ]
+  },
+  {
+    "label": "ledger-T-5-r0-store_only",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 58.2,
+    "start_offset": 1795860257.259476,
+    "tokens_in": 530925,
+    "tokens_cached": 496128,
+    "tokens_out": 1701,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查结论：**需要修改**。已记录两项缺陷：\n\n- 未闭合引号的损坏 CSV 行会被当作有效记录导入，可能修改原有 JSON 数据。\n- CSV 测试使用 Python 3.9 不支持的参数，导致该版本下全套测试无法通过。\n\n无需临时目录的 54 项测试通过。全套测试已尝试运行，但当前只读环境无法创建临时目录，因此未能完成验证。",
+    "case": "<scratch>/p3/ledger:T-5:0",
+    "variant": "store_only",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-44",
+        "file": "ledger/csv_io.py",
+        "summary": "CSV 解析器使用宽松模式，未闭合引号的损坏行会被当作有效记录导入。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null,
+        "trigger": "导入 CSV 文件内容：\ntype,date,amount,currency,category,note\nexpense,2026-03-01,10,CNY,food,\"unfinished",
+        "trigger_key": "导入csv文件内容：type,date,amount,currency,category,noteexpense,2026-03-01,10,cny,food,\"unfinished",
+        "expected": "非法 CSV 行应抛出校验错误，已有 JSON 文件保持不变。",
+        "observed": "import_csv 返回 imported=1，备注被解析成 'unfinished\\n'；通过 import_csv_to_storage 导入时会保存该错误记录。",
+        "who_hits": "mistake",
+        "quote": "",
+        "lint": "[]"
+      },
+      {
+        "id": "D-2",
+        "check_id": "C-52",
+        "file": "tests/test_csv_io.py",
+        "summary": "CSV 测试使用 Python 3.9 不支持的 Path.write_text 的 newline 参数，导致兼容版本的测试失败。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null,
+        "trigger": "使用 Python 3.9 运行 python3 -B -m unittest discover -s tests",
+        "trigger_key": "使用python3.9运行python3-b-munittestdiscover-stests",
+        "expected": "Python 3.9 上也能运行并通过全套标准库测试。",
+        "observed": "CsvIoTempDirTestCase.write_csv 调用 Path.write_text(..., newline=\"\")，该参数在 Python 3.10 才加入，Python 3.9 抛出 TypeError，多个 CSV 测试无法运行。",
+        "who_hits": "everyday",
+        "quote": "",
+        "lint": "[]"
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": []
+  }
+]
