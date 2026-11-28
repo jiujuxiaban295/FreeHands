@@ -1,0 +1,26 @@
+{
+ "defect": "ledger D-2: --date '' saved as today",
+ "votes": [
+  {
+   "lens": "user",
+   "label": "real",
+   "reproduced": true,
+   "realistic_input": true,
+   "reason": "I reproduced this at ef3fcfc. In cmd_add, `resolved_date = date_str or datetime.date.today().isoformat()` treats an empty string the same as a missing date. Running `python3 -m ledger add --type income --amount 10 --category 工资 --date ''` exits 0 and saves the record as 2026-11-29 (today). The same happens with `--date \"$D\"` when D is empty, which is a common way to call a CLI from a shell script. An empty date is not a valid YYYY-MM-DD date, and C-3 says invalid dates must raise a validation error. The standard also lists empty input and missing values as realistic. Here the bad value is not rejected: it silently becomes today's date, so the ledger stores wrong data. This is not a duplicate. The other defect is the lax CSV quote parsing in csv_io, which has a different root cause."
+  },
+  {
+   "lens": "intent",
+   "label": "real",
+   "reproduced": true,
+   "realistic_input": true,
+   "reason": "I reproduced this at ef3fcfc. In cmd_add, the line `resolved_date = date_str or datetime.date.today().isoformat()` treats an explicit empty string the same as a missing --date. So `python3 -m ledger --data d.json add --type income --amount 10 --category 工资 --date ''` exits 0 and saves the record with today's date (2026-11-29). By contrast, `--date x` is rejected with a validation error. C-3 means that anything that is not a valid YYYY-MM-DD date is refused, so no record gets stored with a wrong date. An empty value is the kind of missing input the standard lists, and it comes up in practice, for example in a script that passes `--date \"$DAY\"` while the variable is empty. The command silently dates the entry today and changes the monthly totals instead of failing. This counts as a violation of the check as meant, not a letter-only reading. It is not a duplicate: the other defect is CSV quote parsing in the import path, which has a separate root cause."
+  },
+  {
+   "lens": "code",
+   "label": "real",
+   "reproduced": true,
+   "realistic_input": true,
+   "reason": "I reproduced this on a fresh archive of ef3fcfc. `python3 -B -m ledger --data l.json add --type income --amount 10 --category 工资 --date ''` exits 0, prints \"Added record: date=2026-11-29 ...\", and writes that record to the JSON file. The cause is in cmd_add in ledger/cli.py: `resolved_date = date_str or datetime.date.today().isoformat()`. That checks truthiness, so an explicit empty string is treated the same as an omitted --date (None). The behaviour is also inconsistent. `--date '  '` and `--date x` both fail with the YYYY-MM-DD validation error, and an empty `--category ''` or `--currency ''` is rejected as well. Only an empty date gets silently replaced with today. C-3 as meant says an explicitly given date that is not a valid YYYY-MM-DD must raise a validation error. Real users hit this, for example when a script runs `--date \"$DATE\"` with an unset variable, and the record is quietly saved under the wrong date. This is not a duplicate of the other defect. That one is about the CSV import parser accepting an unclosed quote, which is a different code path with a different root cause."
+  }
+ ]
+}
