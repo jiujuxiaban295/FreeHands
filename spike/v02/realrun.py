@@ -23,13 +23,15 @@ for p in (ROOT, HERE):
         sys.path.insert(0, p)
 from freehands import adapters, cli, gitops, prompts  # noqa: E402
 from freehands.adapters import base  # noqa: E402
-from freehands.scheduler import SYS, proc_start  # noqa: E402
+from freehands.scheduler import SYS, Paths, proc_start, reviewer_launch  # noqa: E402
 from freehands.store import Store  # noqa: E402
 import fixes  # noqa: E402
 
 fixes._patch_adapters()
 _local = fixes._local
 SPEC = {"planner": "agy", "implementer": "dsh", "reviewer": "codex"}
+MODELS: dict[str, str] = {}  # role -> model, in the harness's own naming (exec_probe --model)
+EFFORTS: dict[str, str] = {}  # role -> reasoning effort (exec_probe --effort; Codex)
 
 
 def init_home(home: str, repo: str | None = None) -> Store:
@@ -82,8 +84,10 @@ class Runner:
         begun = self.store.act(*SYS, "begin_session", requirement_id=s.rid, task_id=s.tid,
                                agent=s.spec.split(":")[0], role=s.role, purpose=s.purpose, harness=s.spec)
         s.token = begun["token"]
-        s.tmp = os.path.join(self.home, "tmp", s.token[:8]) if self.reviewer_tmp and s.role == "reviewer" \
-            and not s.writable else None
+        # As the scheduler runs a reviewer: its own TMPDIR, and the OS sandbox for any harness but Codex.
+        s.confine = reviewer_launch(Paths(self.home, self.store.config("repo")), s.spec, s.role, s.writable,
+                                    s.token) if self.reviewer_tmp else {}
+        s.tmp = s.confine.get("tmp_dir")
         if s.tmp:
             os.makedirs(s.tmp, exist_ok=True)
 
@@ -100,8 +104,8 @@ class Runner:
                 role=s.role, purpose=s.purpose, writable=s.writable, on_spawn=on_spawn,
                 raw_path=os.path.join(self.home, "raw", f"{s.label}-{s.token[:8]}.jsonl"),
                 goal=goal_for(own, s.rid, s.tid, s.purpose), nudge=prompts.CONTINUE, max_nudges=2,
-                stall=self.stall, churn=self.churn, progress=progress, tmp_dir=s.tmp,
-                env={**os.environ, "TMPDIR": s.tmp + "/"} if s.tmp else None)
+                stall=self.stall, churn=self.churn, progress=progress, model=MODELS.get(s.role),
+                effort=EFFORTS.get(s.role), **s.confine)
             s.started = time.time()
             try:
                 run = adapters.run(s.spec, launch)

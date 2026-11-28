@@ -667,10 +667,9 @@ class Store:
         latest = dict(latest) if latest else None
         if latest:
             latest["ignored_paths"] = json.loads(latest.pop("ignored"))
+        # Short and decisive first, the long spec last: a harness that cuts a long tool result down to its
+        # beginning and end (agy keeps a preview of both) still shows the person's words and every check.
         return {
-            "task": {"id": task["id"], "title": task["title"], "spec": task["spec"],
-                     "files": json.loads(task["files"]), "status": task["status"], "round": task["round"],
-                     "round_limit": task["round_limit"], "waiting_for_ruling": bool(task["ruling"])},
             "requirement": {"id": req["id"], "text": req["text"]},
             "acceptance_checks": self._all("SELECT id, text, source FROM checks WHERE task_id = ? AND status = 'active' "
                                            "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task["id"]),
@@ -679,6 +678,9 @@ class Store:
                                  "dispute_reason, ruling_note FROM defects WHERE task_id = ? AND status != 'closed' "
                                  "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task["id"]),
             "latest_change": latest,
+            "task": {"id": task["id"], "title": task["title"], "files": json.loads(task["files"]),
+                     "status": task["status"], "round": task["round"], "round_limit": task["round_limit"],
+                     "waiting_for_ruling": bool(task["ruling"]), "spec": task["spec"]},
         }
 
     def _start_work(self, ctx) -> dict:

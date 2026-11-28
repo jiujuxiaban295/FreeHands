@@ -71,6 +71,30 @@ class Paused(Exception):
         self.role, self.pause = role, pause
 
 
+def harness_key(spec: str, model: str | None) -> str:
+    """What an account's usage limit is counted against: the harness, and the model when one is set,
+    since one harness can sell several quotas (agy: Gemini models and the "third-party" Claude ones)."""
+    return f"{spec}@{model}" if model else spec
+
+
+def reviewer_launch(paths: Paths, spec: str, role: str, writable: bool, token: str) -> dict:
+    """How a read-only reviewer runs (design 7.3): it may run the project's tests, which need temp files,
+    but must not change the code under review. So it gets a temp directory of its own (TMPDIR), the only
+    place it may write. Codex enforces that with its own sandbox (see adapters/codex.py); any other
+    harness runs under the OS sandbox: nothing in the FreeHands home or the repository may be written,
+    except that temp directory and the store's files (its MCP server writes the store). Where the OS has
+    no such sandbox, the harness is not confined, and its policy then lets it read only.
+    Returns the Launch fields: tmp_dir, env, protect, allow."""
+    if role != "reviewer" or writable:
+        return {}
+    tmp = paths.tmp(token)
+    fields = {"tmp_dir": tmp, "env": {**os.environ, "TMPDIR": tmp + "/"}}
+    if spec.split(":")[0] not in ("codex", "fake") or os.environ.get("FREEHANDS_CONFINE_FAKE"):
+        fields["protect"] = tuple(p for p in (paths.home, paths.repo) if p)
+        fields["allow"] = (tmp, *(paths.db + suffix for suffix in ("", "-wal", "-shm", "-journal")))
+    return fields
+
+
 def clock(ts: float) -> str:
     return time.strftime("%H:%M" if time.localtime(ts)[:3] == time.localtime()[:3] else "%m-%d %H:%M",
                          time.localtime(ts))
@@ -384,14 +408,16 @@ class Scheduler:
     def session(self, rid: str, tid: str | None, role: str, purpose: str, cwd: str, writable: bool = False) -> Run:
         spec = self.store.config(f"harness.{role}", adapters.DEFAULTS[role])
         agent = spec.split(":")[0]
-        pause = self.store.pause(spec)
+        model = self.store.config(f"model.{role}")
+        key = harness_key(spec, model)
+        pause = self.store.pause(key)
         if pause:
             if pause["until"] is None:
                 self.store.act(*SYS, "repair_pauses")  # make sure a person is being asked
-                pause = self.store.pause(spec) or pause
+                pause = self.store.pause(key) or pause
             raise Paused(role, pause)
         begun = self.store.act(*SYS, "begin_session", requirement_id=rid, task_id=tid, agent=agent, role=role,
-                               purpose=purpose, harness=spec)
+                               purpose=purpose, harness=key)
         reap(begun["revoked"])
         token = begun["token"]
         mcp_env = {"FREEHANDS_DB": self.paths.db, "FREEHANDS_TOKEN": token}
@@ -403,13 +429,10 @@ class Scheduler:
             self.store.act(*SYS, "set_session_process", requirement_id=rid, token=token, pgid=pid,
                            proc_start=proc_start(pid))
 
-        # A reviewer reads everything and may write only a temp directory of its own, so tests that need
-        # temp files run while the code under review stays as it is (design 7.3, 8.1).
-        tmp = self.paths.tmp(token) if role == "reviewer" and not writable else None
-        env = None
+        confine = reviewer_launch(self.paths, spec, role, writable, token)
+        tmp = confine.get("tmp_dir")
         if tmp:
             os.makedirs(tmp, exist_ok=True)
-            env = {**os.environ, "TMPDIR": tmp + "/"}
         os.makedirs(self.paths.raw, exist_ok=True)
         raw = os.path.join(self.paths.raw, f"{time.strftime('%Y%m%d-%H%M%S')}-{rid}-{purpose}-{agent}-{token[:8]}.jsonl")
         launch = Launch(cwd=cwd, prompt=prompts.BY_PURPOSE[purpose], mcp_env=mcp_env, role=role, purpose=purpose,
@@ -419,7 +442,9 @@ class Scheduler:
                         progress=self.progress(rid, cwd, writable),
                         churn=float(self.store.config("churn", str(DEFAULT_CHURN_S))),
                         goal=self.goal(rid, tid, purpose), nudge=prompts.CONTINUE,
-                        max_nudges=int(self.store.config("nudges", "2")), tmp_dir=tmp, env=env)
+                        max_nudges=int(self.store.config("nudges", "2")), model=model,
+                        effort=self.store.config(f"effort.{role}"),
+                        **confine)
         try:
             run = adapters.run(spec, launch)
         except Exception as exc:  # the harness would not even start: a failed session, not a crash

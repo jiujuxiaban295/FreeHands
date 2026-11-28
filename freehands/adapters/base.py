@@ -139,6 +139,12 @@ class Launch:
     progress: Callable[[], str] | None = None  # a value that changes when the work moves; None = not watched
     churn: float = DEFAULT_CHURN_S  # this much talk with no progress = spinning; 0 = never judged spinning
     tmp_dir: str | None = None  # a read-only session's own temp directory, the one place it may write (TMPDIR)
+    model: str | None = None  # the model to run, in the harness's own naming; None = the harness's default
+    effort: str | None = None  # reasoning effort, for a harness that takes it apart from the model (Codex)
+    # Confinement for a harness with no sandbox of its own (design 7.3): nothing under `protect` may be
+    # written, except the paths in `allow` (the session's temp directory, the store's files).
+    protect: tuple[str, ...] = ()
+    allow: tuple[str, ...] = ()
 
     def deadline(self, started: float) -> float:
         return started + self.timeout if self.timeout > 0 else math.inf
@@ -154,9 +160,11 @@ class Launch:
 
 # --- the account's usage limit (design 8.6) --------------------------------------------------------
 #
-# Verified only on Codex's own words (codex-cli 0.172.0, a `turn.failed` event): "You've hit your
-# usage limit. Upgrade to Pro (...), visit ... to purchase more credits or try again at 9:56 PM."
-# The others are what such errors usually say; no dsh or agy limit has been seen yet.
+# Seen for real: Codex (codex-cli 0.172.0), a `turn.failed` event: "You've hit your usage limit.
+# Upgrade to Pro (...), visit ... to purchase more credits or try again at 9:56 PM." agy (1.5.18) on a
+# Claude model, as an ordinary reply that ends the turn normally, with no tool call: "⚠ Third-party
+# quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits.
+# Resets in 4h46m0s." (see `limit_in_reply`). No dsh limit has been seen yet.
 BALANCE = re.compile(r"insufficient[ _]balance|insufficient[ _]funds|\bbilling\b|\bpayment\b", re.I)
 TIMED = re.compile(r"usage[ _]limit|rate[ _]limit|\bquota\b|\b429\b(?=[^\d]{0,40}(?:too many|request|rate|limit))"
                    r"|(?:status|code|http|error)[^\w]{0,3}429\b", re.I)
@@ -165,7 +173,7 @@ MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", 
 _AT = re.compile(r"try again (?:at|after)\s+(?:(?P<mon>[A-Za-z]{3})[a-z]*\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?"
                  r"(?:\s+(?P<year>\d{4}))?,?\s+(?:at\s+)?)?(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ampm>[AaPp]\.?[Mm]\.?)?",
                  re.I)
-_IN = re.compile(r"try again in\s+(?:(?P<h>\d+)\s*h(?:ours?|rs?)?)?\s*(?:(?P<m>\d+)\s*m(?:in(?:ute)?s?)?)?"
+_IN = re.compile(r"(?:try again|resets?) in\s+(?:(?P<h>\d+)\s*h(?:ours?|rs?)?)?\s*(?:(?P<m>\d+)\s*m(?:in(?:ute)?s?)?)?"
                  r"\s*(?:(?P<s>\d+)\s*s(?:ec(?:ond)?s?)?)?", re.I)
 
 
@@ -217,6 +225,20 @@ def usage_limit(text: str, now: float | None = None) -> tuple[str | None, float 
     return None, None
 
 
+REPLY_MAX = 800  # a limit notice is short; a real answer that happens to mention quotas is not one
+NOTICE = re.compile(r"(?:quota|usage[ _]limit|rate[ _]limit|limit)\W{0,3}(?:has been |was |is )?(?:reached|exceeded|hit)"
+                    r"|hit (?:your|the) [\w -]{0,30}limit|out of (?:quota|credits)", re.I)
+
+
+def limit_in_reply(text: str, calls: int) -> tuple[str | None, float | None]:
+    """A harness that reports the limit as its reply (agy): a short turn with no tool call at all whose
+    text reads as a usage limit. A turn that did anything, or said much, is an answer, not the notice."""
+    text = (text or "").strip()
+    if calls or not text or len(text) > REPLY_MAX or not NOTICE.search(text):
+        return None, None
+    return usage_limit(text)
+
+
 def mark_limit(run: Run, text: str | None = None) -> Run:
     """Look at a failed run's error (or `text`) for an account limit and record it on the run."""
     if run.limited or run.ok:
@@ -247,9 +269,37 @@ def kill_group(pgid: int) -> None:
         pass
 
 
+SEATBELT = "/usr/bin/sandbox-exec"
+
+
+def can_confine() -> bool:
+    """macOS's own sandbox, the one Codex uses for its commands. Elsewhere a session is not confined."""
+    return os.path.exists(SEATBELT)
+
+
+def _sb(path: str) -> str:
+    return json.dumps(os.path.realpath(path))  # the sandbox sees real paths (/private/var, not /var)
+
+
+def confinement(launch: Launch) -> list[str]:
+    """The command prefix that runs a harness, and everything it starts, under `launch.protect`."""
+    if not launch.protect or not can_confine():
+        return []
+    deny = " ".join(f"(subpath {_sb(p)})" for p in launch.protect)
+    allow = " ".join(f"(subpath {_sb(p)})" if os.path.isdir(p) else f"(literal {_sb(p)})" for p in launch.allow)
+    profile = f"(version 1)(allow default)(deny file-write* {deny})" + (f"(allow file-write* {allow})" if allow else "")
+    return [SEATBELT, "-p", profile]
+
+
+def confined(launch: Launch) -> bool:
+    return bool(confinement(launch))
+
+
 def popen(cmd: list[str], launch: Launch, **kw) -> subprocess.Popen:
     """Start a harness as the leader of a new process group, and report its pid at once. If the
-    report fails, the harness must not run unrecorded: it is killed before the error goes up."""
+    report fails, the harness must not run unrecorded: it is killed before the error goes up.
+    sandbox-exec replaces itself with the harness, so the pid is the harness's either way."""
+    cmd = [*confinement(launch), *cmd]
     proc = subprocess.Popen(cmd, cwd=launch.cwd, start_new_session=True, text=True, env=launch.env, **kw)
     if launch.on_spawn:
         try:

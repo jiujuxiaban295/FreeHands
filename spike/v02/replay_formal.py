@@ -3,7 +3,11 @@ each review runs through freehands' own `Scheduler.session()`, so the reviewer p
 sandbox, the usage-limit handling and the extreme-input statistic are the ones in freehands/, not a
 variant patched in from here. Nothing in freehands/ is patched: this script does not import realrun.
 
-    python3 spike/v02/replay_formal.py [--dry] <out dir> <run label> [<case>...]
+    python3 spike/v02/replay_formal.py [--dry] [--reviewer SPEC] [--model M] [--effort E] <out dir> <label> [<case>...]
+
+--reviewer, --model and --effort set `harness.reviewer`, `model.reviewer` and `effort.reviewer` in each
+copied store. Default: codex, with the model and effort a new home pins for it (gpt-6.1-terra, medium:
+what Codex's global configuration gave the 9.8 and 9.9 replays and the first formal replay too).
 
 With no case, the nine cases of 9.8 and 9.9. --dry only rewinds and checks out. All cases run at once,
 each in a thread of its own with its own store connection and scheduler. COSTS REAL TOKENS (codex).
@@ -25,7 +29,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, REPO)
-from freehands import gitops  # noqa: E402
+from freehands import adapters, gitops  # noqa: E402
 from freehands.scheduler import Paths, Scheduler  # noqa: E402
 from freehands.store import Store  # noqa: E402
 
@@ -78,9 +82,14 @@ def test_runs(raw_path: str) -> list[dict]:
         except ValueError:
             continue
         item = event.get("item") or {}
-        if event.get("type") != "item.completed" or item.get("type") != "command_execution":
+        update = (event.get("params") or {}).get("update") or {}
+        if event.get("type") == "item.completed" and item.get("type") == "command_execution":  # Codex
+            out = item.get("aggregated_output") or ""
+        elif update.get("sessionUpdate") == "tool_call_update" and update.get("status") == "completed":  # ACP
+            out = "\n".join(((c.get("content") or {}).get("text") or "") for c in update.get("content") or []
+                            if isinstance(c, dict))
+        else:
             continue
-        out = item.get("aggregated_output") or ""
         for m in TEST_RUN.finditer(out):
             detail = m.group(3) or ""
             runs.append({"ran": int(m.group(1)), "ok": m.group(2) == "OK",
@@ -90,7 +99,8 @@ def test_runs(raw_path: str) -> list[dict]:
     return runs
 
 
-def prepare(out: str, case: str, label: str) -> dict:
+def prepare(out: str, case: str, label: str, reviewer: str = "codex", model: str | None = None,
+            effort: str | None = None) -> dict:
     name, tid, rnd = case.rsplit(":", 2)
     rnd = int(rnd)
     src = os.path.join(INPUTS, name)
@@ -103,7 +113,11 @@ def prepare(out: str, case: str, label: str) -> dict:
     store = Store(os.path.join(home, "freehands.db"))  # also brings the old store up to today's schema
     repo = restore_repo(src, out)
     store.set_config("repo", repo)
-    store.set_config("harness.reviewer", "codex")
+    store.set_config("harness.reviewer", reviewer)
+    for key, value in (("model", model or adapters.MODELS["reviewer"].get(reviewer)),
+                       ("effort", effort or adapters.EFFORTS["reviewer"].get(reviewer))):
+        if value:
+            store.set_config(f"{key}.reviewer", value)
     paths = Paths(home, repo)
     gitops.ensure_review_tree(repo, paths.review, store.config("main", "main"))
     gitops.checkout_review(paths.review, sha)
@@ -138,7 +152,8 @@ def review(info: dict, results: dict) -> None:
             detail = json.loads(e["detail"])
             stats[(detail.get("result") or {}).get("defect_id")] = (detail.get("stats") or {}).get("extreme")
     results[info["case"]] = {
-        "label": info["label"], "case": info["case"], "variant": "formal", "harness": "codex", "purpose": "review",
+        "label": info["label"], "case": info["case"], "variant": "formal", "harness": store.config("harness.reviewer"),
+        "model": store.config("model.reviewer"), "effort": store.config("effort.reviewer"), "purpose": "review",
         "ok": bool(run and run.ok), "seconds": round(time.time() - started, 1),
         "tokens_in": run.tokens_in if run else 0, "tokens_cached": run.tokens_cached if run else 0,
         "tokens_out": run.tokens_out if run else 0, "nudges": run.nudges if run else 0,
@@ -155,12 +170,19 @@ def review(info: dict, results: dict) -> None:
 
 
 def main() -> None:
-    args = sys.argv[1:]
-    dry = args[:1] == ["--dry"]
-    args = args[1:] if dry else args
-    out, label, cases = os.path.abspath(args[0]), args[1], args[2:] or CASES
+    import argparse
+    p = argparse.ArgumentParser()
+    p.add_argument("--dry", action="store_true")
+    p.add_argument("--reviewer", default="codex")
+    p.add_argument("--model")
+    p.add_argument("--effort")
+    p.add_argument("out")
+    p.add_argument("label")
+    p.add_argument("cases", nargs="*")
+    a = p.parse_args()
+    dry, out, label, cases = a.dry, os.path.abspath(a.out), a.label, a.cases or CASES
     os.makedirs(out, exist_ok=True)
-    infos = [prepare(out, case, label) for case in cases]
+    infos = [prepare(out, case, label, a.reviewer, a.model, a.effort) for case in cases]
     for i in infos:
         print(f"{i['label']}: rewound to {i['sha'][:10]}, {i['files']} files, prior defects {i['prior']}", flush=True)
     if dry:

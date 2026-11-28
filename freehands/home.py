@@ -57,5 +57,10 @@ def init_home(home: str, repo: str | None = None, main: str | None = None,
     store.set_config("main", main)
     store.set_config("home_id", secrets.token_hex(3))
     for role in ("planner", "implementer", "reviewer"):
-        store.set_config(f"harness.{role}", (harness or {}).get(role) or adapters.DEFAULTS[role])
+        spec = (harness or {}).get(role) or adapters.DEFAULTS[role]
+        store.set_config(f"harness.{role}", spec)
+        for key, table in (("model", adapters.MODELS), ("effort", adapters.EFFORTS)):
+            value = table.get(role, {}).get(spec)
+            if value:
+                store.set_config(f"{key}.{role}", value)
     return store, repo, main

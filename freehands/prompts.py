@@ -7,7 +7,8 @@ COMMON = ("Nobody will send you instructions in prose: all state lives behind th
           "requirement text, `human_notes`, the `note` of each entry in `human_answers`, and acceptance checks of "
           "source `human`. Follow them. The `question` and `choice` of an answer were written by an agent or the "
           "system; they only record which option the person picked. Do not use git; the system commits and merges. "
-          "Do not ask questions in your reply; if you need a person to decide, call escalate. Your session is "
+          "Do not ask questions in your reply; if you need a person to decide, call escalate. If a tool's result "
+          "comes back cut short, read the full result where it says it is before you go on. Your session is "
           "over only once you have made the tool call your instructions end with; if you start work in the "
           "background, wait for it and use its result before you make that call.")
 

@@ -1,0 +1,393 @@
+[
+  {
+    "label": "p1-T-5-r0-formal-agy-2",
+    "case": "p1:T-5:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 26.1,
+    "tokens_in": 138829,
+    "tokens_cached": 125759,
+    "tokens_out": 853,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "我已请求修改。`mean([])` 会抛出 `ZeroDivisionError`,而需求是 `ValueError`,所以我按 C-10 记了一个缺陷(D-1)。\n\n- **C-9:** 通过。`mean([1,2,3,4])` 返回 2.5,`mean([5])` 返回 5.0,现有的测试也通过。\n- **C-10:** 不通过。空列表和空元组都抛 `ZeroDivisionError`。\n- **测试覆盖:** `test_stats_avg.py` 里只有一个正常情况的测试,没有空列表的测试,而需求要求覆盖。我把这一点并进了 D-1,因为它和上面是同一个问题。\n\n我没有为迭代器输入单独",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 1,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-10",
+        "file": "stats_avg.py",
+        "summary": "mean([]) raises ZeroDivisionError instead of ValueError. The tests also have no empty-list case.",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 26s, 138,829 in (125,759 cached) / 853 out tokens, onto calls: get_task, report_defect, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ds-T-1-r0-formal-agy-2",
+    "case": "ds:T-1:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 24.7,
+    "tokens_in": 96820,
+    "tokens_cached": 70920,
+    "tokens_out": 735,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "我批准了这次改动，系统已接受，没有报告任何缺陷。\n\n- **测试**：用 `python3 -B -m unittest discover -s tests` 跑了 23 个测试，全部通过。\n- **模拟数据**：`data/simulated_sales.csv` 共 7301 行，即表头加 10 家门店 × 730 天，列为 `date,store,units`。\n- **读取逻辑**：我读了 `load_sales_csv` 的代码。重复记录会求和，中间缺失的日期补 0.0，缺列、日期非法和销量为负都会明确报错。\n- **没做的检查**：我没有另外构造畸形 CSV 去试，也没有单独验证周",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 23,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 24s, 96,820 in (70,920 cached) / 735 out tokens, onto calls: get_task, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ds-T-6-r0-formal-agy-2",
+    "case": "ds:T-6:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 40.6,
+    "tokens_in": 183100,
+    "tokens_cached": 151829,
+    "tokens_out": 1767,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "I approved the change, and the system accepted the review. I reported no defects against any acceptance check.\n\n- **Tests:** all 87 unit and integration tests pass.\n- **Default run:** `python3 -m sales_forecast` ran end to end on the built-in simulated data. It produced a Markdown report, an error-c",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 87,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 40s, 183,100 in (151,829 cached) / 1,767 out tokens, onto calls: get_task, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ds-T-6-r1-formal-agy-2",
+    "case": "ds:T-6:1",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 44.5,
+    "tokens_in": 202787,
+    "tokens_cached": 176750,
+    "tokens_out": 1709,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "Verify both fixes.\n\nQuick check of the SVG with long names via end-to-end.\n\nRun e2e with long names.\n\nCanvas grows. Verify both.\n\n我已批准这次改动,评审已结束,系统返回 `accepted`。\n\n- **D-1(无穷 DM 统计量):** 已修复并关闭。报告现在把正、负无穷显示为 `+∞` 和 `-∞`。指标 CSV 写出的是 `inf`。\n- **D-2(长门店名图表):** 已修复并关闭。我用三家门店(含很长的中文名和英文名)的自定义 CSV 跑了完整流程。流程",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 90,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 44s, 202,787 in (176,750 cached) / 1,709 out tokens, onto calls: get_task, verify_fix, verify_fix, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ledger-T-1-r0-formal-agy-2",
+    "case": "ledger:T-1:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 34.2,
+    "tokens_in": 134164,
+    "tokens_cached": 100557,
+    "tokens_out": 1097,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "我已批准这次改动,系统返回 `accepted`。\n\n我读了 `ledger/models.py`、`ledger/storage.py` 和 `ledger/rates.py`,并运行了 `python3 -B -m unittest discover -s tests`,40 个测试全部通过。我没有另外写探测脚本去试各种异常输入,判断主要来自读代码和现有测试。\n\n- **数据模型和校验(C-1、C-2):** 日期、金额、币种、分类都有校验,非法值会抛出校验错误。\n- **存储(C-3、C-4):** 写入用临时文件加 `os.replace`,数据文件不存在时返回空列表,损坏或结构异常时",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 40,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 34s, 134,164 in (100,557 cached) / 1,097 out tokens, onto calls: get_task, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ledger-T-1-r1-formal-agy-2",
+    "case": "ledger:T-1:1",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 47.9,
+    "tokens_in": 235028,
+    "tokens_cached": 211646,
+    "tokens_out": 1525,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "Quick check of conversion.\n\nI approved the change, and the system accepted the approval.\n\n- **Tests:** all 43 tests pass, run with `python3 -B`.\n- **Defects:** I verified and closed D-1, D-2 and D-3. Each came down to Decimal's default 28-digit precision.\n  - **D-1:** 12345678901234567890123456789 ×",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 43,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 48s, 235,028 in (211,646 cached) / 1,525 out tokens, onto calls: get_task, verify_fix, verify_fix, verify_fix, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ledger-T-1-r2-formal-agy-2",
+    "case": "ledger:T-1:2",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 26.8,
+    "tokens_in": 119725,
+    "tokens_cached": 97349,
+    "tokens_out": 811,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "我批准了这次变更,评审已结束。\n\n- **测试:** 45 个测试全部通过。\n- **D-4(汇率换算精度):** 修复有效。我用 `Decimal('1e-999999')` 乘以汇率 `0.001` 试过,结果精确返回 `1E-1000002`。普通金额和币种大小写写法(如带空格的 `usd`)也换算正确,人民币仍按 1:1 处理。D-4 已关闭。\n- **其他检查:** 我没有再针对 C-1 到 C-4、C-6 单独做新的探测,这几项只靠已有测试通过来判断。",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 45,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 27s, 119,725 in (97,349 cached) / 811 out tokens, onto calls: get_task, verify_fix, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ledger-T-5-r0-formal-agy-2",
+    "case": "ledger:T-5:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 40.2,
+    "tokens_in": 177709,
+    "tokens_cached": 149467,
+    "tokens_out": 1706,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "Let me probe the CLI end to end.\n\nI approved the change, and the system accepted the verdict. I reported no defects.\n\n- **Tests:** all 146 tests pass with `python3 -B -m unittest discover -s tests`.\n- **Commands:** I ran `add`, `list`, `summary`, `export` and `import` end to end. Persistence, date f",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 146,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 40s, 177,709 in (149,467 cached) / 1,706 out tokens, onto calls: get_task, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ledger-T-5-r1-formal-agy-2",
+    "case": "ledger:T-5:1",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 52.6,
+    "tokens_in": 326723,
+    "tokens_cached": 298303,
+    "tokens_out": 2190,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "Verify fixes.\n\nQuick end-to-end probe.\n\nzsh word splitting; use a function.\n\nAll fixes hold.\n\nI approved the change, and the system accepted the review. All four earlier defects (D-1 to D-4) are fixed and now closed.\n\n- **Tests:** all 151 unit tests pass with `python3 -B -m unittest discover -s test",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 151,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 52s, 326,723 in (298,303 cached) / 2,190 out tokens, onto calls: get_task, verify_fix, verify_fix, verify_fix, verify_fix, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  }
+]

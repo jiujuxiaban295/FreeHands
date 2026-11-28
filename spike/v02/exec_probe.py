@@ -11,7 +11,8 @@ Each part runs as its own requirement in the v0.1 store (which allows one task p
 the real tools, rules and adapters are used unchanged; the part's spec is given the titles and specs
 of the parts it depends on, as 5.8 says get_task would. COSTS REAL TOKENS (dsh, codex).
 
-Run:  python3 spike/v02/exec_probe.py <plans.json> <key> <empty dir for the home>
+Run:  python3 spike/v02/exec_probe.py [--reviewer SPEC] [--model M] [--effort E] <plans.json> <key> <empty home dir>
+(without --model/--effort: what a new home pins for that reviewer, gpt-6.1-terra and medium for codex)
 """
 
 from __future__ import annotations
@@ -232,7 +233,22 @@ class Exec:
 
 
 def main() -> None:
-    plans, key, home = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
+    import argparse
+    p = argparse.ArgumentParser()
+    p.add_argument("--reviewer", default="codex")
+    p.add_argument("--model")
+    p.add_argument("--effort")
+    p.add_argument("plans")
+    p.add_argument("key")
+    p.add_argument("home")
+    a = p.parse_args()
+    plans, key, home = a.plans, a.key, os.path.abspath(a.home)
+    realrun.SPEC["reviewer"] = a.reviewer
+    from freehands import adapters
+    for table, given, defaults in ((realrun.MODELS, a.model, adapters.MODELS), (realrun.EFFORTS, a.effort, adapters.EFFORTS)):
+        value = given or defaults["reviewer"].get(a.reviewer)
+        if value:
+            table["reviewer"] = value
     data = json.load(open(plans, encoding="utf-8"))
     tries = data["results"][key]
     plan = next(t["plan"] for t in reversed(tries) if t["plan"])
@@ -246,7 +262,8 @@ def main() -> None:
                            subprocess.run([sys.executable, "-c", "import pytest"], capture_output=True).returncode == 0
                            else [sys.executable, "-B", "-m", "unittest", "discover", "-q"],
                            cwd=ex.req_tree, capture_output=True, text=True, timeout=600)
-    result = {"key": key, "developed": developed, "dev_wall_seconds": round(t_dev),
+    result = {"key": key, "reviewer": a.reviewer, "reviewer_model": realrun.MODELS.get("reviewer"),
+              "reviewer_effort": realrun.EFFORTS.get("reviewer"), "developed": developed, "dev_wall_seconds": round(t_dev),
               "total_wall_seconds": round(time.time() - t0), "states": ex.state, "integration": integration,
               "final_code": loc(ex.req_tree), "final_tests_rc": tests.returncode,
               "final_tests_tail": (tests.stdout + tests.stderr)[-1500:], "sessions": ex.sessions, "events": ex.events}
