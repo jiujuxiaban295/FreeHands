@@ -1,8 +1,17 @@
-"""The scheduler: read the state, do the one thing it calls for, repeat.
+"""The scheduler: read the state, do what it calls for, repeat.
 
 It never passes one agent's words to another. It keeps nothing in memory that matters: which
 step comes next is read from the store every time, so the process may die at any moment and a
 new one carries on. It stops when every requirement is finished or waits for a person.
+
+Concurrent (design 7.6). Each round goes over every requirement, oldest first: the system's own
+steps (start work, commit, merge) are done at once, in this, the main thread; a step that needs an
+agent starts a session in a thread of its own, up to `config parallel` (default 3) at a time, and
+at most one per requirement. Then the loop waits for any session to end, or a few seconds, and goes
+round again. Only the main thread writes git and begins or ends sessions in the store; a session's
+thread runs the harness and reads the store on its own connection (SQLite connections stay in their
+thread). Ctrl-C and SIGTERM reach the main thread only: it sets every session's cancel flag, waits
+for each to stop its harness, ends them in the store as interrupted, then exits.
 
     exit code 0   every requirement is delivered or aborted
     exit code 3   something waits for a person (a plan to approve, or a question to answer)
@@ -19,6 +28,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 from . import adapters, gitops, prompts
@@ -30,6 +40,8 @@ WAITING = 3
 BUSY = 4
 QUOTA = 5
 MAX_STEPS = 60  # a fuse for one process, not a rule: rules live in the store
+PARALLEL = 3  # sessions at once, over all requirements (`config parallel`)
+ROUND_S = 2.0  # the longest the loop waits for a session to end before it looks at everything again
 
 
 class Paths:
@@ -41,6 +53,10 @@ class Paths:
         self.review = os.path.join(self.home, "worktrees", "review")
         self.tmp_root = os.path.join(self.home, "tmp")
         self.repo = repo
+
+    def review_for(self, rid: str) -> str:
+        """Each requirement reviews (and plans) in a worktree of its own: two may be reviewed at once."""
+        return os.path.join(self.home, "worktrees", f"review-{rid}")
 
     def tmp(self, token: str) -> str:
         """A session's own temp directory: beside the worktrees, never inside one (design 7.3)."""
@@ -93,6 +109,17 @@ def reviewer_launch(paths: Paths, spec: str, role: str, writable: bool, token: s
         fields["protect"] = tuple(p for p in (paths.home, paths.repo) if p)
         fields["allow"] = (tmp, *(paths.db + suffix for suffix in ("", "-wal", "-shm", "-journal")))
     return fields
+
+
+def overlap(a: list[str], b: list[str]) -> bool:
+    """Do two lists of owned paths claim a common file? Folded for case (a default macOS disk does not tell
+    Config.py from config.py), and a path overlaps everything under it (design 5.2)."""
+    for x in a:
+        for y in b:
+            p, q = x.casefold().rstrip("/"), y.casefold().rstrip("/")
+            if p == q or p.startswith(q + "/") or q.startswith(p + "/"):
+                return True
+    return False
 
 
 def clock(ts: float) -> str:
@@ -163,16 +190,51 @@ def reap(stale: list[dict]) -> list[int]:
     return killed
 
 
+class Full(Exception):
+    """No room for another session now: the step is taken up again in a later round."""
+
+
+class Stopped(Exception):
+    """Another thread asked this scheduler to stop (the web server shutting down): wind down as for Ctrl-C."""
+
+
+class Gone(Exception):
+    """The work ended (a person stopped the requirement) between reading its state and starting its session."""
+
+
+class Live:
+    """A session running in a thread of its own. Begun and ended by the main thread."""
+
+    def __init__(self, rid: str, tid: str | None, role: str, purpose: str, token: str, spec: str, agent: str):
+        self.rid, self.tid, self.role, self.purpose, self.token = rid, tid, role, purpose, token
+        self.spec, self.agent = spec, agent
+        self.cancel = threading.Event()
+        self.run: Run | None = None
+        self.thread: threading.Thread | None = None
+
+    def done(self) -> bool:
+        return self.thread is not None and not self.thread.is_alive()
+
+
 class Scheduler:
     def __init__(self, store: Store, paths: Paths, out=None):
         self.store, self.paths = store, paths
         self.main = store.config("main", "main")
         self.out = out or sys.stdout
         self.runs: list[tuple[str, Run]] = []
-        self.steps: dict[str, int] = {}  # steps taken per requirement in this process (the fuse counts them)
+        self.steps: dict[str, int] = {}  # steps that did something, per requirement (the fuse counts them)
         self.sleep = time.sleep
+        self.live: dict[str, Live] = {}  # requirement -> its running session
+        self.finished: set[str] = set()  # tasks whose session ended in this process (a commit is not a recovery)
+        self.shown: set[tuple] = set()  # what was already told to the person, so a wait is said once
+        self.cap = max(1, int(store.config("parallel", str(PARALLEL)) or PARALLEL))
+        self.stop = threading.Event()  # set from another thread: stop every session and return
+        self._line: str | None = None
 
     def say(self, line: str) -> None:
+        if self._line:  # the step this line belongs to, said once there is something to say about it
+            pending, self._line = self._line, None
+            print(pending, file=self.out, flush=True)
         print(line, file=self.out, flush=True)
 
     # --- the loop -----------------------------------------------------------------------------
@@ -186,46 +248,133 @@ class Scheduler:
         try:
             # Temp directories of sessions a dead scheduler left behind. With the lock held, none is in use
             # by a live session of ours; a leftover harness still in one is killed at its requirement's next step.
-            gitops.remove_dir(self.paths.tmp_root)
             if only and not any(r["id"] == only for r in self.store.requirements()):
                 self.say(f"no requirement {only}")
                 return 1
-            while True:
-                outcomes = []
-                for req in self.store.requirements():
-                    if only and req["id"] != only:
-                        continue
-                    outcome = self.drive(req["id"], max_steps)
-                    if outcome == "fail":
-                        return 1
-                    outcomes.append(outcome)
-                waiting = "wait" in outcomes
-                if "quota" not in outcomes:
-                    return WAITING if waiting else 0
-                resume = self.store.next_resume()
-                if resume is None:
-                    continue  # the pause ended meanwhile: go on (the step fuse still counts every step)
-                for p in self.store.pauses():
-                    if p["until"]:
-                        self.say(f"  {p['harness']} is paused by its account's usage limit until {clock(p['until'])}")
-                if not wait:
-                    return WAITING if waiting else QUOTA
-                self.say(f"  sleeping until {clock(resume)}, then carrying on (no tokens spent meanwhile)")
-                while time.time() < resume:
-                    self.sleep(min(30.0, max(0.05, resume - time.time())))
+            # Every earlier scheduler is dead (the lock says so): nothing it started may go on writing.
+            killed = reap(self.store.act(*SYS, "revoke_sessions")["revoked"])
+            if killed:
+                self.say(f"  killed leftover harness process groups: {killed}")
+            gitops.remove_dir(self.paths.tmp_root)  # temp directories of those sessions
+            try:
+                return self._loop(only, max_steps, wait)
+            except BaseException:
+                self.stop_all()  # interrupted: every harness stops and every session is ended before we go
+                raise
         finally:
             os.close(lock)
 
+    def _loop(self, only: str | None, max_steps: int, wait: bool) -> int:
+        while True:
+            if self.stop.is_set():
+                raise Stopped()
+            self.collect()
+            outcomes = {}
+            for req in self.store.requirements():
+                rid = req["id"]
+                if only and rid != only:
+                    continue
+                if rid in self.live:
+                    outcomes[rid] = "running"
+                    continue
+                outcomes[rid] = self.drive(rid, max_steps)
+                if outcomes[rid] == "fail":
+                    break  # no new session for the rest of the round: they would be stopped at once
+            if "fail" in outcomes.values():
+                self.stop_all()
+                return 1
+            if self.live:
+                self.wait_any()
+                continue
+            if "started" in outcomes.values():  # it ended already: look again
+                continue
+            # A task held for another's files waits on that one: on a person only if nothing waits for quota.
+            waiting = "wait" in outcomes.values() or ("held" in outcomes.values() and "quota" not in outcomes.values())
+            if "quota" not in outcomes.values():
+                return WAITING if waiting else 0
+            resume = self.store.next_resume()
+            if resume is None:
+                continue  # the pause ended meanwhile: go on (the step fuse counts every step that did something)
+            for p in self.store.pauses():
+                if p["until"]:
+                    self.say(f"  {p['harness']} is paused by its account's usage limit until {clock(p['until'])}")
+            if not wait:
+                return WAITING if waiting else QUOTA
+            self.say(f"  sleeping until {clock(resume)}, then carrying on (no tokens spent meanwhile)")
+            while time.time() < resume and not self.stop.is_set():
+                self.sleep(min(1.0, max(0.05, resume - time.time())))
+
     def drive(self, rid: str, max_steps: int) -> str:
-        while self.steps.get(rid, 0) < max_steps:
-            self.steps[rid] = n = self.steps.get(rid, 0) + 1
+        """Take the steps of `rid` until it waits, has started a session, or is finished. Only a step that
+        did something counts towards the fuse: a requirement may wait for a person for days."""
+        while True:
+            n = self.steps.get(rid, 0) + 1
+            if n > max_steps:
+                quiet = self.quiet(rid)  # at the cap, waiting or being done is still fine: only acting is not
+                if quiet:
+                    return quiet
+                break
             outcome = self.step(rid, n)
             if gitops.CRITICAL["deferred"] is not None:  # a signal came while git held the user's checkout
                 raise SystemExit(gitops.CRITICAL["deferred"])
+            if outcome in ("continue", "started"):
+                self.steps[rid] = n
             if outcome != "continue":
                 return outcome
         self.say(f"  step fuse ({max_steps}) blew on {rid}; run again to go on")
         return "fail"
+
+    # --- sessions running at once --------------------------------------------------------------
+
+    def wait_any(self) -> None:
+        """Until a session ends, or ROUND_S passes (a person may have answered meanwhile). Short waits,
+        so a signal reaches the main thread at once. A token revoked under a running session (a person
+        ended its requirement) cancels it."""
+        until = time.time() + ROUND_S
+        while time.time() < until and not self.stop.is_set():
+            for live in list(self.live.values()):
+                row = self.store._one("SELECT valid FROM sessions WHERE token = ?", live.token)
+                if row is not None and not row["valid"] and not live.cancel.is_set():
+                    self.say(f"  {live.rid}: its session's token was revoked (a person ended it); stopping the session")
+                    live.cancel.set()
+                if live.done():
+                    return
+            time.sleep(0.1)
+
+    def collect(self) -> None:
+        """End, in the store, every session whose thread is over."""
+        for rid, live in list(self.live.items()):
+            if live.done():
+                self._end(rid, live)
+
+    def _end(self, rid: str, live: Live, interrupted: bool = False) -> None:
+        """End a session in the store, and only then stop tracking it: an interrupt in between leaves it
+        tracked, to be ended on the next try. One the store cannot end (it failed, not an interrupt) is
+        dropped with a word; the next scheduler revokes its token."""
+        try:
+            self.finish(live, interrupted)
+        except Exception as failure:
+            self.say(f"  could not end the session of {rid} in the store: {type(failure).__name__}: {failure}")
+        del self.live[rid]
+
+    def stop_all(self) -> None:
+        """Cancel every running session and end each once its harness is gone. Called on the way out.
+        Sessions already over end as they are. Another Ctrl-C or SIGTERM meanwhile does not cut it short,
+        since each adapter stops within a poll; the third gives up, and the next scheduler reaps the rest."""
+        for rid, live in list(self.live.items()):
+            if live.done():
+                self._end(rid, live)
+        for live in self.live.values():
+            live.cancel.set()
+        signals = 0
+        while self.live and signals < 3:
+            try:
+                for rid, live in list(self.live.items()):
+                    live.thread.join(timeout=0.2)
+                    if live.done():
+                        self._end(rid, live, interrupted=True)
+            except BaseException:  # the first interrupt is the one run() raises again
+                signals += 1
 
     def step(self, rid: str, n: int = 0) -> str:
         """Do the one thing the state of `rid` calls for. Returns continue | wait | done | fail.
@@ -233,17 +382,30 @@ class Scheduler:
         A git failure in FreeHands' own worktrees, or in merging, becomes a question for a person
         rather than a crash that would repeat on every run."""
         try:
-            return self._step(rid, n)
+            try:
+                outcome = self._step(rid, n)
+            except Gone:
+                outcome = "continue"  # it ended while its session was being set up: the next step sees how
+            if outcome in ("continue", "started"):
+                self.say_line()
+            self._line = None  # a quiet wait, or a step put off for want of room: nothing to say
+            return outcome
+        except Full:
+            self._line = None
+            return "full"
         except Paused as paused:
             p = paused.pause
             if p["until"] is not None:
-                self.say(f"  the {paused.role}'s harness {p['harness']} is paused by its account's usage limit until "
-                         f"{clock(p['until'])}; other work goes on")
+                self.show_once(("pause", rid, p["harness"], p["until"]), lambda: self.say(
+                    f"  the {paused.role}'s harness {p['harness']} is paused by its account's usage limit until "
+                    f"{clock(p['until'])}; other work goes on"))
+                self._line = None
                 return "quota"
             # It will not come back by itself: a person handles it, through its question.
             for d in self.store.open_account_decisions():
                 if d["harness"] == p["harness"]:
-                    self.show_decision(d)
+                    self.show_once(("decision", d["id"]), lambda d=d: self.show_decision(d))
+            self._line = None
             return "wait"
         except (gitops.GitError, OSError) as failure:
             # The question names only the operation: git's output can carry an agent's words (a commit
@@ -263,66 +425,84 @@ class Scheduler:
             self.store.act(*SYS, "escalate", requirement_id=rid, task_id=tid,
                            question="提交或合并代码时 git 出了问题，需要你看一下仓库。处理好之后选第一项重试。",
                            options=["我已经处理好了，重试"], detail=f"{summary}\n{detail}".strip())
+            self._line = None
             return "continue"
 
     def _step(self, rid: str, n: int) -> str:
         req = self.store.requirement(rid)
         task = self.store.current_task(rid)
         where = f"{rid} `{req['status']}`" + (f", {task['id']} `{task['status']}`" if task else "")
-        self.say(f"step {n}: {where}")
-        # Whatever ran before this step is over: make sure nothing from it still writes.
-        killed = reap(self.store.act(*SYS, "revoke_sessions", requirement_id=rid)["revoked"])
-        if killed:
-            self.say(f"  killed leftover harness process groups: {killed}")
+        self._line = f"step {n}: {where}"  # said only if this step does or says something (not a quiet wait)
 
         if req["status"] in TERMINAL_REQUIREMENT:
+            if ("done", rid) in self.shown:
+                return "done"
+            self.shown.add(("done", rid))
+            self.say_line()
             for t in self.store._all("SELECT id FROM tasks WHERE requirement_id = ? AND status = 'aborted'", rid):
                 try:  # best effort: nothing waits on it, and nobody can be asked about a finished requirement
                     gitops.remove_task_tree(self.paths.repo, self.paths.impl(t["id"]))  # the branch is kept
                 except (gitops.GitError, OSError) as failure:
                     self.say(f"  could not remove the worktree of {t['id']}: {failure}")
+            try:
+                gitops.remove_task_tree(self.paths.repo, self.paths.review_for(rid))
+            except (gitops.GitError, OSError) as failure:
+                self.say(f"  could not remove the review worktree of {rid}: {failure}")
             return "done"
         decision = self.store.open_decision(rid)
         if decision:
-            self.show_decision(decision)
+            self.show_once(("decision", decision["id"]), lambda: self.show_decision(decision))
             return "wait"
-        if req["status"] == "draft":
-            self.review_at_main()
-            self.session(rid, None, "planner", "plan", self.paths.review)
-            return "continue"
         if req["status"] == "awaiting_approval":
-            self.show_plan(rid)
+            self.show_once(("plan", rid, task and task["id"]), lambda: self.show_plan(rid))
             return "wait"
+        review = self.paths.review_for(rid)
+        if req["status"] == "draft":
+            self.room("planner")
+            self.review_at_main(rid)
+            self.start(rid, None, "planner", "plan", review)
+            return "started"
         # approved: work on its task
         status, tid = task["status"], task["id"]
+        if status == "todo":
+            blocker = self.held_by(task)
+            if blocker:
+                self.show_once(("held", tid, blocker["id"]), lambda: self.say(
+                    f"  {tid} waits for {blocker['id']} of {blocker['requirement_id']} to be merged: they own the same "
+                    "files, and starting now would end in a conflict when the second one merges"))
+                return "held"
         if status in ("todo", "in_progress", "rework"):
             impl = self.task_tree(tid)
         if status == "todo":
             self.store.act(*SYS, "start_work", task_id=tid)
         elif status in ("in_progress", "rework") and task["pending_submission"]:
-            self.commit(task, recovered=True)
+            # The submission still stands (an agent that asked a person since voided it): commit it. Right
+            # after its session ended here, or left over from a scheduler that died before it could.
+            self.commit(task, recovered=tid not in self.finished)
         elif status == "rework" and (task["ruling"] or self.store.has_disputes(tid)):
-            self.review_at_change(tid)
-            self.session(rid, tid, "planner", "ruling", self.paths.review)
+            self.room("planner")
+            self.review_at_change(rid, tid)
+            self.start(rid, tid, "planner", "ruling", review)
+            return "started"
         elif status in ("in_progress", "rework"):
-            self.session(rid, tid, "implementer", "implement", impl, writable=True)
-            after = self.store.task(tid)
-            # Commit only if the submission still stands: the agent may have asked a person since.
-            if after["pending_submission"] and after["status"] in ("in_progress", "rework"):
-                self.commit(after)
+            self.room("implementer")
+            self.start(rid, tid, "implementer", "implement", impl, writable=True)
+            return "started"
         elif status == "in_review":
-            self.review_at_change(tid)
-            self.session(rid, tid, "reviewer", "review", self.paths.review)
+            self.room("reviewer")
+            self.review_at_change(rid, tid)
+            self.start(rid, tid, "reviewer", "review", review)
+            return "started"
         elif status == "accepted":
             sha = gitops.ensure_merged(self.paths.repo, self.branch(tid), self.main)
             self.store.act(*SYS, "merge", task_id=tid)
             self.say(f"  merged {self.branch(tid)} into {self.main} at {sha[:10]}")
         elif status == "merged":
             gitops.remove_task_tree(self.paths.repo, self.paths.impl(tid))
-            self.review_at_main()
-            self.session(rid, tid, "planner", "report", self.paths.review)
-            if self.store.requirement(rid)["status"] == "delivered":
-                self.say("\n=== delivery report ===\n" + self.store.requirement(rid)["report"])
+            self.room("planner")
+            self.review_at_main(rid)
+            self.start(rid, tid, "planner", "report", review)
+            return "started"
         else:  # escalated without an open decision, or aborted while the requirement is not: should not happen
             self.say(f"  {tid} is `{status}` and nothing in the rules says what comes next")
             return "fail"
@@ -339,17 +519,80 @@ class Scheduler:
         gitops.ensure_task_tree(self.paths.repo, path, self.branch(tid), self.main)
         return path
 
-    def _review_tree(self) -> None:
-        gitops.clear_stale_lock(self.paths.review)
-        gitops.ensure_review_tree(self.paths.repo, self.paths.review, self.main)
+    def _review_tree(self, rid: str) -> str:
+        path = self.paths.review_for(rid)
+        gitops.clear_stale_lock(path)
+        gitops.ensure_review_tree(self.paths.repo, path, self.main)
+        return path
 
-    def review_at_main(self) -> None:
-        self._review_tree()
-        gitops.checkout_review(self.paths.review, gitops.git(self.paths.repo, "rev-parse", self.main))
+    def review_at_main(self, rid: str) -> None:
+        gitops.checkout_review(self._review_tree(rid), gitops.git(self.paths.repo, "rev-parse", self.main))
 
-    def review_at_change(self, tid: str) -> None:
-        self._review_tree()
-        gitops.checkout_review(self.paths.review, self.store.latest_change(tid)["sha"])
+    def review_at_change(self, rid: str, tid: str) -> None:
+        gitops.checkout_review(self._review_tree(rid), self.store.latest_change(tid)["sha"])
+
+    def room(self, role: str) -> None:
+        """Can a session for `role` start now? Asked before anything is done for it (no worktree checked
+        out, nothing said each round): there must be a free place, and the role's harness not paused."""
+        if len(self.live) >= self.cap:
+            raise Full()
+        self.check_pause(role)
+
+    def check_pause(self, role: str) -> tuple[str, str, str | None, str]:
+        """Raise Paused if the account `role` runs on is paused. Returns (spec, agent, model, key)."""
+        spec = self.store.config(f"harness.{role}", adapters.DEFAULTS[role])
+        model = self.store.config(f"model.{role}")
+        key = harness_key(spec, model)
+        pause = self.store.pause(key)
+        if pause:
+            if pause["until"] is None:
+                self.store.act(*SYS, "repair_pauses")  # make sure a person is being asked
+                pause = self.store.pause(key) or pause
+            raise Paused(role, pause)
+        return spec, spec.split(":")[0], model, key
+
+    def quiet(self, rid: str) -> str | None:
+        """What a requirement that needs nothing done would return: done, or waiting for a person."""
+        req = self.store.requirement(rid)
+        if req["status"] in TERMINAL_REQUIREMENT:
+            return "done"
+        if req["status"] == "awaiting_approval" or self.store.open_decision(rid):
+            return "wait"
+        return None
+
+    def held_by(self, task: dict) -> dict | None:
+        """Another requirement's task, started and not yet merged, that owns a file this one owns (design R12).
+        Two requirements on one file, worked on at once, both branch from the same main, and the second to
+        merge conflicts; one after the other, the second starts from main with the first in it. A task
+        that waits for a person holds nothing up, as in v0.1, where the others went on meanwhile."""
+        mine = json.loads(task["files"])
+        for other in self.store._all("SELECT * FROM tasks WHERE requirement_id != ? AND status IN "
+                                     "('in_progress', 'in_review', 'rework', 'accepted') ORDER BY id",
+                                     task["requirement_id"]):
+            if overlap(mine, json.loads(other["files"])):
+                return other
+        # An older requirement's task held for the same files goes first: otherwise, the moment their blocker
+        # merges, a newer one later in the same round would start and the older could wait for ever.
+        # Unless that requirement waits for a person: it holds nothing up then.
+        mine_n = int(task["requirement_id"].split("-")[1])
+        for other in self.store._all("SELECT t.* FROM tasks t JOIN requirements r ON r.id = t.requirement_id "
+                                     "WHERE t.status = 'todo' AND r.status = 'approved' AND t.requirement_id != ? "
+                                     "ORDER BY t.id", task["requirement_id"]):
+            older = int(other["requirement_id"].split("-")[1]) < mine_n
+            if older and not self.store.open_decision(other["requirement_id"]) and \
+                    overlap(mine, json.loads(other["files"])):
+                return other
+        return None
+
+    def say_line(self) -> None:
+        if self._line:
+            pending, self._line = self._line, None
+            print(pending, file=self.out, flush=True)
+
+    def show_once(self, key: tuple, show) -> None:
+        if key not in self.shown:
+            self.shown.add(key)
+            show()
 
     def commit(self, task: dict, recovered: bool = False) -> None:
         """Commit a submitted change and send it to review. Safe to repeat after a crash."""
@@ -368,11 +611,14 @@ class Scheduler:
 
     def goal(self, rid: str, tid: str | None, purpose: str):
         """What a session is for, as a check on the store. A reply is not the end of a session; this is.
-        Asking a person counts everywhere: after that the session has nothing left to do."""
+        Asking a person counts everywhere: after that the session has nothing left to do. Only a question
+        on this session's own task, or on the requirement itself, counts: a sibling task asking must not
+        end this one (design 7.6). Opens its own connection, in the thread that calls this."""
         store = Store(self.paths.db)  # its own connection: adapters poll it while the harness writes
 
         def reached() -> bool:
-            if store.open_decision(rid):
+            if store._one("SELECT 1 FROM decisions WHERE requirement_id = ? AND status = 'open' AND kind IS NULL "
+                          "AND (task_id IS NULL OR task_id = ?)", rid, tid):
                 return True
             req = store.requirement(rid)
             if req["status"] in TERMINAL_REQUIREMENT or (tid and store.task(tid)["status"] in ("aborted", "void")):
@@ -396,78 +642,122 @@ class Scheduler:
             return False
         return reached
 
-    def progress(self, rid: str, cwd: str, writable: bool):
+    def progress(self, rid: str, cwd: str, writable: bool, tid: str | None = None):
         """What counts as the work moving, for the probe that tells a busy session from a spinning one:
-        the store's view of the requirement, and, for a session that may write, the code in its worktree."""
-        store = Store(self.paths.db)  # its own connection, as for the goal
+        the store's view of the task (or, with none, the requirement), and, for a session that may write,
+        the code in its worktree. Its own connection, as for the goal."""
+        store = Store(self.paths.db)
 
         def marker() -> str:
-            return store.fingerprint(rid) + ("|" + gitops.tree_state(cwd) if writable else "")
+            return store.fingerprint(rid, tid) + ("|" + gitops.tree_state(cwd) if writable else "")
         return marker
 
     def session(self, rid: str, tid: str | None, role: str, purpose: str, cwd: str, writable: bool = False) -> Run:
-        spec = self.store.config(f"harness.{role}", adapters.DEFAULTS[role])
-        agent = spec.split(":")[0]
-        model = self.store.config(f"model.{role}")
-        key = harness_key(spec, model)
-        pause = self.store.pause(key)
-        if pause:
-            if pause["until"] is None:
-                self.store.act(*SYS, "repair_pauses")  # make sure a person is being asked
-                pause = self.store.pause(key) or pause
-            raise Paused(role, pause)
-        begun = self.store.act(*SYS, "begin_session", requirement_id=rid, task_id=tid, agent=agent, role=role,
-                               purpose=purpose, harness=key)
+        """One session from start to end, here and now (for callers outside the loop, such as replays)."""
+        live = self.start(rid, tid, role, purpose, cwd, writable, track=False)
+        try:
+            while not live.done():
+                live.thread.join(timeout=0.2)
+        except BaseException:
+            live.cancel.set()
+            signals = 0
+            while not live.done() and signals < 3:
+                try:
+                    live.thread.join(timeout=0.2)
+                except BaseException:
+                    signals += 1
+            if live.done():
+                self.finish(live, interrupted=True)
+            raise
+        self.finish(live)
+        return live.run
+
+    def start(self, rid: str, tid: str | None, role: str, purpose: str, cwd: str, writable: bool = False,
+              track: bool = True) -> Live:
+        """Begin a session in the store (here, in the main thread) and run its harness in a thread of its own."""
+        spec, agent, model, key = self.check_pause(role)
+        try:
+            begun = self.store.act(*SYS, "begin_session", requirement_id=rid, task_id=tid, agent=agent, role=role,
+                                   purpose=purpose, harness=key)
+        except RuleError as refusal:  # finished meanwhile: its tokens went with it, so no new one is issued
+            self.say(f"  {rid}: not starting the {purpose} session: {refusal}")
+            raise Gone() from None
         reap(begun["revoked"])
         token = begun["token"]
+        live = Live(rid, tid, role, purpose, token, spec, agent)
         mcp_env = {"FREEHANDS_DB": self.paths.db, "FREEHANDS_TOKEN": token}
         if os.environ.get("FREEHANDS_TEST_KILL"):
             mcp_env["FREEHANDS_TEST_KILL"] = os.environ["FREEHANDS_TEST_KILL"]
             mcp_env["FREEHANDS_TEST_KILL_PGID"] = os.environ.get("FREEHANDS_TEST_KILL_PGID") or str(os.getpgrp())
-
-        def on_spawn(pid: int) -> None:
-            self.store.act(*SYS, "set_session_process", requirement_id=rid, token=token, pgid=pid,
-                           proc_start=proc_start(pid))
-
         confine = reviewer_launch(self.paths, spec, role, writable, token)
         tmp = confine.get("tmp_dir")
         if tmp:
             os.makedirs(tmp, exist_ok=True)
         os.makedirs(self.paths.raw, exist_ok=True)
         raw = os.path.join(self.paths.raw, f"{time.strftime('%Y%m%d-%H%M%S')}-{rid}-{purpose}-{agent}-{token[:8]}.jsonl")
-        launch = Launch(cwd=cwd, prompt=prompts.BY_PURPOSE[purpose], mcp_env=mcp_env, role=role, purpose=purpose,
-                        writable=writable, raw_path=raw, on_spawn=on_spawn,
-                        timeout=float(self.store.config("timeout", str(DEFAULT_TIMEOUT_S))),
+        settings = dict(timeout=float(self.store.config("timeout", str(DEFAULT_TIMEOUT_S))),
                         stall=float(self.store.config("stall", str(DEFAULT_STALL_S))),
-                        progress=self.progress(rid, cwd, writable),
                         churn=float(self.store.config("churn", str(DEFAULT_CHURN_S))),
-                        goal=self.goal(rid, tid, purpose), nudge=prompts.CONTINUE,
                         max_nudges=int(self.store.config("nudges", "2")), model=model,
-                        effort=self.store.config(f"effort.{role}"),
-                        **confine)
-        try:
-            run = adapters.run(spec, launch)
-        except Exception as exc:  # the harness would not even start: a failed session, not a crash
-            run = Run(agent, False, error=f"{type(exc).__name__}: {exc}")
-        except BaseException:  # interrupted (Ctrl-C, SIGTERM): the adapter killed the harness; close the session
-            self.store.act(*SYS, "end_session", requirement_id=rid, token=token, ok=False, error="interrupted")
-            raise
-        finally:
+                        effort=self.store.config(f"effort.{role}"))
+
+        def body() -> None:
+            """The session's thread. Everything that reads or writes the store here does it on this
+            thread's own connections; a failure the adapter did not catch is a failed session."""
+            own = Store(self.paths.db)
+
+            def on_spawn(pid: int) -> None:
+                own.act(*SYS, "set_session_process", requirement_id=rid, token=token, pgid=pid,
+                        proc_start=proc_start(pid))
+
+            launch = None
+            try:
+                launch = Launch(cwd=cwd, prompt=prompts.BY_PURPOSE[purpose], mcp_env=mcp_env, role=role,
+                                purpose=purpose, writable=writable, raw_path=raw, on_spawn=on_spawn,
+                                progress=self.progress(rid, cwd, writable, tid), goal=self.goal(rid, tid, purpose),
+                                nudge=prompts.CONTINUE, cancel=live.cancel, **settings, **confine)
+                run = adapters.run(spec, launch)
+            except Exception as exc:  # the harness would not even start: a failed session, not a crash
+                run = Run(agent, False, error=f"{type(exc).__name__}: {exc}")
+            for error in (launch.goal_errors if launch else []):
+                run.note(error)
+            if live.cancel.is_set():
+                run.ok = False
+                if "interrupted" not in run.error:
+                    run.note("interrupted")
+            live.run = run
             if tmp:
                 gitops.remove_dir(tmp)  # the harness and everything it started are gone by now
-        ended = self.store.act(*SYS, "end_session", requirement_id=rid, token=token, ok=run.ok,
+            own.close()
+
+        live.thread = threading.Thread(target=body, name=f"session-{rid}-{purpose}", daemon=True)
+        if track:
+            self.live[rid] = live  # tracked before it runs: an interrupt right after still finds it
+        live.thread.start()
+        return live
+
+    def finish(self, live: Live, interrupted: bool = False) -> None:
+        """End a session in the store, here in the main thread, once its thread is over."""
+        run = live.run or Run(live.agent, False, error="the session's thread ended without a report")
+        if interrupted and "interrupted" not in run.error:
+            run.ok = False
+            run.note("interrupted")
+        ended = self.store.act(*SYS, "end_session", requirement_id=live.rid, token=live.token, ok=run.ok,
                                harness_session=run.session, seconds=run.seconds, tokens_in=run.tokens_in,
                                tokens_cached=run.tokens_cached, tokens_out=run.tokens_out, final_text=run.text,
                                error=run.error, limited=run.limited or "", resets_at=run.resets_at,
                                limit_text=run.limit_text)
-        self.runs.append((purpose, run))
-        self.say(f"  [{purpose}] {run.harness}: {'ok' if run.ok else 'FAILED'} in {run.seconds:.0f}s, "
+        if live.tid:
+            self.finished.add(live.tid)
+        self.runs.append((live.purpose, run))
+        self.say(f"  [{live.rid} {live.purpose}] {run.harness}: {'ok' if run.ok else 'FAILED'} in {run.seconds:.0f}s, "
                  f"{run.tokens_in:,} in ({run.tokens_cached:,} cached) / {run.tokens_out:,} out tokens, "
                  f"onto calls: {', '.join(run.onto_calls()) or 'none'}"
                  + ("" if ended["progressed"] or run.limited else f" — no progress ({ended['stalls']} in a row)")
                  + (self._limit_line(ended["paused"]) if run.limited else "")
                  + (f"\n      error: {run.error}" if run.error else ""))
-        return run
+        if live.purpose == "report" and self.store.requirement(live.rid)["status"] == "delivered":
+            self.say("\n=== delivery report ===\n" + self.store.requirement(live.rid)["report"])
 
     @staticmethod
     def _limit_line(paused: dict) -> str:

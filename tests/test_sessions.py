@@ -560,12 +560,16 @@ class Stalls(StoreCase):
         token = self.begin(rid)["token"]
         did = self.s.act_session(token, "escalate", question="go on?", options=["yes", "no"])["decision_id"]
         self.end(rid, token)
+        # Sessions that were running when the person ended it (a scheduler running them at once) end after.
+        running = [self.begin(rid)["token"] for _ in range(MAX_STALLS)]
         self.s.act(*HUMAN, "answer_decision", decision_id=did, choice=2)  # the abort option the store adds
         self.assertEqual(self.s.requirement(rid)["status"], "aborted")
-        for _ in range(MAX_STALLS):
-            ended = self.idle_session(rid)
+        for token in running:
+            ended = self.end(rid, token, text="I could not decide.")
         self.assertNotIn("escalated", ended)
         self.assertIsNone(self.s.open_decision(rid))
+        with self.assertRaisesRegex(RuleError, "finished"):  # and no new session starts on it
+            self.begin(rid)
 
 
 # --- the MCP server -------------------------------------------------------------------------------
