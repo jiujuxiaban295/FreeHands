@@ -310,7 +310,8 @@ def make_handler(open_projects: Projects):
                     result = store.act(*HUMAN, "submit_requirement", text=body.get("text", ""))
                 elif m2 := re.fullmatch(r"/requirements/(R-\d+)/approve", rest):
                     result = store.act(*HUMAN, "approve_plan", requirement_id=m2.group(1), add=body.get("add") or [],
-                                       drop=body.get("drop") or [], edit=body.get("edit") or {})
+                                       drop=body.get("drop") or [], edit=body.get("edit") or {},
+                                       add_to=body.get("add_to") or {})
                 elif m2 := re.fullmatch(r"/requirements/(R-\d+)/replan", rest):
                     result = store.act(*HUMAN, "replan", requirement_id=m2.group(1), note=body.get("note", ""))
                 elif m2 := re.fullmatch(r"/decisions/(Q-\d+)/answer", rest):

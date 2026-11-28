@@ -7,8 +7,8 @@ new one carries on. It stops when every requirement is finished or waits for a p
 Concurrent (design 7.6). Each round goes over every requirement, oldest first: the system's own
 steps (start work, commit, merge) are done at once, in this, the main thread; a step that needs an
 agent starts a session in a thread of its own, up to `config parallel` (default 3) at a time, and
-at most one per requirement. Then the loop waits for any session to end, or a few seconds, and goes
-round again. Only the main thread writes git and begins or ends sessions in the store; a session's
+one per task of a plan (the planner's sessions, one at a time per requirement). Then the loop waits for
+any session to end, or a few seconds, and goes round again. Only the main thread writes git and begins or ends sessions in the store; a session's
 thread runs the harness and reads the store on its own connection (SQLite connections stay in their
 thread). Ctrl-C and SIGTERM reach the main thread only: it sets every session's cancel flag, waits
 for each to stop its harness, ends them in the store as interrupted, then exits.
@@ -53,6 +53,10 @@ class Paths:
         self.review = os.path.join(self.home, "worktrees", "review")
         self.tmp_root = os.path.join(self.home, "tmp")
         self.repo = repo
+
+    def review_part(self, tid: str) -> str:
+        """A review_first part is reviewed in a worktree of its own: two such parts may be reviewed at once."""
+        return os.path.join(self.home, "worktrees", f"review-{tid}")
 
     def review_for(self, rid: str) -> str:
         """Each requirement reviews (and plans) in a worktree of its own: two may be reviewed at once."""
@@ -224,12 +228,13 @@ class Scheduler:
         self.runs: list[tuple[str, Run]] = []
         self.steps: dict[str, int] = {}  # steps that did something, per requirement (the fuse counts them)
         self.sleep = time.sleep
-        self.live: dict[str, Live] = {}  # requirement -> its running session
+        self.live: dict[tuple[str, str], Live] = {}  # (requirement, task id or "planner") -> its running session
         self.finished: set[str] = set()  # tasks whose session ended in this process (a commit is not a recovery)
         self.shown: set[tuple] = set()  # what was already told to the person, so a wait is said once
         self.cap = max(1, int(store.config("parallel", str(PARALLEL)) or PARALLEL))
         self.stop = threading.Event()  # set from another thread: stop every session and return
         self._line: str | None = None
+        self._scope: str | None = None  # the task whose own worktree the step's git works in; None: the requirement's
 
     def say(self, line: str) -> None:
         if self._line:  # the step this line belongs to, said once there is something to say about it
@@ -274,9 +279,6 @@ class Scheduler:
                 rid = req["id"]
                 if only and rid != only:
                     continue
-                if rid in self.live:
-                    outcomes[rid] = "running"
-                    continue
                 outcomes[rid] = self.drive(rid, max_steps)
                 if outcomes[rid] == "fail":
                     break  # no new session for the rest of the round: they would be stopped at once
@@ -289,8 +291,10 @@ class Scheduler:
             if "started" in outcomes.values():  # it ended already: look again
                 continue
             # A task held for another's files waits on that one: on a person only if nothing waits for quota.
-            waiting = "wait" in outcomes.values() or ("held" in outcomes.values() and "quota" not in outcomes.values())
-            if "quota" not in outcomes.values():
+            values = set(outcomes.values())
+            quota = bool(values & {"quota", "quota-wait"})
+            waiting = bool(values & {"wait", "quota-wait"}) or ("held" in values and not quota)
+            if not quota:
                 return WAITING if waiting else 0
             resume = self.store.next_resume()
             if resume is None:
@@ -307,6 +311,8 @@ class Scheduler:
     def drive(self, rid: str, max_steps: int) -> str:
         """Take the steps of `rid` until it waits, has started a session, or is finished. Only a step that
         did something counts towards the fuse: a requirement may wait for a person for days."""
+        # The fuse counts per task (design 7.6): a plan of five parts takes about five times the steps of one.
+        max_steps = max_steps * max(1, len(self.store._active_tasks(rid)))
         while True:
             n = self.steps.get(rid, 0) + 1
             if n > max_steps:
@@ -343,36 +349,36 @@ class Scheduler:
 
     def collect(self) -> None:
         """End, in the store, every session whose thread is over."""
-        for rid, live in list(self.live.items()):
+        for key, live in list(self.live.items()):
             if live.done():
-                self._end(rid, live)
+                self._end(key, live)
 
-    def _end(self, rid: str, live: Live, interrupted: bool = False) -> None:
+    def _end(self, key: tuple[str, str], live: Live, interrupted: bool = False) -> None:
         """End a session in the store, and only then stop tracking it: an interrupt in between leaves it
         tracked, to be ended on the next try. One the store cannot end (it failed, not an interrupt) is
         dropped with a word; the next scheduler revokes its token."""
         try:
             self.finish(live, interrupted)
         except Exception as failure:
-            self.say(f"  could not end the session of {rid} in the store: {type(failure).__name__}: {failure}")
-        del self.live[rid]
+            self.say(f"  could not end the session of {live.rid} in the store: {type(failure).__name__}: {failure}")
+        del self.live[key]
 
     def stop_all(self) -> None:
         """Cancel every running session and end each once its harness is gone. Called on the way out.
         Sessions already over end as they are. Another Ctrl-C or SIGTERM meanwhile does not cut it short,
         since each adapter stops within a poll; the third gives up, and the next scheduler reaps the rest."""
-        for rid, live in list(self.live.items()):
+        for key, live in list(self.live.items()):
             if live.done():
-                self._end(rid, live)
+                self._end(key, live)
         for live in self.live.values():
             live.cancel.set()
         signals = 0
         while self.live and signals < 3:
             try:
-                for rid, live in list(self.live.items()):
+                for key, live in list(self.live.items()):
                     live.thread.join(timeout=0.2)
                     if live.done():
-                        self._end(rid, live, interrupted=True)
+                        self._end(key, live, interrupted=True)
             except BaseException:  # the first interrupt is the one run() raises again
                 signals += 1
 
@@ -394,19 +400,8 @@ class Scheduler:
             self._line = None
             return "full"
         except Paused as paused:
-            p = paused.pause
-            if p["until"] is not None:
-                self.show_once(("pause", rid, p["harness"], p["until"]), lambda: self.say(
-                    f"  the {paused.role}'s harness {p['harness']} is paused by its account's usage limit until "
-                    f"{clock(p['until'])}; other work goes on"))
-                self._line = None
-                return "quota"
-            # It will not come back by itself: a person handles it, through its question.
-            for d in self.store.open_account_decisions():
-                if d["harness"] == p["harness"]:
-                    self.show_once(("decision", d["id"]), lambda d=d: self.show_decision(d))
             self._line = None
-            return "wait"
+            return self.paused(rid, paused)
         except (gitops.GitError, OSError) as failure:
             # The question names only the operation: git's output can carry an agent's words (a commit
             # message, a path), and answered questions are shown to agents. The person gets the full
@@ -418,18 +413,44 @@ class Scheduler:
             self.say(f"  git failed: {summary}" + (f"\n{detail}" if detail else ""))
             if self.store.requirement(rid)["status"] in TERMINAL_REQUIREMENT:
                 return "done"
-            if self.store.open_decision(rid):
-                return "wait"
-            task = self.store.current_task(rid)
-            tid = task["id"] if task and task["status"] not in ("merged", "aborted", "void") else None
+            if self.planned(rid):
+                # Where it failed decides how much stops (design 7.3): a part's own worktree stops that part; the
+                # requirement's worktree, which every part merges into, stops the whole requirement.
+                tid = self._scope
+                if self.store._open_on(rid, tid):
+                    return "wait"
+            else:
+                if self.store.open_decision(rid):
+                    return "wait"
+                task = self.store.current_task(rid)
+                tid = task["id"] if task and task["status"] not in ("merged", "aborted", "void") else None
             self.store.act(*SYS, "escalate", requirement_id=rid, task_id=tid,
                            question="提交或合并代码时 git 出了问题，需要你看一下仓库。处理好之后选第一项重试。",
                            options=["我已经处理好了，重试"], detail=f"{summary}\n{detail}".strip())
             self._line = None
             return "continue"
 
+    def planned(self, rid: str) -> bool:
+        """Is the requirement's work a plan of parts (v0.2), rather than v0.1's single task?"""
+        return any(t["kind"] for t in self.store._active_tasks(rid))
+
+    def running(self, rid: str, slot: str | None = None) -> bool:
+        return any(key[0] == rid and (slot is None or key[1] == slot) for key in self.live)
+
+    def task_busy(self, rid: str, tid: str) -> bool:
+        """Is any session bound to this task running: its own, or the planner's ruling on it?"""
+        return any(key[0] == rid and live.tid == tid for key, live in self.live.items())
+
     def _step(self, rid: str, n: int) -> str:
+        self._scope = None
         req = self.store.requirement(rid)
+        if req["status"] == "approved" and self.planned(rid):
+            return self._step_plan(rid, req, n)
+        if self.running(rid):  # v0.1's single task, and planning: one session at a time
+            return "running"
+        return self._step_legacy(rid, req, n)
+
+    def _step_legacy(self, rid: str, req: dict, n: int) -> str:
         task = self.store.current_task(rid)
         where = f"{rid} `{req['status']}`" + (f", {task['id']} `{task['status']}`" if task else "")
         self._line = f"step {n}: {where}"  # said only if this step does or says something (not a quiet wait)
@@ -439,15 +460,20 @@ class Scheduler:
                 return "done"
             self.shown.add(("done", rid))
             self.say_line()
-            for t in self.store._all("SELECT id FROM tasks WHERE requirement_id = ? AND status = 'aborted'", rid):
-                try:  # best effort: nothing waits on it, and nobody can be asked about a finished requirement
-                    gitops.remove_task_tree(self.paths.repo, self.paths.impl(t["id"]))  # the branch is kept
-                except (gitops.GitError, OSError) as failure:
-                    self.say(f"  could not remove the worktree of {t['id']}: {failure}")
-            try:
-                gitops.remove_task_tree(self.paths.repo, self.paths.review_for(rid))
-            except (gitops.GitError, OSError) as failure:
-                self.say(f"  could not remove the review worktree of {rid}: {failure}")
+            # Best effort: nothing waits on them, and nobody can be asked about a finished requirement.
+            # Every worktree of the requirement goes; its branches are kept.
+            trees = [self.paths.impl(t["id"]) for t in self.store._all(
+                "SELECT id FROM tasks WHERE requirement_id = ? AND status IN ('aborted', 'merged', 'developed', "
+                "'accepted')", rid)]
+            trees += [self.paths.review_part(t["id"]) for t in self.store._all(
+                "SELECT id FROM tasks WHERE requirement_id = ? AND review_first = 1", rid)]
+            trees += [self.paths.impl(rid), self.paths.review_for(rid)]
+            for path in trees:
+                if os.path.exists(path):
+                    try:
+                        gitops.remove_task_tree(self.paths.repo, path)
+                    except (gitops.GitError, OSError) as failure:
+                        self.say(f"  could not remove the worktree {os.path.basename(path)}: {failure}")
             return "done"
         decision = self.store.open_decision(rid)
         if decision:
@@ -465,11 +491,11 @@ class Scheduler:
         # approved: work on its task
         status, tid = task["status"], task["id"]
         if status == "todo":
-            blocker = self.held_by(task)
-            if blocker:
-                self.show_once(("held", tid, blocker["id"]), lambda: self.say(
-                    f"  {tid} waits for {blocker['id']} of {blocker['requirement_id']} to be merged: they own the same "
-                    "files, and starting now would end in a conflict when the second one merges"))
+            other = self.req_held_by(rid)
+            if other:
+                self.show_once(("held", rid, other), lambda: self.say(
+                    f"  {rid} waits for {other} to reach {self.main} before it starts: they own the same files, and "
+                    "starting now would end in a conflict when the second one merges"))
                 return "held"
         if status in ("todo", "in_progress", "rework"):
             impl = self.task_tree(tid)
@@ -508,10 +534,184 @@ class Scheduler:
             return "fail"
         return "continue"
 
+
+    # --- a plan of parts (v0.2, design 5.8, 7.1) ------------------------------------------------------
+
+    def _step_plan(self, rid: str, req: dict, n: int) -> str:
+        """One thing the plan calls for, or every session it can start now. The system's own steps come
+        first, one per call: start a part whose dependencies are in, commit a submitted part, merge a done
+        part into the requirement branch, create the integration task, commit or merge it. Otherwise every
+        task that needs an agent and has none gets a session, as far as there is room; a part waiting for
+        a person stops only itself and what depends on it."""
+        tasks = self.store._active_tasks(rid)
+        dev = [t for t in tasks if t["kind"] == "dev"]
+        integ = next((t for t in tasks if t["kind"] == "integration"), None)
+        by_id = {t["id"]: t for t in tasks}
+        self._line = f"step {n}: {rid} `{req['status']}`, " + ", ".join(f"{t['id']} `{t['status']}`" for t in tasks)
+        asked = self.store._open_on(rid, None)
+        if asked:  # a question on the requirement itself stops all of it
+            self.show_once(("decision", asked["id"]), lambda: self.show_decision(
+                dict(asked, options=json.loads(asked["options"]))))
+            return "wait"
+        held = False
+        if not self.in_flight(rid):  # its branch is not cut yet: wait first for any requirement on the same files
+            other = self.req_held_by(rid)
+            if other:
+                self.show_once(("held", rid, other), lambda: self.say(
+                    f"  {rid} waits for {other} to reach {self.main} before it starts: they own the same files"))
+                held = True
+        for t in dev:
+            tid, status = t["id"], t["status"]
+            if self.task_busy(rid, tid):
+                continue
+            ready = all(by_id.get(d, self.store.task(d))["status"] == "merged" for d in json.loads(t["depends_on"] or "[]"))
+            if status == "todo" and ready and not held:
+                self._scope = None
+                self.req_tree(rid)
+                self._scope = tid
+                self.part_tree(rid, tid)
+                self.store.act(*SYS, "start_work", task_id=tid)
+                self.say(f"  {tid} starts: {t['title']}")
+                return "continue"
+            if status in ("in_progress", "rework") and t["pending_submission"]:
+                self._scope = tid
+                self.commit(t, recovered=tid not in self.finished, tree=self.part_tree(rid, tid), start=self.branch(rid))
+                return "continue"
+            if status == "developed" or (status == "accepted" and t["review_first"]):
+                self._scope = None
+                tip = gitops.merge_into(self.req_tree(rid), self.branch(tid), f"Merge {tid}: {t['title']}")
+                self.store.act(*SYS, "merge", task_id=tid)
+                self.say(f"  merged {tid} into {self.branch(rid)} at {tip[:10]}")
+                for path in (self.paths.impl(tid), self.paths.review_part(tid)):
+                    if os.path.exists(path):
+                        try:  # best effort, as at delivery: the part is in, nothing waits on its worktree
+                            gitops.remove_task_tree(self.paths.repo, path)
+                        except (gitops.GitError, OSError) as failure:
+                            self.say(f"  could not remove the worktree {os.path.basename(path)}: {failure}")
+                return "continue"
+        if dev and integ is None and all(t["status"] == "merged" for t in dev):
+            self._scope = None
+            sha = gitops.git(self.req_tree(rid), "rev-parse", "HEAD")
+            made = self.store.act(*SYS, "create_integration", requirement_id=rid, sha=sha)
+            self.say(f"  every part is in: {made['task_id']} reviews the whole at {sha[:10]}")
+            return "continue"
+        if integ and not self.task_busy(rid, integ["id"]):
+            tid, status = integ["id"], integ["status"]
+            if status in ("in_progress", "rework") and integ["pending_submission"]:
+                self._scope = None
+                self.commit(integ, recovered=tid not in self.finished, tree=self.req_tree(rid))
+                return "continue"
+            if status == "accepted":
+                self._scope = None
+                sha = gitops.ensure_merged(self.paths.repo, self.branch(rid), self.main)
+                self.store.act(*SYS, "merge", task_id=tid)
+                self.say(f"  merged {self.branch(rid)} into {self.main} at {sha[:10]}")
+                return "continue"
+            if status == "merged":
+                if self.running(rid, "planner"):
+                    return "running"
+                self._scope = None
+                self.room("planner")
+                self.review_at_main(rid)
+                self.start(rid, tid, "planner", "report", self.paths.review_for(rid))
+                return "started"
+        # Sessions: every task that needs an agent and has none, as far as there is room.
+        started, waits, quota, full = 0, False, False, False
+        for t in dev + ([integ] if integ else []):
+            tid, status = t["id"], t["status"]
+            if self.task_busy(rid, tid):
+                continue
+            if status == "escalated":
+                d = self.store._open_on(rid, tid)
+                if d:
+                    self.show_once(("decision", d["id"]), lambda d=d: self.show_decision(
+                        dict(d, options=json.loads(d["options"]))))
+                waits = True
+                continue
+            if status not in ("in_progress", "rework", "in_review"):
+                continue
+            try:
+                if status == "rework" and (t["ruling"] or self.store.has_disputes(tid)):
+                    if self.running(rid, "planner"):
+                        continue  # one ruling at a time: the planner has one worktree (design 7.6)
+                    self.room("planner")
+                    self._scope = None
+                    self.review_at_change(rid, tid)
+                    self.start(rid, tid, "planner", "ruling", self.paths.review_for(rid))
+                elif status in ("in_progress", "rework"):
+                    self.room("implementer")
+                    self._scope = tid if t["kind"] == "dev" else None
+                    tree = self.part_tree(rid, tid) if t["kind"] == "dev" else self.req_tree(rid)
+                    self.start(rid, tid, "implementer", "implement", tree, writable=True)
+                else:  # in_review: a review_first part in its own worktree, the integration in the requirement's
+                    self.room("reviewer")
+                    self._scope = tid if t["kind"] == "dev" else None
+                    if t["kind"] == "dev":
+                        tree = self.review_part_at_change(tid)
+                    else:
+                        self.review_at_change(rid, tid)
+                        tree = self.paths.review_for(rid)
+                    self.start(rid, tid, "reviewer", "review", tree)
+                started += 1
+            except Full:
+                full = True
+                break
+            except Paused as paused:
+                kind = self.paused(rid, paused)  # each said once; both kinds kept
+                quota = quota or kind == "quota"
+                waits = waits or kind == "wait"
+            except Gone:
+                return "continue"
+        if started:
+            return "started"
+        self._line = None
+        if full:
+            return "full"
+        if waits and quota:
+            return "quota-wait"  # a person must act on one part, another only waits for an account to come back
+        if waits:
+            return "wait"
+        if quota:
+            return "quota"
+        if held:
+            return "held"
+        if self.running(rid):
+            return "running"
+        self.say(f"  {rid}: nothing in the rules says what comes next: "
+                 + ", ".join(f"{t['id']} `{t['status']}`" for t in tasks))
+        return "fail"
+
     # --- pieces -------------------------------------------------------------------------------
 
     def branch(self, tid: str) -> str:
+        """A task's branch, or (given a requirement id) the requirement's branch: freehands/<home id>/R-n."""
         return gitops.branch_name(self.store.config("home_id"), tid)
+
+    def req_tree(self, rid: str) -> str:
+        """The requirement's worktree, on its branch, cut from main when the first part starts (design 7.3).
+        Parts merge into it; the integration task works in it."""
+        path = self.paths.impl(rid)
+        gitops.clear_stale_lock(path)
+        gitops.ensure_task_tree(self.paths.repo, path, self.branch(rid), self.main)
+        return path
+
+    def part_tree(self, rid: str, tid: str) -> str:
+        """A part's worktree, on its branch, cut from the requirement branch: everything merged into it so
+        far, which holds every part this one depends on, is in it."""
+        scope, self._scope = self._scope, None  # the requirement's worktree failing is the whole requirement's
+        self.req_tree(rid)
+        self._scope = scope
+        path = self.paths.impl(tid)
+        gitops.clear_stale_lock(path)
+        gitops.ensure_task_tree(self.paths.repo, path, self.branch(tid), self.branch(rid))
+        return path
+
+    def review_part_at_change(self, tid: str) -> str:
+        path = self.paths.review_part(tid)
+        gitops.clear_stale_lock(path)
+        gitops.ensure_review_tree(self.paths.repo, path, self.main)
+        gitops.checkout_review(path, self.store.latest_change(tid)["sha"])
+        return path
 
     def task_tree(self, tid: str) -> str:
         path = self.paths.impl(tid)
@@ -538,6 +738,20 @@ class Scheduler:
             raise Full()
         self.check_pause(role)
 
+    def paused(self, rid: str, paused: "Paused") -> str:
+        """What a step whose session cannot start for an account's limit returns, said once."""
+        p = paused.pause
+        if p["until"] is not None:
+            self.show_once(("pause", rid, p["harness"], p["until"]), lambda: self.say(
+                f"  the {paused.role}'s harness {p['harness']} is paused by its account's usage limit until "
+                f"{clock(p['until'])}; other work goes on"))
+            return "quota"
+        # It will not come back by itself: a person handles it, through its question.
+        for d in self.store.open_account_decisions():
+            if d["harness"] == p["harness"]:
+                self.show_once(("decision", d["id"]), lambda d=d: self.show_decision(d))
+        return "wait"
+
     def check_pause(self, role: str) -> tuple[str, str, str | None, str]:
         """Raise Paused if the account `role` runs on is paused. Returns (spec, agent, model, key)."""
         spec = self.store.config(f"harness.{role}", adapters.DEFAULTS[role])
@@ -556,11 +770,60 @@ class Scheduler:
         req = self.store.requirement(rid)
         if req["status"] in TERMINAL_REQUIREMENT:
             return "done"
-        if req["status"] == "awaiting_approval" or self.store.open_decision(rid):
+        if req["status"] == "awaiting_approval":
             return "wait"
+        if self.planned(rid):  # a question on one part leaves the others work to do
+            return "wait" if self.store._open_on(rid, None) else None
+        return "wait" if self.store.open_decision(rid) else None
+
+    def files_of(self, rid: str) -> list[str]:
+        return [f for t in self.store._active_tasks(rid) if t["kind"] != "integration" for f in json.loads(t["files"])]
+
+    def in_flight(self, rid: str) -> bool:
+        """Has the requirement cut its branch from main and not yet brought it back? v0.1's task from its start
+        to its merge; a plan from its first part's start to the integration task's merge."""
+        if self.store.requirement(rid)["status"] != "approved":
+            return False
+        tasks = self.store._active_tasks(rid)
+        if not any(t["status"] != "todo" for t in tasks):
+            return False
+        if any(t["kind"] for t in tasks):
+            return not any(t["kind"] == "integration" and t["status"] == "merged" for t in tasks)
+        return any(t["status"] not in ("merged", "aborted") for t in tasks)
+
+    def req_held_by(self, rid: str) -> str | None:
+        """Another requirement this one must wait for before it cuts its branch from main (design R12, 7.6):
+        one in flight that owns a file this one owns, or an older one waiting to start on such a file. Two
+        requirements on one file worked on at once both start from the same main, and the second to reach
+        main conflicts; one after the other, the second starts from a main with the first in it. Decided
+        for the whole requirement, once, before its branch is cut: a requirement in flight never waits for
+        another, so no two can wait for each other. One that waits for a person holds nothing up, as in
+        v0.1, where the others went on meanwhile."""
+        mine = self.files_of(rid)
+        mine_n = int(rid.split("-")[1])
+        for other in self.store.requirements():
+            oid = other["id"]
+            if oid == rid or other["status"] != "approved" or self.store.open_decision(oid):
+                continue
+            theirs = self.files_of(oid)
+            if not overlap(mine, theirs):
+                continue
+            if self.in_flight(oid):
+                return oid
+            if int(oid.split("-")[1]) < mine_n:  # older, approved, not started: it goes first
+                return oid
         return None
 
     def held_by(self, task: dict) -> dict | None:
+        """v0.1's per-task form of the gate (kept for its callers): the first task of the requirement that
+        holds this task's requirement back, or None."""
+        other = self.req_held_by(task["requirement_id"])
+        if not other:
+            return None
+        tasks = self.store._active_tasks(other)
+        return tasks[0] if tasks else {"id": other, "requirement_id": other}
+
+    def _held_by_task(self, task: dict) -> dict | None:
         """Another requirement's task, started and not yet merged, that owns a file this one owns (design R12).
         Two requirements on one file, worked on at once, both branch from the same main, and the second to
         merge conflicts; one after the other, the second starts from main with the first in it. A task
@@ -568,6 +831,15 @@ class Scheduler:
         mine = json.loads(task["files"])
         for other in self.store._all("SELECT * FROM tasks WHERE requirement_id != ? AND status IN "
                                      "('in_progress', 'in_review', 'rework', 'accepted') ORDER BY id",
+                                     task["requirement_id"]):
+            if overlap(mine, json.loads(other["files"])):
+                return other
+        # A part already in its requirement branch holds its files until that branch reaches main.
+        for other in self.store._all("SELECT t.* FROM tasks t JOIN requirements r ON r.id = t.requirement_id "
+                                     "WHERE t.kind = 'dev' AND t.status IN ('developed', 'merged') "
+                                     "AND r.status = 'approved' AND t.requirement_id != ? AND NOT EXISTS "
+                                     "(SELECT 1 FROM tasks i WHERE i.requirement_id = t.requirement_id AND "
+                                     "i.kind = 'integration' AND i.status = 'merged') ORDER BY t.id",
                                      task["requirement_id"]):
             if overlap(mine, json.loads(other["files"])):
                 return other
@@ -594,19 +866,22 @@ class Scheduler:
             self.shown.add(key)
             show()
 
-    def commit(self, task: dict, recovered: bool = False) -> None:
-        """Commit a submitted change and send it to review. Safe to repeat after a crash."""
+    def commit(self, task: dict, recovered: bool = False, tree: str | None = None, start: str | None = None) -> None:
+        """Commit a submitted change and send it on. Safe to repeat after a crash. Where a branch starts
+        decides what its first commit is measured from: main for v0.1's task, the requirement branch for a
+        part (D11: else the parts it depends on vanish from its branch), its last change for the integration."""
         files = json.loads(task["files"])
-        impl = self.task_tree(task["id"])
+        impl = tree or self.task_tree(task["id"])
         latest = self.store.latest_change(task["id"])
-        base = latest["sha"] if latest else gitops.git(impl, "merge-base", self.main, "HEAD")
+        base = latest["sha"] if latest else gitops.git(impl, "merge-base", start or self.main, "HEAD")
         sha, ignored = gitops.commit_submission(
             impl, lambda p: owns(files, p),
             f"{task['id']} round {task['round']}: {task['pending_summary']}", task["pending_submission"], base)
         self.store.act(*SYS, "record_change", task_id=task["id"], sha=sha, author=self.store.config(
             "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored)
         note = " (recovered: submitted before a crash, committed now)" if recovered else ""
-        self.say(f"  committed {sha[:10]} and sent to review{note}"
+        where = "and sent to review" if self.store.task(task["id"])["status"] == "in_review" else "(developed)"
+        self.say(f"  committed {sha[:10]} {where}{note}"
                  + (f"; not committed, outside the task: {ignored}" if ignored else ""))
 
     def goal(self, rid: str, tid: str | None, purpose: str):
@@ -731,8 +1006,8 @@ class Scheduler:
             own.close()
 
         live.thread = threading.Thread(target=body, name=f"session-{rid}-{purpose}", daemon=True)
-        if track:
-            self.live[rid] = live  # tracked before it runs: an interrupt right after still finds it
+        if track:  # tracked before it runs: an interrupt right after still finds it
+            self.live[(rid, "planner" if role == "planner" else (tid or "planner"))] = live
         live.thread.start()
         return live
 
@@ -783,19 +1058,27 @@ class Scheduler:
         self.say(f"  WAITING FOR A PERSON — the plan for {rid} needs approval:")
         for line in plan_lines(self.store, rid):
             self.say("    " + line)
-        self.say(f"  approve with: freehands approve {rid} [--add TEXT] [--drop CHECK] [--edit CHECK TEXT]")
+        self.say(f"  approve with: freehands approve {rid} [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]")
         self.say(f"  or send back: freehands replan {rid} --note WHY")
 
 
 def plan_lines(store: Store, rid: str) -> list[str]:
     lines = []
-    task = store.current_task(rid)
-    if not task:
+    tasks = [t for t in store._active_tasks(rid) if t["kind"] != "integration"]
+    if not tasks:
         return ["(no task yet)"]
-    lines.append(f"{task['id']}: {task['title']}  [files: {', '.join(json.loads(task['files']))}]")
-    lines.extend("  " + l for l in task["spec"].splitlines())
-    for c in store.checks(task["id"]):
-        lines.append(f"  {c['id']} ({c['source']}): {c['text']}")
+    summary = store.requirement(rid).get("summary")
+    if summary:
+        lines.extend(summary.splitlines())
+        lines.append("")
+    for task in tasks:
+        deps = json.loads(task["depends_on"] or "[]")
+        lines.append(f"{task['id']}: {task['title']}  [files: {', '.join(json.loads(task['files']))}]"
+                     + (f"  [after: {', '.join(deps)}]" if deps else "")
+                     + ("  [reviewed before the parts after it start]" if task["review_first"] else ""))
+        lines.extend("  " + l for l in task["spec"].splitlines())
+        for c in store.checks(task["id"]):
+            lines.append(f"  {c['id']} ({c['source']}): {c['text']}")
     return lines
 
 

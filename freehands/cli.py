@@ -3,7 +3,7 @@
     freehands init [--repo PATH] [--planner SPEC] [--implementer SPEC] [--reviewer SPEC]
     freehands submit TEXT | --file PATH          a new requirement
     freehands plan R-1                           show the plan waiting for approval
-    freehands approve R-1 [--add TEXT]... [--drop C-3]... [--edit C-2 TEXT]...
+    freehands approve R-1 [--add TEXT]... [--task T-2] [--drop C-3]... [--edit C-2 TEXT]...
     freehands replan R-1 --note WHY              send the plan back, saying why
     freehands answer Q-1 CHOICE [--note TEXT] [--check TEXT]
     freehands run [R-1] [--wait]                 drive the work until it is done or waits for a person; --wait
@@ -76,7 +76,7 @@ def cmd_approve(args) -> int:
     if len(set(edited)) != len(edited):
         print("each check can be edited once per approval", file=sys.stderr)
         return 2
-    result = store.act(*HUMAN, "approve_plan", requirement_id=args.requirement, add=args.add or [],
+    result = store.act(*HUMAN, "approve_plan", requirement_id=args.requirement, task_id=args.task, add=args.add or [],
                        drop=args.drop or [], edit=dict(args.edit or []))
     print(f"{args.requirement} approved" + (f"; added {', '.join(result['added'])}" if result["added"] else ""))
     return 0
@@ -136,7 +136,9 @@ def cmd_status(args) -> int:
     for req in store.requirements():
         if args.requirement and req["id"] != args.requirement:
             continue
-        for d in [store.open_decision(req["id"]), *store.open_account_decisions(req["id"])]:
+        open_now = [dict(d, options=json.loads(d["options"])) for d in store.decisions(req["id"])
+                    if d["status"] == "open" and not d.get("kind")]  # several parts of a plan may ask at once
+        for d in [*open_now, *store.open_account_decisions(req["id"])]:
             if not d:
                 continue
             print(f"\n{d['id']} waits for an answer: {d['question']}")
@@ -205,6 +207,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--add", action="append", metavar="TEXT")
     s.add_argument("--drop", action="append", metavar="CHECK")
     s.add_argument("--edit", action="append", nargs=2, metavar=("CHECK", "TEXT"))
+    s.add_argument("--task", help="the part (task) the checks given with --add belong to, when the plan has several")
     s.set_defaults(func=cmd_approve)
 
     s = sub.add_parser("replan")

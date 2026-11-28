@@ -166,7 +166,7 @@ class Held(M5Flow):
         self.approve_all()
         code, out = self.run_fh()
         self.assertEqual(code, 0, out)
-        self.assertIn("T-2 waits for T-1 of R-1 to be merged", out)
+        self.assertIn("R-2 waits for R-1 to reach main", out)
         self.assertNotIn("git failed", out)
         store = self.store()
         self.assertEqual([r["status"] for r in store.requirements()], ["delivered", "delivered"])
@@ -388,11 +388,11 @@ class HeldOrder(StoreCase):
         self.do("system", "start_work", task_id=t2)  # R-2 started first
         s = sched.Scheduler(self.s, sched.Paths(self.tmp), out=open(os.devnull, "w"))
         self.addCleanup(s.out.close)
-        self.assertEqual(s.held_by(self.s.task(t1))["id"], t2)
-        self.assertEqual(s.held_by(self.s.task(t3))["id"], t2)
+        self.assertEqual(s.req_held_by("R-1"), "R-2")  # R-2 is in flight on the same file
+        self.assertIn(s.req_held_by("R-3"), ("R-1", "R-2"))
         self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (t2,))
-        self.assertIsNone(s.held_by(self.s.task(t1)), "the oldest goes")
-        self.assertEqual(s.held_by(self.s.task(t3))["id"], t1, "the newer one waits for the older, not overtakes it")
+        self.assertIsNone(s.req_held_by("R-1"), "the oldest goes")
+        self.assertEqual(s.req_held_by("R-3"), "R-1", "the newer one waits for the older, not overtakes it")
 
     def test_at_the_fuse_a_requirement_may_still_wait(self):
         rid = self.submit()

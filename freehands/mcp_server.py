@@ -22,10 +22,11 @@ if not __package__:  # started by path, as harnesses do: make the package import
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from freehands.store import RuleError, Store
-from freehands.tools import TOOLS, tools_for
+from freehands.tools import TOOLS, callable_for, tools_for
 
 
-def handle(store: Store, token: str, allowed: list[str], msg) -> dict | None:
+def handle(store: Store, token: str, allowed: list[str], msg, listed: list[str] | None = None) -> dict | None:
+    listed = allowed if listed is None else listed
     if not isinstance(msg, dict):  # batches and other shapes are not part of what harnesses send
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "expected one JSON-RPC object"}}
     method, rid, params = msg.get("method"), msg.get("id"), msg.get("params")
@@ -36,7 +37,7 @@ def handle(store: Store, token: str, allowed: list[str], msg) -> dict | None:
         result = {"protocolVersion": params.get("protocolVersion", "2024-11-05"),
                   "capabilities": {"tools": {}}, "serverInfo": {"name": "onto", "version": "0.1.0"}}
     elif method == "tools/list":
-        result = {"tools": [TOOLS[name] for name in allowed]}
+        result = {"tools": [TOOLS[name] for name in allowed if name in listed]}
     elif method == "tools/call":
         args = params.get("arguments")
         result = call(store, token, allowed, params.get("name"), args if isinstance(args, dict) else {})
@@ -87,7 +88,8 @@ def main() -> None:
     store = Store(os.environ["FREEHANDS_DB"])
     token = os.environ.get("FREEHANDS_TOKEN", "")
     row = store._one("SELECT role, purpose FROM sessions WHERE token = ?", token)
-    allowed = tools_for(row["role"], row["purpose"]) if row else []
+    allowed = callable_for(row["role"], row["purpose"]) if row else []
+    listed = tools_for(row["role"], row["purpose"]) if row else []
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -97,7 +99,7 @@ def main() -> None:
         except ValueError:
             continue
         try:
-            reply = handle(store, token, allowed, msg)
+            reply = handle(store, token, allowed, msg, listed)
         except Exception as failure:  # the server keeps serving whatever one message did
             rid = msg.get("id") if isinstance(msg, dict) else None
             reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": f"{type(failure).__name__}: {failure}"}}

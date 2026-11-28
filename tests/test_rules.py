@@ -30,6 +30,8 @@ ROLES = tuple(ACTOR)
 DESIGN_MATRIX = {
     "submit_requirement": {"human"},
     "create_task": {"planner"},
+    "create_plan": {"planner"},
+    "create_integration": {"system"},
     "approve_plan": {"human"},
     "replan": {"human"},
     "get_requirement": {"planner", "system"},
