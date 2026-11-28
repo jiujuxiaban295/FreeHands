@@ -29,7 +29,7 @@ def run(launch: Launch, scenario: str) -> Run:
     """Like a real one-shot harness: each invocation is a process; a resumed one carries the same
     session id and gets the nudge as its prompt (scenarios read it as `agent.nudge`)."""
     def env(session: str, nudge: str = "") -> dict:
-        return {**os.environ,
+        return {**(launch.env if launch.env is not None else os.environ),
                 "FREEHANDS_FAKE_SCENARIO": scenario,
                 "FREEHANDS_FAKE_ROLE": launch.role,
                 "FREEHANDS_FAKE_PURPOSE": launch.purpose,

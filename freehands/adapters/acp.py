@@ -17,7 +17,7 @@ import threading
 import time
 
 from ..tools import TOOLS
-from .base import POLL_S, Family, Launch, Pulse, Run, popen, server_spec
+from .base import POLL_S, Family, Launch, Pulse, Run, mark_limit, popen, server_spec
 
 READ_KINDS = ("read", "search", "think", "fetch")
 WRITE_KINDS = READ_KINDS + ("edit", "execute", "move", "delete")
@@ -281,4 +281,4 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
         if interrupted is not None:
             raise interrupted
     run.seconds = time.time() - started
-    return run
+    return mark_limit(run)  # a limit fails `session/prompt`, which ends the session at once: never nudged

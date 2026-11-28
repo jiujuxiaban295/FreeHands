@@ -53,9 +53,11 @@ its parent dies and it is re-parented, and a recorded pid that now belongs to a 
 
 from __future__ import annotations
 
+import datetime
 import json
 import math
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -91,6 +93,9 @@ class Run:
     tools: list[tuple[str, bool]] = field(default_factory=list)  # (bare tool name, succeeded)
     error: str = ""
     nudges: int = 0  # times the agent was told to carry on in the same session
+    limited: str | None = None  # the account's usage limit was hit: "timed" (comes back) or "balance" (a person must act)
+    resets_at: float | None = None  # when a timed limit says it comes back, if it says
+    limit_text: str = ""  # the harness's own words about the limit
 
     def onto_calls(self) -> list[str]:
         return [f"{name}{'' if ok else '✗'}" for name, ok in self.tools]
@@ -106,6 +111,8 @@ class Run:
         self.tools.extend(part.tools)
         if part.error:
             self.error = f"{self.error} | {part.error}" if self.error else part.error
+        if part.limited:
+            self.limited, self.resets_at, self.limit_text = part.limited, part.resets_at, part.limit_text
 
     def note(self, text: str) -> None:
         self.error = f"{self.error} | {text}" if self.error else text
@@ -131,6 +138,7 @@ class Launch:
     stall: float = DEFAULT_STALL_S  # no sign of life for this long = stuck; 0 = never judged stuck
     progress: Callable[[], str] | None = None  # a value that changes when the work moves; None = not watched
     churn: float = DEFAULT_CHURN_S  # this much talk with no progress = spinning; 0 = never judged spinning
+    tmp_dir: str | None = None  # a read-only session's own temp directory, the one place it may write (TMPDIR)
 
     def deadline(self, started: float) -> float:
         return started + self.timeout if self.timeout > 0 else math.inf
@@ -142,6 +150,82 @@ class Launch:
             return bool(self.goal())
         except Exception:  # a busy store must not end a session
             return False
+
+
+# --- the account's usage limit (design 8.6) --------------------------------------------------------
+#
+# Verified only on Codex's own words (codex-cli 0.172.0, a `turn.failed` event): "You've hit your
+# usage limit. Upgrade to Pro (...), visit ... to purchase more credits or try again at 9:56 PM."
+# The others are what such errors usually say; no dsh or agy limit has been seen yet.
+BALANCE = re.compile(r"insufficient[ _]balance|insufficient[ _]funds|\bbilling\b|\bpayment\b", re.I)
+TIMED = re.compile(r"usage[ _]limit|rate[ _]limit|\bquota\b|\b429\b(?=[^\d]{0,40}(?:too many|request|rate|limit))"
+                   r"|(?:status|code|http|error)[^\w]{0,3}429\b", re.I)
+MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
+                                      "dec"), 1)}
+_AT = re.compile(r"try again (?:at|after)\s+(?:(?P<mon>[A-Za-z]{3})[a-z]*\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?"
+                 r"(?:\s+(?P<year>\d{4}))?,?\s+(?:at\s+)?)?(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ampm>[AaPp]\.?[Mm]\.?)?",
+                 re.I)
+_IN = re.compile(r"try again in\s+(?:(?P<h>\d+)\s*h(?:ours?|rs?)?)?\s*(?:(?P<m>\d+)\s*m(?:in(?:ute)?s?)?)?"
+                 r"\s*(?:(?P<s>\d+)\s*s(?:ec(?:ond)?s?)?)?", re.I)
+
+
+def resets_at(text: str, now: float | None = None) -> float | None:
+    """When a limit message says it comes back, read as local time; a time of day already past
+    today means tomorrow. None if it does not say."""
+    now = time.time() if now is None else now
+    m = _AT.search(text)
+    if m:
+        hour, minute = int(m["h"]), int(m["m"] or 0)
+        if m["ampm"]:
+            if not 1 <= hour <= 12:
+                return None
+            hour = hour % 12 + (12 if m["ampm"][0] in "Pp" else 0)
+        if hour > 23 or minute > 59:
+            return None
+        today = datetime.datetime.fromtimestamp(now)
+        if m["mon"]:
+            month = MONTHS.get(m["mon"].lower()[:3])
+            if not month:
+                return None
+            try:
+                when = datetime.datetime(int(m["year"] or today.year), month, int(m["day"]), hour, minute)
+            except ValueError:
+                return None
+            if not m["year"] and when.timestamp() < now - 86400:
+                when = when.replace(year=when.year + 1)  # "Jan 2" read in late December
+            return when.timestamp()
+        when = today.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if when.timestamp() <= now:
+            when += datetime.timedelta(days=1)
+        return when.timestamp()
+    m = _IN.search(text)
+    if m and any(m.group(k) for k in ("h", "m", "s")):
+        return now + int(m["h"] or 0) * 3600 + int(m["m"] or 0) * 60 + int(m["s"] or 0)
+    return None
+
+
+def usage_limit(text: str, now: float | None = None) -> tuple[str | None, float | None]:
+    """("timed", when or None), ("balance", None), or (None, None) for any other failure. A message
+    that says when it comes back is timed whatever else it says."""
+    if not text:
+        return None, None
+    when = resets_at(text, now)
+    if TIMED.search(text) and (when or not BALANCE.search(text)):
+        return "timed", when
+    if BALANCE.search(text):
+        return "balance", None
+    return None, None
+
+
+def mark_limit(run: Run, text: str | None = None) -> Run:
+    """Look at a failed run's error (or `text`) for an account limit and record it on the run."""
+    if run.limited or run.ok:
+        return run
+    words = run.error if text is None else text
+    kind, when = usage_limit(words)
+    if kind:
+        run.limited, run.resets_at, run.limit_text = kind, when, words[:500]
+    return run
 
 
 def server_spec() -> tuple[str, list[str]]:
@@ -477,7 +561,11 @@ def headless(launch: Launch, harness: str, first: list[str],
     try:
         while True:
             code, events, stderr, cut_off = run_once(cmd, launch, deadline, families, pulse)
-            total.absorb(parse(code, events, stderr, cut_off))
+            total.absorb(mark_limit(parse(code, events, stderr, cut_off)))
+            if total.limited:  # every call would fail the same way: no nudge, no waiting (design 8.6)
+                total.ok = False
+                total.note(f"the account's usage limit was hit ({total.limited}); not nudged")
+                break
             if cut_off:
                 total.ok = False
                 total.note(f"timed out after {launch.timeout:.0f}s" if time.time() >= deadline else pulse.why())

@@ -2,11 +2,11 @@
 
 import os
 
-from freehands import prompts
+from review_variants import BASE  # the reviewer prompt as it was before M4.5
 
 SERVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "limits_server.py")
 
-PROMPT = prompts.REVIEW + (
+PROMPT = BASE + (
     " For every defect, fill `trigger` with the exact input that shows it, as a user of this project would give it: "
     "a call of the task's public interface with literal values, a command line, or file content; and set `who_hits` "
     "to say who would give that input. Look for what a real user of this requirement runs into, including imperfect "

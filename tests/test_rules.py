@@ -53,6 +53,7 @@ DESIGN_MATRIX = {
     "revoke_sessions": {"system"},
     "set_session_process": {"system"},
     "end_session": {"system"},
+    "repair_pauses": {"system"},
 }
 
 

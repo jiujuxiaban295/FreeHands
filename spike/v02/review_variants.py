@@ -18,7 +18,9 @@ import types
 from freehands import prompts
 
 PROBE = "and probe edge cases yourself."
-assert PROBE in prompts.REVIEW
+# freehands/ now ships the realistic wording (M4.5); the baseline variants rebuild the old prompt from it.
+BASE = prompts.REVIEW if PROBE in prompts.REVIEW else prompts.REVIEW.replace(prompts.REALISTIC, PROBE)
+assert PROBE in BASE
 REALISTIC = (
     "and probe the cases a real user of this requirement runs into, including imperfect input such as "
     "hand-edited files, stray quotes, missing values, long or non-ASCII names and empty input. Read each check as "
@@ -27,14 +29,14 @@ REALISTIC = (
     "times, control characters in names, the limits of the language runtime, objects built to break code. Problems "
     "that only such inputs show are not defects; do not report them. One root cause, one defect. If realistic use "
     "violates no check, approve.")
-PROMPT_REALISTIC = prompts.REVIEW.replace(PROBE, REALISTIC)
+PROMPT_REALISTIC = BASE.replace(PROBE, REALISTIC)
 
 
 def _variant(prompt: str, tmp: bool) -> types.SimpleNamespace:
     return types.SimpleNamespace(PROMPT=prompt, TMP_WRITABLE=tmp)
 
 
-tmp_only = _variant(prompts.REVIEW, True)
+tmp_only = _variant(BASE, True)
 prompt_only = _variant(PROMPT_REALISTIC, False)
 tmp_prompt = _variant(PROMPT_REALISTIC, True)
 
