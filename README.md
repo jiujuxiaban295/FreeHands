@@ -47,6 +47,7 @@ python3 -m freehands config effort.reviewer medium                # 推理程度
 python3 -m freehands config harness.reviewer agy                  # 改用 agy 验收，再配上它的模型名：
 python3 -m freehands config model.reviewer claude-sonnet-5-5-medium
 python3 -m freehands config harness.implementer "acp:dsh acp"   # 让 dsh 也走 ACP
+python3 -m freehands config parallel 3                           # 最多同时跑几个会话（不同需求之间并行，默认 3）
 python3 -m freehands config stall 1800                           # 多久没有任何动静算卡住（默认 900 秒）
 python3 -m freehands config churn 3600                           # 一直有输出、但代码和状态都没变化多久算打转（默认 1800 秒）
 python3 -m freehands config timeout 0                            # 可选的总时限，默认 0：不设，长任务可以一直跑

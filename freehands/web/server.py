@@ -28,6 +28,7 @@ import collections
 import json
 import os
 import re
+import signal
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -74,9 +75,11 @@ class Runner:
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
         self.again = False
+        self.closing = False
         self.last_code: int | None = None
         self.error = ""
         self.timer: threading.Timer | None = None
+        self.scheduler: Scheduler | None = None  # the one running now, so a shutdown can stop it
         self.resume_at: float | None = None  # when the scheduler starts again by itself, after a usage limit
 
     @property
@@ -84,7 +87,7 @@ class Runner:
         return bool(self.thread and self.thread.is_alive())
 
     def kick(self, force: bool = False) -> None:
-        if not (self.autorun or force):
+        if not (self.autorun or force) or self.closing:
             return
         with self.lock:
             if self.running:
@@ -100,7 +103,10 @@ class Runner:
                 store = Store(self.paths.db)
                 paths = Paths(self.paths.home)
                 paths.repo = store.config("repo")
-                self.last_code = Scheduler(store, paths, out=self.out).run()
+                self.scheduler = Scheduler(store, paths, out=self.out)
+                if self.closing:
+                    return
+                self.last_code = self.scheduler.run()
                 self.error = "另一个调度器正在这个目录上运行（比如命令行里的 freehands run）。" \
                     if self.last_code == BUSY else ""
                 # Work that only waits for an account's usage limit goes on by itself when it comes back, even
@@ -108,12 +114,26 @@ class Runner:
                 self._resume_later(store.next_resume() if self.last_code in (WAITING, QUOTA) else None)
                 store.close()
             except Exception as failure:  # shown on the page; the server keeps serving
-                self.error = f"{type(failure).__name__}: {failure}"
-                self.out.write(self.error)
+                if not self.closing:
+                    self.error = f"{type(failure).__name__}: {failure}"
+                    self.out.write(self.error)
+            finally:
+                self.scheduler = None
             with self.lock:
-                if not self.again:
+                if not self.again or self.closing:
                     return
                 self.again = False
+
+    def close(self, timeout: float = 30.0) -> None:
+        """Stop the scheduler this runner is running, and wait for its sessions to wind down (design 7.6:
+        every harness stops on its cancel flag before the process exits)."""
+        self.closing = True
+        if self.timer:
+            self.timer.cancel()
+        if self.scheduler:
+            self.scheduler.stop.set()
+        if self.thread:
+            self.thread.join(timeout)
 
 
     def _resume_later(self, when: float | None) -> None:
@@ -149,6 +169,12 @@ class Projects:
 
     def running(self, pid: str) -> bool:
         return bool(self.runners.get(pid) and self.runners[pid].running)
+
+    def close(self) -> None:
+        with self.lock:
+            runners = list(self.runners.values())
+        for runner in runners:
+            runner.close()
 
 
 def make_handler(open_projects: Projects):
@@ -319,9 +345,13 @@ def serve(home: str | None = None, port: int = 8765, autorun: bool = True) -> No
     open_projects = Projects(autorun)
     httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(open_projects))
     print(f"FreeHands is at http://127.0.0.1:{httpd.server_address[1]}/  (Ctrl-C to stop)", flush=True)
+    def stop(_signum, _frame):  # SIGTERM takes the same way out as Ctrl-C
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        pass
+        print("stopping: every running session winds down first", flush=True)
     finally:
         httpd.server_close()
+        open_projects.close()

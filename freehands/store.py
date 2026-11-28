@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     valid INTEGER NOT NULL DEFAULT 1, pgid INTEGER, proc_start TEXT, started REAL NOT NULL,
     ended REAL, state_before TEXT NOT NULL, state_after TEXT, progressed INTEGER,
     ok INTEGER, harness_session TEXT, seconds REAL, tokens_in INTEGER, tokens_cached INTEGER,
-    tokens_out INTEGER, final_text TEXT, error TEXT, harness TEXT, limited TEXT, limited_until REAL);
+    tokens_out INTEGER, final_text TEXT, error TEXT, harness TEXT, limited TEXT, limited_until REAL, reaped INTEGER);
 CREATE TABLE IF NOT EXISTS quota_pauses (
     harness TEXT PRIMARY KEY, until REAL, error TEXT NOT NULL, streak INTEGER NOT NULL, capped INTEGER NOT NULL,
     decision_id TEXT REFERENCES decisions(id), since REAL NOT NULL, role TEXT NOT NULL DEFAULT '');
@@ -221,7 +221,7 @@ class Store:
         for table, column, kind in (("tasks", "summary", "TEXT"), ("decisions", "detail", "TEXT"),  # older stores
                                     ("decisions", "kind", "TEXT"), ("decisions", "harness", "TEXT"),
                                     ("sessions", "harness", "TEXT"), ("sessions", "limited", "TEXT"),
-                                    ("sessions", "limited_until", "REAL")):
+                                    ("sessions", "limited_until", "REAL"), ("sessions", "reaped", "INTEGER")):
             if column not in {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
@@ -528,6 +528,8 @@ class Store:
     def _abort(self, rid: str) -> None:
         for d in self._open_accounts(rid):
             self._clear_pause(d["id"])
+        # A scheduler running sessions on this requirement sees their tokens go and cancels them (design 7.6).
+        self.db.execute("UPDATE sessions SET valid = 0 WHERE requirement_id = ? AND valid = 1", (rid,))
         self.db.execute("UPDATE tasks SET status = 'aborted', resume_status = NULL WHERE requirement_id = ? AND "
                         "status NOT IN ('merged', 'void', 'aborted')", (rid,))
         self.db.execute("UPDATE requirements SET status = 'aborted' WHERE id = ?", (rid,))
@@ -922,9 +924,19 @@ class Store:
 
     # --- sessions ------------------------------------------------------------------------------
 
-    def fingerprint(self, rid: str) -> str:
-        """Everything whose change counts as progress on a requirement."""
+    def fingerprint(self, rid: str, task_id: str | None = None) -> str:
+        """Everything whose change counts as progress: on one task (its row, its defects, the questions on
+        it, and the requirement's status), or, with no task, on the whole requirement. Per task so that
+        one task moving does not hide another going nowhere (design 7.6)."""
         req = self._requirement(rid)
+        if task_id:
+            task = self._all("SELECT id, status, round, round_limit, ruling, pending_submission FROM tasks "
+                             "WHERE id = ?", task_id)
+            defects = self._all("SELECT id, status FROM defects WHERE task_id = ? ORDER BY id", task_id)
+            # A question on the requirement itself counts for every task: a session that asked it moved its work.
+            decisions = self._one("SELECT COUNT(*) AS n FROM decisions WHERE task_id = ? OR (requirement_id = ? "
+                                  "AND task_id IS NULL)", task_id, rid)["n"]
+            return json.dumps([req["status"], bool(req["report"]), task, defects, decisions])
         tasks = self._all("SELECT id, status, round, round_limit, ruling, pending_submission FROM tasks "
                           "WHERE requirement_id = ? ORDER BY id", rid)
         defects = self._all("SELECT d.id, d.status FROM defects d JOIN tasks t ON d.task_id = t.id "
@@ -933,27 +945,42 @@ class Store:
         return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions])
 
     def _begin_session(self, ctx, agent: str, role: str, purpose: str, harness: str = "") -> dict:
-        """Issue a token for a new session and revoke every earlier one on the same requirement.
-        Returns the processes of revoked sessions so the scheduler can make sure they are gone."""
+        """Issue a token for a new session and revoke the earlier ones on the same work: on the same task
+        for a session bound to one, else on the requirement's sessions bound to no task. Sessions on other
+        tasks, which may be running right now, keep theirs (design 7.5). Returns the processes of revoked
+        sessions so the scheduler can make sure they are gone."""
         rid = self._req_of(ctx)
-        stale = self._all("SELECT n, pgid, proc_start, started FROM sessions WHERE requirement_id = ? AND valid = 1",
-                          rid)
-        self.db.execute("UPDATE sessions SET valid = 0 WHERE requirement_id = ? AND valid = 1", (rid,))
+        if self._requirement(rid)["status"] in TERMINAL_REQUIREMENT:
+            raise RuleError(f"requirement {rid} is finished; no session starts on it")
+        if ctx.task_id and self._task(ctx.task_id)["status"] in ("aborted", "void"):
+            raise RuleError(f"task {ctx.task_id} is `{self._task(ctx.task_id)['status']}`; no session starts on it")
+        scope = ("requirement_id = ? AND task_id = ?", (rid, ctx.task_id)) if ctx.task_id else \
+            ("requirement_id = ? AND task_id IS NULL", (rid,))
+        stale = self._all(f"SELECT n, pgid, proc_start, started FROM sessions WHERE {scope[0]} AND valid = 1", *scope[1])
+        self.db.execute(f"UPDATE sessions SET valid = 0 WHERE {scope[0]} AND valid = 1", scope[1])
         token = secrets.token_hex(16)
         self.db.execute("INSERT INTO sessions (token, agent, role, purpose, requirement_id, task_id, started, "
                         "state_before, harness) VALUES (?,?,?,?,?,?,?,?,?)",
-                        (token, agent, role, purpose, rid, ctx.task_id, time.time(), self.fingerprint(rid),
-                         harness or agent))
+                        (token, agent, role, purpose, rid, ctx.task_id, time.time(),
+                         self.fingerprint(rid, ctx.task_id), harness or agent))
         return {"token": token, "revoked": [s for s in stale if s["pgid"]]}
 
     def _revoke_sessions(self, ctx) -> dict:
-        """Revoke every live token on a requirement. The scheduler calls this before it touches the
-        requirement's worktrees itself, so a harness left over from a dead scheduler cannot keep writing."""
-        rid = self._req_of(ctx)
-        stale = self._all("SELECT n, pgid, proc_start, started FROM sessions WHERE requirement_id = ? AND valid = 1",
-                          rid)
-        self.db.execute("UPDATE sessions SET valid = 0 WHERE requirement_id = ? AND valid = 1", (rid,))
-        return {"revoked": [s for s in stale if s["pgid"]]}
+        """Revoke every live token, on one requirement or (with none given) everywhere: a scheduler does
+        the latter when it starts, since the file lock says every earlier scheduler is dead. Returns the
+        processes of every session that never ended, whether or not its token was still valid: a person
+        who ends a requirement while no scheduler runs revokes its tokens, but its harness may live on."""
+        if ctx.requirement_id:
+            where, params = "requirement_id = ?", (ctx.requirement_id,)
+        else:
+            where, params = "1 = 1", ()
+        # Each once: a session that never ended stays unended (an interrupted streak, for stalls()), and
+        # weeks later its process group id may belong to something else of the person's.
+        stale = self._all(f"SELECT n, pgid, proc_start, started FROM sessions WHERE {where} AND "
+                          "(valid = 1 OR ended IS NULL) AND pgid IS NOT NULL AND reaped IS NULL", *params)
+        self.db.execute(f"UPDATE sessions SET valid = 0 WHERE {where} AND valid = 1", params)
+        self.db.executemany("UPDATE sessions SET reaped = 1 WHERE n = ? AND ended IS NULL", [(s["n"],) for s in stale])
+        return {"revoked": stale}
 
     def _set_session_process(self, ctx, token: str, pgid: int, proc_start: str) -> dict:
         self.db.execute("UPDATE sessions SET pgid = ?, proc_start = ? WHERE token = ?", (pgid, proc_start, token))
@@ -968,7 +995,7 @@ class Store:
         if s is None:
             raise RuleError("unknown session token")
         rid = s["requirement_id"]
-        after = self.fingerprint(rid)
+        after = self.fingerprint(rid, s["task_id"])
         progressed = after != s["state_before"]
         if s["purpose"] == "review" and s["task_id"] and self._task(s["task_id"])["status"] == "in_review":
             # A review that never reached a verdict has not moved the task, however many defects it filed:
@@ -991,11 +1018,13 @@ class Store:
             # this session's last call, perhaps), and so does one waiting for a person.
             self.db.execute("DELETE FROM quota_pauses WHERE harness = ? AND until IS NOT NULL AND until <= ?",
                             (s["harness"] or s["agent"], time.time()))
-        stalls = self.stalls(rid)
+        stalls = self.stalls(rid, s["task_id"])
         result["stalls"] = stalls
         if not limited and stalls >= MAX_STALLS and not self._open_decision(rid) and \
                 self._requirement(rid)["status"] not in TERMINAL_REQUIREMENT:
-            task = next((t for t in self._active_tasks(rid) if t["status"] not in TERMINAL_TASK), None)
+            # Counted per task, asked about that task: only it, and what waits on it, stops (design 6.3).
+            task = self._task(s["task_id"]) if s["task_id"] else None
+            task = task if task and task["status"] not in TERMINAL_TASK else None
             # The question carries no agent's words: agents read answered questions, and one agent's prose
             # must never reach another. The person sees the last output through the command line.
             result["escalated"] = self._raise_decision(
@@ -1005,14 +1034,19 @@ class Store:
                 detail=f"最后一次：{s['agent']} / {s['purpose']}，会话 #{s['n']}")
         return result
 
-    def stalls(self, rid: str) -> int:
-        """Sessions in a row, most recent first, that ended without moving the requirement, counted
-        only since the last time a person answered a question on it. A session cut short by its
-        account's usage limit, with nothing moved, is passed over: it neither counts nor ends the run."""
+    def stalls(self, rid: str, task_id: str | None | type = ...) -> int:
+        """Sessions in a row, most recent first, that ended without moving their work, counted only since
+        the last time a person answered a question on the requirement. With `task_id`, only the sessions
+        on that task (None: those bound to no task), whose fingerprints are of that task alone; without
+        it, every session on the requirement. A session cut short by its account's usage limit, with
+        nothing moved, is passed over: it neither counts nor ends the run."""
         since = self._one("SELECT MAX(answered_at) AS t FROM decisions WHERE requirement_id = ?", rid)["t"] or 0
         count, newer_before = 0, None
+        scope, params = "", ()
+        if task_id is not ...:
+            scope, params = (" AND task_id = ?", (task_id,)) if task_id else (" AND task_id IS NULL", ())
         for s in self._all("SELECT ended, progressed, state_before, state_after, limited FROM sessions WHERE "
-                           "requirement_id = ? AND started > ? ORDER BY n DESC", rid, since):
+                           f"requirement_id = ? AND started > ?{scope} ORDER BY n DESC", rid, since, *params):
             if s["ended"] is None or s["progressed"]:
                 break  # an interrupted session or one that moved things ends the streak
             if newer_before is not None and s["state_after"] != newer_before:

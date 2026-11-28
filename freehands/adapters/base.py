@@ -145,16 +145,27 @@ class Launch:
     # written, except the paths in `allow` (the session's temp directory, the store's files).
     protect: tuple[str, ...] = ()
     allow: tuple[str, ...] = ()
+    # Set by the scheduler's main loop (Ctrl-C, SIGTERM, a person ending the requirement): the adapter
+    # stops the session as it would a stuck one and kills everything it started. Signals reach only the
+    # main thread, and a session runs in a thread of its own (design 7.6).
+    cancel: threading.Event | None = None
+    goal_errors: list[str] = field(default_factory=list)  # each kind of failed goal check, once
 
     def deadline(self, started: float) -> float:
         return started + self.timeout if self.timeout > 0 else math.inf
+
+    def cancelled(self) -> bool:
+        return bool(self.cancel and self.cancel.is_set())
 
     def reached(self) -> bool:
         if self.goal is None:
             return False
         try:
             return bool(self.goal())
-        except Exception:  # a busy store must not end a session
+        except Exception as failure:  # a busy store must not end a session, but the failure is reported
+            text = f"goal check failed: {type(failure).__name__}: {failure}"[:300]
+            if text not in self.goal_errors:
+                self.goal_errors.append(text)
             return False
 
 
@@ -332,8 +343,26 @@ def _drain(stream, sink: list[bytes], heard: Callable[[], None] | None = None) -
             pass
 
 
-def _table() -> dict[int, tuple[int, str, str, str, int, float]]:
-    """pid -> (ppid, state, start time, command, pgid, CPU seconds) for every process."""
+_SCAN = {"at": 0.0, "table": None, "count": 0}
+_SCAN_LOCK = threading.Lock()
+SCAN_TTL = POLL_S * 0.9  # one scan of the process table serves every session polling within this long
+
+
+def _table(fresh: bool = True) -> dict[int, tuple[int, str, str, str, int, float]]:
+    """pid -> (ppid, state, start time, command, pgid, CPU seconds) for every process. The polls a running
+    harness gets every POLL_S (`fresh=False`) share one scan among all sessions running at once (design
+    7.6): reading the table costs ~33 ms at ~900 processes. Anything that must see a process that has
+    only just started or ended (a family's first look at its harness, a wait for background work, a
+    kill) reads it fresh."""
+    with _SCAN_LOCK:
+        if not fresh and _SCAN["table"] is not None and time.monotonic() - _SCAN["at"] < SCAN_TTL:
+            return _SCAN["table"]
+        table = _scan()
+        _SCAN.update(at=time.monotonic(), table=table, count=_SCAN["count"] + 1)
+        return table
+
+
+def _scan() -> dict[int, tuple[int, str, str, str, int, float]]:
     out = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,stat=,time=,lstart=,command="], capture_output=True,
                          text=True, env={**os.environ, "LC_ALL": "C"}).stdout
     table = {}
@@ -376,8 +405,8 @@ class Family:
         self.ended: set[int] = set()  # members seen to have ended
         self.poll()
 
-    def poll(self) -> dict[int, tuple[int, str, str, str, int, float]]:
-        table = _table()
+    def poll(self, fresh: bool = True) -> dict[int, tuple[int, str, str, str, int, float]]:
+        table = _table(fresh)
         alive = {pid for pid, start in self.known.items() if pid in table and table[pid][2] == start}
         self.ended.update(pid for pid in self.known if pid not in alive)
         if self.root in table and self.root not in self.known:
@@ -424,7 +453,7 @@ class Family:
 
     def kill(self) -> None:
         kill_group(self.root)
-        table = _table()
+        table = _table(fresh=True)
         for pid, start in self.known.items():
             if pid in table and table[pid][2] == start:
                 try:
@@ -439,8 +468,9 @@ class Pulse:
     processes and, now and then, at progress."""
 
     def __init__(self, stall: float, exclude: set[int] | None = None,
-                 progress: Callable[[], str] | None = None, churn: float = 0.0):
-        self.stall = stall
+                 progress: Callable[[], str] | None = None, churn: float = 0.0,
+                 cancel: threading.Event | None = None):
+        self.stall, self.cancel = stall, cancel
         self.exclude = exclude if exclude is not None else set()  # shared with the caller: it may grow
         self.families: list[Family] = []
         self.last = time.time()  # the last sign of life
@@ -456,7 +486,7 @@ class Pulse:
 
     @classmethod
     def of(cls, launch: "Launch", exclude: set[int] | None = None) -> "Pulse":
-        return cls(launch.stall, exclude, launch.progress, launch.churn)
+        return cls(launch.stall, exclude, launch.progress, launch.churn, launch.cancel)
 
     def watch(self, family: Family) -> None:
         self.families.append(family)
@@ -494,10 +524,15 @@ class Pulse:
         return over
 
     def check(self) -> str | None:
-        self.reason = "stuck" if self.stalled() else "spinning" if self.spinning() else None
+        if self.cancel is not None and self.cancel.is_set():
+            self.reason = "cancelled"
+        else:
+            self.reason = "stuck" if self.stalled() else "spinning" if self.spinning() else None
         return self.reason
 
     def why(self, reason: str | None = None) -> str:
+        if (reason or self.reason) == "cancelled":
+            return "interrupted"
         if (reason or self.reason) == "spinning":
             return (f"spinning: {self.talked():g}s of output with no new change to the code or the store "
                     f"(churn {self.churn:g}s)")
@@ -528,7 +563,7 @@ def wait_background(family: Family, launch: Launch, deadline: float, exclude: se
     while family.alive(exclude):
         if launch.reached():
             return True
-        if time.time() >= deadline or pulse.stalled():
+        if time.time() >= deadline or launch.cancelled() or pulse.stalled():
             return False
         time.sleep(POLL_S)
     return True
@@ -564,7 +599,7 @@ def run_once(cmd: list[str], launch: Launch, deadline: float, families: list[Fam
                 proc.wait(timeout=POLL_S)  # returns the moment the harness exits
                 break
             except subprocess.TimeoutExpired:
-                family.poll()  # keep the family tree up to date while it can still be traced
+                family.poll(fresh=False)  # keep the family tree up to date (one scan shared by all sessions)
             if time.time() >= deadline or pulse.check():
                 timed_out = True
                 break
@@ -610,6 +645,10 @@ def headless(launch: Launch, harness: str, first: list[str],
     cmd = first
     try:
         while True:
+            if launch.cancelled():
+                total.ok = False
+                total.note("interrupted")
+                break
             code, events, stderr, cut_off = run_once(cmd, launch, deadline, families, pulse)
             total.absorb(mark_limit(parse(code, events, stderr, cut_off)))
             if total.limited:  # every call would fail the same way: no nudge, no waiting (design 8.6)
@@ -625,7 +664,7 @@ def headless(launch: Launch, harness: str, first: list[str],
             can_nudge = bool(resume and launch.nudge and total.session) and total.nudges < launch.max_nudges
             if not can_nudge:
                 break  # nothing could reach the goal now: no point waiting for background work
-            waiting = Pulse(launch.stall)  # for the background work alone: the harness has exited
+            waiting = Pulse(launch.stall, cancel=launch.cancel)  # for the background work alone: the harness has exited
             waiting.watch(families[-1])
             if not wait_background(families[-1], launch, deadline, pulse=waiting):
                 if time.time() >= deadline:
@@ -634,6 +673,10 @@ def headless(launch: Launch, harness: str, first: list[str],
                     break
                 total.note(f"background work still running but {waiting.why()}; nudging anyway")
             if launch.reached():
+                break
+            if launch.cancelled():
+                total.ok = False
+                total.note("interrupted")
                 break
             total.nudges += 1
             total.note(f"nudged ({total.nudges}): the turn ended without reaching the goal")

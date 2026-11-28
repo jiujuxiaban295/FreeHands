@@ -153,7 +153,7 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
                 empty = False
             except queue.Empty:
                 empty = True
-                family.poll()  # trace what the agent starts while it can still be traced
+                family.poll(fresh=False)  # trace what the agent starts (one scan shared by all sessions)
             if pulse.check():  # also while messages flow: an agent that never stops talking may be spinning
                 cut[0] = True
                 raise TimeoutError(f"{pulse.why()} during {method}")
@@ -179,6 +179,8 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
             now = time.time()
             if now >= deadline:
                 return "timeout"
+            if launch.cancelled():
+                return "cancelled"
             if pulse.spinning():  # an agent that goes on talking by itself, with nothing to show for it
                 return "spinning"
             busy = bool(family.alive(helpers)) and not launch.reached()
@@ -244,6 +246,10 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
             if outcome == "timeout":
                 timed_out = True
                 run.note(f"timed out after {launch.timeout:.0f}s waiting for the agent")
+                break
+            if outcome == "cancelled":
+                timed_out = cut[0] = True
+                run.note("interrupted")
                 break
             if outcome == "spinning":
                 timed_out = cut[0] = True

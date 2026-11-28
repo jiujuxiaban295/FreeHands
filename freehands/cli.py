@@ -12,7 +12,8 @@
     freehands log [R-1]                          every action taken on the store
     freehands config KEY VALUE                   e.g. harness.reviewer codex, model.reviewer gpt-6.1-terra,
                                                  effort.reviewer medium (the harness's own names; model for Codex and
-                                                 ACP agents, effort for Codex), stall 1800 (seconds with no sign of life
+                                                 ACP agents, effort for Codex), parallel 3 (sessions at once, over all
+                                                 requirements), stall 1800 (seconds with no sign of life
                                                  = stuck), churn 3600 (seconds of talk with no progress = spinning)
     freehands web [--port 8765]                  the same in the browser; pick any project folder there
 
