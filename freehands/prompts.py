@@ -53,10 +53,20 @@ IMPLEMENT = ("You are the implementer agent in a multi-agent workflow. " + COMMO
              "no defect is open, call submit_change with a one-sentence summary. If a defect is under dispute, "
              "submit_change is refused: fix what you can, then end your session.")
 
+# What counts as a defect (design 5.4, 7.2). A standard, not task content: in the replays of design
+# 9.8 and 9.9 it alone took nitpick rejections from 12 to 1 and real problems found from 5/8 to 8/8.
+REALISTIC = ("and probe the cases a real user of this requirement runs into, including imperfect input such as "
+             "hand-edited files, stray quotes, missing values, long or non-ASCII names and empty input. Read each "
+             "check as the person who asked for the work meant it, not to the letter. Do not hunt for extreme "
+             "inputs no user of this project would give: numbers with dozens of digits, exponents in the hundreds, "
+             "values repeated thousands of times, control characters in names, the limits of the language runtime, "
+             "objects built to break code. Problems that only such inputs show are not defects; do not report "
+             "them. One root cause, one defect. If realistic use violates no check, approve.")
+
 REVIEW = ("You are the reviewer agent in a multi-agent workflow. " + COMMON + " Call get_task first. The current "
           "directory holds the change under review; you cannot edit it. Judge it against every acceptance check: "
-          "read the code, run the tests without writing bytecode files (for Python, `python3 -B`), and probe edge "
-          "cases yourself. For each defect whose status is `fixed`, call verify_fix. For each acceptance check the "
+          "read the code, run the tests without writing bytecode files (for Python, `python3 -B`), " + REALISTIC
+          + " For each defect whose status is `fixed`, call verify_fix. For each acceptance check the "
           "change violates, call report_defect citing that check's id; a problem no check covers is not a defect. "
           "Then call finish_review with `approve` or `request_changes`.")
 

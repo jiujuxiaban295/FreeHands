@@ -12,6 +12,7 @@ words will be stored as.
 from __future__ import annotations
 
 import json
+import time
 
 from ..store import TERMINAL_REQUIREMENT, Store
 
@@ -155,7 +156,7 @@ def composer(store: Store, rid: str | None, running: bool) -> dict:
     if rid is None:
         return {"mode": "new"}
     req = store.requirement(rid)
-    decision = store.open_decision(rid)
+    decision = store.open_decision(rid) or next(iter(store.open_account_decisions(rid)), None)
     if decision:
         return {"mode": "answer", "decision": decision["id"], "question": decision["question"],
                 "options": decision["options"], "can_add_check": bool(decision["task_id"])}
@@ -172,7 +173,8 @@ def summary(store: Store) -> list[dict]:
     out = []
     for req in reversed(store.requirements()):
         task = store.current_task(req["id"])
-        waiting = bool(store.open_decision(req["id"])) or req["status"] == "awaiting_approval"
+        waiting = bool(store.open_decision(req["id"]) or store.open_account_decisions(req["id"])) \
+            or req["status"] == "awaiting_approval"
         out.append({"id": req["id"], "text": req["text"], "status": req["status"], "waiting": waiting,
                     "task": task and {"id": task["id"], "status": task["status"], "round": task["round"],
                                       "round_limit": task["round_limit"]}})
@@ -193,7 +195,8 @@ def _quote(text: str) -> str:
     return f"「{text.strip().rstrip('。.；;')}」"
 
 
-def conversation(store: Store, rid: str) -> list[dict]:
+def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict]:
+    """`auto`: when the scheduler starts again by itself (the page's runner), if it will."""
     items: list[dict] = []
     texts: dict[str, str] = {}  # check id -> text
     defect_check: dict[str, str] = {}  # defect id -> check id
@@ -265,6 +268,18 @@ def conversation(store: Store, rid: str) -> list[dict]:
         elif a == "write_report":
             say(e, "report", who="freehands", text=args.get("text", ""))
 
+    # An account's usage limit that comes back by itself: nothing for the person to decide, so a line in
+    # plain words, no harness named (design 8.6). "It goes on by itself" only when it really will.
+    for s in store.sessions(rid):
+        if s["limited"] == "timed" and s["ended"]:
+            until = s["limited_until"]
+            text = f"{DOING.get(s['purpose'], '工作')}用的额度用完了" + (
+                f"，预计 {time.strftime('%H:%M', time.localtime(until))} 恢复" if until else "")
+            if auto and until and until > time.time():  # the runner restarts at each pause's end in turn
+                text += "，到时会自动继续"
+            items.append({"id": f"q{s['n']}", "ts": s["ended"], "order": s["ended"], "kind": "progress",
+                          "who": "freehands", "text": text + "。"})
+
     logged = sorted(i["ts"] for i in items)
     for d in store.decisions(rid):
         after = next((t for t in logged if t >= d["raised_at"]), d["raised_at"])
@@ -276,7 +291,8 @@ def conversation(store: Store, rid: str) -> list[dict]:
 
     running = [s for s in store.sessions(rid) if s["ended"] is None and s["valid"]]
     # Once it is the person's turn, an agent still wrapping up its own turn is not news to them.
-    their_turn = store.open_decision(rid) or store.requirement(rid)["status"] == "awaiting_approval"
+    their_turn = store.open_decision(rid) or store.open_account_decisions(rid) \
+        or store.requirement(rid)["status"] == "awaiting_approval"
     if running and not their_turn:
         s = running[-1]
         items.append({"id": f"live{s['n']}", "ts": s["started"], "order": s["started"], "kind": "working",

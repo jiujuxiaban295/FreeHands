@@ -6,7 +6,8 @@
     freehands approve R-1 [--add TEXT]... [--drop C-3]... [--edit C-2 TEXT]...
     freehands replan R-1 --note WHY              send the plan back, saying why
     freehands answer Q-1 CHOICE [--note TEXT] [--check TEXT]
-    freehands run [R-1]                          drive the work until it is done or waits for a person
+    freehands run [R-1] [--wait]                 drive the work until it is done or waits for a person; --wait
+                                                 sleeps through an account's usage limit instead of exiting
     freehands status [R-1]
     freehands log [R-1]                          every action taken on the store
     freehands config KEY VALUE                   e.g. harness.reviewer codex, stall 1800 (seconds with no sign of life
@@ -14,7 +15,8 @@
     freehands web [--port 8765]                  the same in the browser; pick any project folder there
 
 The home directory (store, worktrees, raw harness logs) is --home, or $FREEHANDS_HOME, or
-./.freehands. Exit code 3 from `run` means a person is needed.
+./.freehands. Exit code 3 from `run` means a person is needed; 5 means what is left only waits
+for an account's usage limit to come back (run again then, or use --wait).
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import json
 import os
 import signal
 import sys
+import time
 
 from . import adapters, gitops
 from .home import InitError, init_home
@@ -112,7 +115,7 @@ def cmd_run(args) -> int:
     signal.signal(signal.SIGINT, stop)
     store, paths = open_home(args.home)
     print(f"scheduler process {os.getpid()} started", flush=True)
-    code = Scheduler(store, paths).run(args.requirement, args.max_steps)
+    code = Scheduler(store, paths).run(args.requirement, args.max_steps, wait=args.wait)
     print("\n=== status ===")
     for line in report(store, args.requirement):
         print(line)
@@ -123,11 +126,16 @@ def cmd_status(args) -> int:
     store, _ = open_home(args.home)
     for line in report(store, args.requirement):
         print(line)
+    for p in store.pauses():
+        print(f"\n{p['harness']} is paused by its account's usage limit "
+              + (f"until {time.strftime('%Y-%m-%d %H:%M', time.localtime(p['until']))}" if p["until"] else
+                 f"until a person answers {p['decision_id'] or '(a question asked when work needs it)'}"))
     for req in store.requirements():
         if args.requirement and req["id"] != args.requirement:
             continue
-        d = store.open_decision(req["id"])
-        if d:
+        for d in [store.open_decision(req["id"]), *store.open_account_decisions(req["id"])]:
+            if not d:
+                continue
             print(f"\n{d['id']} waits for an answer: {d['question']}")
             for i, option in enumerate(d["options"]):
                 print(f"  [{i}] {option}")
@@ -211,6 +219,8 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("run")
     s.add_argument("requirement", nargs="?")
     s.add_argument("--max-steps", type=int, default=60)
+    s.add_argument("--wait", action="store_true",
+                   help="when only an account's usage limit is left to wait for, sleep until it comes back and go on")
     s.set_defaults(func=cmd_run)
 
     s = sub.add_parser("status")

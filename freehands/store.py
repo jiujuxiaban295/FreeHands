@@ -34,11 +34,18 @@ import types
 import typing
 from dataclasses import dataclass
 
+from . import limits
+
 MAX_FAILED_FIXES = 2  # times one defect may fail verification before a person is asked
 ROUND_LIMIT = 4  # rework rounds a task gets before the planner must rule on it
 EXTRA_ROUNDS = 2  # rounds a ruling (or a person) grants on top of the current one
 MAX_STALLS = 2  # sessions in a row that leave the state unchanged before a person is asked
 MIN_QUOTE = 4  # characters a planner's quote must have, so a quote cannot be trivially short
+PAUSE_FIRST_S = 15 * 60  # a usage limit that does not say when it comes back: pause this long, doubling
+PAUSE_MAX_S = 2 * 3600  # up to this
+MAX_CAPPED = 2  # pauses at PAUSE_MAX_S with no word on when it comes back, before a person is asked
+CONTINUE_OPTION = "我已经处理好了，继续"
+ROLE_WORDS = {"planner": "拆计划和写报告", "implementer": "写代码", "reviewer": "检查代码"}
 
 ABORT_OPTION = "终止这个需求"
 
@@ -72,14 +79,17 @@ CREATE TABLE IF NOT EXISTS decisions (
     id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL REFERENCES requirements(id),
     task_id TEXT REFERENCES tasks(id), question TEXT NOT NULL, options TEXT NOT NULL,
     effects TEXT NOT NULL, status TEXT NOT NULL, raised_by TEXT NOT NULL, raised_at REAL NOT NULL,
-    choice TEXT, note TEXT, new_check TEXT, answered_at REAL, detail TEXT);
+    choice TEXT, note TEXT, new_check TEXT, answered_at REAL, detail TEXT, kind TEXT, harness TEXT);
 CREATE TABLE IF NOT EXISTS sessions (
     n INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE, agent TEXT NOT NULL,
     role TEXT NOT NULL, purpose TEXT NOT NULL, requirement_id TEXT NOT NULL, task_id TEXT,
     valid INTEGER NOT NULL DEFAULT 1, pgid INTEGER, proc_start TEXT, started REAL NOT NULL,
     ended REAL, state_before TEXT NOT NULL, state_after TEXT, progressed INTEGER,
     ok INTEGER, harness_session TEXT, seconds REAL, tokens_in INTEGER, tokens_cached INTEGER,
-    tokens_out INTEGER, final_text TEXT, error TEXT);
+    tokens_out INTEGER, final_text TEXT, error TEXT, harness TEXT, limited TEXT, limited_until REAL);
+CREATE TABLE IF NOT EXISTS quota_pauses (
+    harness TEXT PRIMARY KEY, until REAL, error TEXT NOT NULL, streak INTEGER NOT NULL, capped INTEGER NOT NULL,
+    decision_id TEXT REFERENCES decisions(id), since REAL NOT NULL, role TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS events (
     n INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL,
     action TEXT NOT NULL, ok INTEGER NOT NULL, session INTEGER, detail TEXT NOT NULL);
@@ -112,8 +122,11 @@ ALLOWED = {
     "revoke_sessions": {"system"},
     "set_session_process": {"system"},
     "end_session": {"system"},
+    "repair_pauses": {"system"},
 }
 READ_ONLY = {"get_requirement", "get_task"}
+# A handler may return facts for the event log alone under this key: the caller never sees them.
+LOG_ONLY = "_log_only"
 # Actions whose arguments are bound by the session, never chosen by the model.
 BOUND = ("requirement_id", "task_id")
 
@@ -205,9 +218,12 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
-        for table, column in (("tasks", "summary"), ("decisions", "detail")):  # stores made by earlier versions
+        for table, column, kind in (("tasks", "summary", "TEXT"), ("decisions", "detail", "TEXT"),  # older stores
+                                    ("decisions", "kind", "TEXT"), ("decisions", "harness", "TEXT"),
+                                    ("sessions", "harness", "TEXT"), ("sessions", "limited", "TEXT"),
+                                    ("sessions", "limited_until", "REAL")):
             if column not in {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}:
-                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
     def close(self) -> None:
         self.db.close()
@@ -245,6 +261,7 @@ class Store:
                     raise RuleError("this session has ended and its token was revoked; a newer session owns this "
                                     "work. Stop now.")
                 result = handler(ctx, **args)
+                stats = result.pop(LOG_ONLY, None) if isinstance(result, dict) else None
                 self.db.execute("COMMIT")
             except BaseException:
                 self.db.execute("ROLLBACK")
@@ -255,7 +272,10 @@ class Store:
         except RuleError as refusal:
             self._log(ctx, action, False, {"args": args, "refused": str(refusal)})
             raise
-        self._log(ctx, action, True, {"args": args, "result": "…" if action in READ_ONLY else result})
+        detail = {"args": args, "result": "…" if action in READ_ONLY else result}
+        if stats:
+            detail["stats"] = stats
+        self._log(ctx, action, True, detail)
         return result
 
     def _log(self, ctx: Ctx, action: str, ok: bool, detail: dict) -> None:
@@ -289,7 +309,11 @@ class Store:
         return [dict(row) for row in self.db.execute(sql, params)]
 
     def _next_id(self, prefix: str, table: str) -> str:
-        return f"{prefix}-{self._one(f'SELECT COUNT(*) AS n FROM {table}')['n'] + 1}"
+        """The highest number in use plus one, not the row count plus one: with a row deleted (a
+        store rewound for a replay), a count would hand out an id that is still taken."""
+        row = self._one(f"SELECT MAX(CAST(SUBSTR(id, {len(prefix) + 2}) AS INTEGER)) AS n FROM {table} "
+                        "WHERE id LIKE ?", f"{prefix}-%")
+        return f"{prefix}-{(row['n'] or 0) + 1}"
 
     def _requirement(self, requirement_id: str | None) -> sqlite3.Row:
         row = self._one("SELECT * FROM requirements WHERE id = ?", requirement_id)
@@ -326,8 +350,15 @@ class Store:
                          "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", requirement_id)
 
     def _open_decision(self, requirement_id: str) -> sqlite3.Row | None:
-        return self._one("SELECT * FROM decisions WHERE requirement_id = ? AND status = 'open' ORDER BY "
-                         "CAST(SUBSTR(id, 3) AS INTEGER) LIMIT 1", requirement_id)
+        """The open question that stops this requirement. An account question (design 8.6) is not one:
+        it only pauses the sessions that use that account, wherever they are."""
+        return self._one("SELECT * FROM decisions WHERE requirement_id = ? AND status = 'open' AND kind IS NULL "
+                         "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER) LIMIT 1", requirement_id)
+
+    def _open_accounts(self, requirement_id: str | None = None) -> list[dict]:
+        return self._all("SELECT * FROM decisions WHERE status = 'open' AND kind = 'account' AND "
+                         "(? IS NULL OR requirement_id = ?) ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)",
+                         requirement_id, requirement_id)
 
     def _req_of(self, ctx: Ctx) -> str:
         if ctx.requirement_id:
@@ -462,6 +493,8 @@ class Store:
                             (added, d["task_id"], new_check))
         self.db.execute("UPDATE decisions SET status = 'answered', choice = ?, note = ?, new_check = ?, "
                         "answered_at = ? WHERE id = ?", (options[choice], note, added, time.time(), decision_id))
+        if d["kind"] == "account":  # the pause goes with its question, whatever the answer (design 8.6)
+            self._clear_pause(decision_id)
         if effect == "abort":
             self._abort(rid)
             result.update(requirement_status="aborted")
@@ -493,6 +526,8 @@ class Store:
         return result
 
     def _abort(self, rid: str) -> None:
+        for d in self._open_accounts(rid):
+            self._clear_pause(d["id"])
         self.db.execute("UPDATE tasks SET status = 'aborted', resume_status = NULL WHERE requirement_id = ? AND "
                         "status NOT IN ('merged', 'void', 'aborted')", (rid,))
         self.db.execute("UPDATE requirements SET status = 'aborted' WHERE id = ?", (rid,))
@@ -610,6 +645,10 @@ class Store:
         if not text.strip():
             raise RuleError("the report needs text")
         self.db.execute("UPDATE requirements SET status = 'delivered', report = ? WHERE id = ?", (text.strip(), rid))
+        for d in self._open_accounts(rid):  # nobody can answer a question on a finished requirement
+            self._clear_pause(d["id"])
+            self.db.execute("UPDATE decisions SET status = 'answered', choice = 'closed: requirement delivered', "
+                            "answered_at = ? WHERE id = ?", (time.time(), d["id"]))
         return {"requirement_id": rid, "status": "delivered"}
 
     # --- everyone who works on a task ----------------------------------------------------------
@@ -617,7 +656,7 @@ class Store:
     def _answers(self, rid: str, task_id: str | None, every: bool = False) -> list[dict]:
         """A person's answers, verbatim. A task sees those on itself and on its requirement."""
         return self._all("SELECT id AS decision_id, task_id, question, choice, note FROM decisions WHERE "
-                         "requirement_id = ? AND status = 'answered' AND choice NOT LIKE 'closed:%' AND "
+                         "requirement_id = ? AND status = 'answered' AND choice NOT LIKE 'closed:%' AND kind IS NULL AND "
                          "(? OR task_id IS NULL OR task_id = ?) ORDER BY answered_at", rid, int(every), task_id)
 
     def _get_task(self, ctx) -> dict:
@@ -732,7 +771,8 @@ class Store:
         did = self._next_id("D", "defects")
         self.db.execute("INSERT INTO defects (id, task_id, change_id, check_id, file, summary, status) "
                         "VALUES (?,?,?,?,?,?, 'open')", (did, task["id"], change["id"], check_id, file, summary.strip()))
-        return {"defect_id": did, "status": "open"}
+        # Counted, not acted on (design 5.4): which kinds of extreme input the description relies on.
+        return {"defect_id": did, "status": "open", LOG_ONLY: {"extreme": limits.classes(summary)}}
 
     def _verify_fix(self, ctx, defect_id: str, passed: bool, note: str) -> dict:
         task = self._task(ctx.task_id)
@@ -890,7 +930,7 @@ class Store:
         decisions = self._one("SELECT COUNT(*) AS n FROM decisions WHERE requirement_id = ?", rid)["n"]
         return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions])
 
-    def _begin_session(self, ctx, agent: str, role: str, purpose: str) -> dict:
+    def _begin_session(self, ctx, agent: str, role: str, purpose: str, harness: str = "") -> dict:
         """Issue a token for a new session and revoke every earlier one on the same requirement.
         Returns the processes of revoked sessions so the scheduler can make sure they are gone."""
         rid = self._req_of(ctx)
@@ -899,8 +939,9 @@ class Store:
         self.db.execute("UPDATE sessions SET valid = 0 WHERE requirement_id = ? AND valid = 1", (rid,))
         token = secrets.token_hex(16)
         self.db.execute("INSERT INTO sessions (token, agent, role, purpose, requirement_id, task_id, started, "
-                        "state_before) VALUES (?,?,?,?,?,?,?,?)",
-                        (token, agent, role, purpose, rid, ctx.task_id, time.time(), self.fingerprint(rid)))
+                        "state_before, harness) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (token, agent, role, purpose, rid, ctx.task_id, time.time(), self.fingerprint(rid),
+                         harness or agent))
         return {"token": token, "revoked": [s for s in stale if s["pgid"]]}
 
     def _revoke_sessions(self, ctx) -> dict:
@@ -918,8 +959,9 @@ class Store:
 
     def _end_session(self, ctx, token: str, ok: bool, harness_session: str | None = None, seconds: float = 0,
                      tokens_in: int = 0, tokens_cached: int = 0, tokens_out: int = 0, final_text: str = "",
-                     error: str = "") -> dict:
-        """Close a session, record whether it moved anything, and ask a person after too many that did not."""
+                     error: str = "", limited: str = "", resets_at: float | None = None, limit_text: str = "") -> dict:
+        """Close a session, record whether it moved anything, and ask a person after too many that did not.
+        A session that hit its account's usage limit pauses that harness instead (design 8.6)."""
         s = self._one("SELECT * FROM sessions WHERE token = ?", token)
         if s is None:
             raise RuleError("unknown session token")
@@ -935,9 +977,21 @@ class Store:
                         "final_text = ?, error = ? WHERE token = ?",
                         (time.time(), after, int(progressed), int(ok), harness_session, seconds, tokens_in,
                          tokens_cached, tokens_out, final_text[-4000:], error[-2000:], token))
+        result = {"progressed": progressed}
+        if limited:
+            if limited not in ("timed", "balance"):
+                raise RuleError("limited must be `timed` or `balance`")
+            result["paused"] = self._pause(dict(s), limited, resets_at, limit_text or error)
+            self.db.execute("UPDATE sessions SET limited = ?, limited_until = ? WHERE token = ?",
+                            (limited, result["paused"]["until"], token))
+        else:
+            # The account works again: doubling starts over. A pause still running stays (it was set after
+            # this session's last call, perhaps), and so does one waiting for a person.
+            self.db.execute("DELETE FROM quota_pauses WHERE harness = ? AND until IS NOT NULL AND until <= ?",
+                            (s["harness"] or s["agent"], time.time()))
         stalls = self.stalls(rid)
-        result = {"progressed": progressed, "stalls": stalls}
-        if stalls >= MAX_STALLS and not self._open_decision(rid) and \
+        result["stalls"] = stalls
+        if not limited and stalls >= MAX_STALLS and not self._open_decision(rid) and \
                 self._requirement(rid)["status"] not in TERMINAL_REQUIREMENT:
             task = next((t for t in self._active_tasks(rid) if t["status"] not in TERMINAL_TASK), None)
             # The question carries no agent's words: agents read answered questions, and one agent's prose
@@ -951,18 +1005,115 @@ class Store:
 
     def stalls(self, rid: str) -> int:
         """Sessions in a row, most recent first, that ended without moving the requirement, counted
-        only since the last time a person answered a question on it."""
+        only since the last time a person answered a question on it. A session cut short by its
+        account's usage limit, with nothing moved, is passed over: it neither counts nor ends the run."""
         since = self._one("SELECT MAX(answered_at) AS t FROM decisions WHERE requirement_id = ?", rid)["t"] or 0
         count, newer_before = 0, None
-        for s in self._all("SELECT ended, progressed, state_before, state_after FROM sessions WHERE "
+        for s in self._all("SELECT ended, progressed, state_before, state_after, limited FROM sessions WHERE "
                            "requirement_id = ? AND started > ? ORDER BY n DESC", rid, since):
             if s["ended"] is None or s["progressed"]:
                 break  # an interrupted session or one that moved things ends the streak
             if newer_before is not None and s["state_after"] != newer_before:
                 break  # something moved between this session and the next one (e.g. a recovered commit)
-            count += 1
             newer_before = s["state_before"]
+            if not s["limited"]:
+                count += 1
         return count
+
+    # --- the account's usage limit (design 8.6) ------------------------------------------------
+
+    def _pause(self, s: dict, kind: str, resets_at: float | None, text: str) -> dict:
+        """Pause the harness a session ran on. Sessions that hit the limit together (all started before
+        the pause) are one hit; only a session started after it, hitting again, doubles the wait."""
+        harness, now = s["harness"] or s["agent"], time.time()
+        row = self._one("SELECT * FROM quota_pauses WHERE harness = ?", harness)
+        if row and row["until"] is None:
+            return {"harness": harness, "until": None, "decision_id": row["decision_id"]}  # a person already handles it
+        if row and row["since"] >= s["started"] and kind == "timed":  # the same wave
+            until = max(row["until"], resets_at or 0)
+            self.db.execute("UPDATE quota_pauses SET until = ? WHERE harness = ?", (until, harness))
+            return {"harness": harness, "until": until, "decision_id": None}
+        streak = (row["streak"] if row else 0) + 1
+        capped = row["capped"] if row else 0
+        if kind == "timed" and not resets_at and capped >= MAX_CAPPED:
+            kind = "balance"  # waited the longest pause twice with no word on when: it will not come back by itself
+        if kind == "timed":
+            if resets_at:
+                until = max(resets_at, now + 60)
+            else:
+                wait = min(PAUSE_FIRST_S * 2 ** (streak - 1), PAUSE_MAX_S)
+                until, capped = now + wait, capped + (wait >= PAUSE_MAX_S)
+            decision = None
+        else:
+            until = None
+            decision = self._raise_account(s["requirement_id"], harness, s["role"], text)
+        self.db.execute("INSERT INTO quota_pauses (harness, until, error, streak, capped, decision_id, since, role) "
+                        "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(harness) DO UPDATE SET until = excluded.until, "
+                        "error = excluded.error, streak = excluded.streak, capped = excluded.capped, "
+                        "decision_id = excluded.decision_id, since = excluded.since, role = excluded.role",
+                        (harness, until, text[:2000], streak, capped, decision, now, s["role"]))
+        return {"harness": harness, "until": until, "decision_id": decision}
+
+    def _affected(self, prefer: str | None) -> str | None:
+        """The requirement an account question hangs on: `prefer` while it is open, else the oldest open one."""
+        if prefer and self._requirement(prefer)["status"] not in TERMINAL_REQUIREMENT:
+            return prefer
+        row = self._one("SELECT id FROM requirements WHERE status NOT IN ('delivered', 'aborted') "
+                        "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER) LIMIT 1")
+        return row["id"] if row else None
+
+    def _raise_account(self, prefer: str | None, harness: str, role: str, text: str) -> str | None:
+        """One question per harness, in plain words; which harness and its own words are detail."""
+        rid = self._affected(prefer)
+        if rid is None:
+            return None  # nobody to ask now; repair_pauses asks once a requirement needs it
+        did = self._next_id("Q", "decisions")
+        doing = ROLE_WORDS.get(role, "工作")
+        self.db.execute("INSERT INTO decisions (id, requirement_id, task_id, question, options, effects, status, "
+                        "raised_by, raised_at, detail, kind, harness) VALUES (?,?, NULL, ?,?,?, 'open', 'system', ?,?, "
+                        "'account', ?)",
+                        (did, rid, f"{doing}用的账号额度用完了，或者余额不足，不会自己恢复，需要你去处理（比如充值或调整套餐）。"
+                                   "处理好之后选第一项继续；在这之前，用这个账号的工作都先停着，其他工作照常。",
+                         json.dumps([CONTINUE_OPTION, ABORT_OPTION], ensure_ascii=False), json.dumps(["resume", "abort"]),
+                         time.time(), f"{harness}: {text}"[:2000], harness))
+        return did
+
+    def _clear_pause(self, decision_id: str) -> None:
+        self.db.execute("DELETE FROM quota_pauses WHERE decision_id = ?", (decision_id,))
+
+    def _repair_pauses(self, ctx) -> dict:
+        """A pause waiting for a person always has its open question: if it has none (its requirement
+        finished before a question could be asked, say), ask now on the next requirement it affects."""
+        asked = []
+        for p in self._all("SELECT * FROM quota_pauses WHERE until IS NULL"):
+            d = p["decision_id"] and self._one("SELECT status FROM decisions WHERE id = ?", p["decision_id"])
+            if d and d["status"] == "open":
+                continue
+            did = self._raise_account(None, p["harness"], p["role"], p["error"])
+            self.db.execute("UPDATE quota_pauses SET decision_id = ? WHERE harness = ?", (did, p["harness"]))
+            if did:
+                asked.append(did)
+        return {"asked": asked}
+
+    def pause(self, harness: str) -> dict | None:
+        """The pause a harness is under now: until a time, or (until None) until a person answers."""
+        row = self._one("SELECT * FROM quota_pauses WHERE harness = ? AND (until IS NULL OR until > ?)",
+                        harness, time.time())
+        return dict(row) if row else None
+
+    def pauses(self) -> list[dict]:
+        return self._all("SELECT * FROM quota_pauses WHERE until IS NULL OR until > ? ORDER BY harness", time.time())
+
+    def next_resume(self) -> float | None:
+        """The earliest time a timed pause ends, if one is running."""
+        return self._one("SELECT MIN(until) AS t FROM quota_pauses WHERE until > ?", time.time())["t"]
+
+    def open_account_decisions(self, rid: str | None = None) -> list[dict]:
+        out = []
+        for d in self._open_accounts(rid):
+            d["options"] = json.loads(d["options"])
+            out.append(d)
+        return out
 
     # --- read-only views for the scheduler and the command line --------------------------------
 

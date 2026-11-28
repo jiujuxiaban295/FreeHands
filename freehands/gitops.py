@@ -113,6 +113,17 @@ def _rmtree(path: str) -> None:
     shutil.rmtree(path, onexc=retry)
 
 
+def remove_dir(path: str) -> None:
+    """Best effort: remove a directory FreeHands made for itself (a session's temp directory), if any."""
+    try:
+        if os.path.islink(path):
+            os.unlink(path)  # never what it points to
+        elif os.path.lexists(path):
+            _rmtree(path)
+    except (OSError, GitError):
+        pass
+
+
 def _add_worktree(repo: str, path: str, *args: str) -> None:
     if os.path.exists(os.path.join(path, ".git")):
         return

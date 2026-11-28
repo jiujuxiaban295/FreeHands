@@ -29,10 +29,11 @@ import json
 import os
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from ..scheduler import BUSY, Paths, Scheduler
+from ..scheduler import BUSY, QUOTA, WAITING, Paths, Scheduler
 from ..store import RuleError, Store
 from . import projects, timeline
 
@@ -75,6 +76,8 @@ class Runner:
         self.again = False
         self.last_code: int | None = None
         self.error = ""
+        self.timer: threading.Timer | None = None
+        self.resume_at: float | None = None  # when the scheduler starts again by itself, after a usage limit
 
     @property
     def running(self) -> bool:
@@ -100,6 +103,9 @@ class Runner:
                 self.last_code = Scheduler(store, paths, out=self.out).run()
                 self.error = "另一个调度器正在这个目录上运行（比如命令行里的 freehands run）。" \
                     if self.last_code == BUSY else ""
+                # Work that only waits for an account's usage limit goes on by itself when it comes back, even
+                # while something else waits for the person (design 8.6). Never after Ctrl-C or SIGTERM.
+                self._resume_later(store.next_resume() if self.last_code in (WAITING, QUOTA) else None)
                 store.close()
             except Exception as failure:  # shown on the page; the server keeps serving
                 self.error = f"{type(failure).__name__}: {failure}"
@@ -108,6 +114,17 @@ class Runner:
                 if not self.again:
                     return
                 self.again = False
+
+
+    def _resume_later(self, when: float | None) -> None:
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+            self.timer, self.resume_at = None, when if self.autorun else None
+            if self.resume_at:
+                self.timer = threading.Timer(max(1.0, self.resume_at - time.time() + 1), self.kick)
+                self.timer.daemon = True
+                self.timer.start()
 
 
 class Projects:
@@ -215,7 +232,7 @@ def make_handler(open_projects: Projects):
                     log = "log=1" in url.query
                     return self._json(200, {"requirement": {"id": rid, "text": req["text"], "status": req["status"],
                                                             "report": req["report"]},
-                                            "items": timeline.conversation(store, rid),
+                                            "items": timeline.conversation(store, rid, auto=runner.resume_at),
                                             "log": timeline.timeline(store, rid) if log else None,
                                             "composer": timeline.composer(store, rid, runner.running),
                                             "running": runner.running, "error": runner.error})
