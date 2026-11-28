@@ -69,8 +69,10 @@ class Session:
 
 
 class Runner:
-    def __init__(self, home: str, store: Store, stall: float = 900, churn: float = 1800):
-        self.home, self.store = home, store
+    def __init__(self, home: str, store: Store, stall: float = 900, churn: float = 1800, reviewer_tmp: bool = False):
+        """reviewer_tmp: give each reviewer session a temp directory of its own, as freehands' scheduler does
+        since M4.5 (design 7.3). Off by default, so the replay variants that patch the sandbox stay as they were."""
+        self.home, self.store, self.reviewer_tmp = home, store, reviewer_tmp
         self.db = os.path.join(home, "freehands.db")
         self.stall, self.churn = stall, churn
         self.live: list[Session] = []
@@ -78,8 +80,12 @@ class Runner:
 
     def start(self, s: Session) -> Session:
         begun = self.store.act(*SYS, "begin_session", requirement_id=s.rid, task_id=s.tid,
-                               agent=s.spec.split(":")[0], role=s.role, purpose=s.purpose)
+                               agent=s.spec.split(":")[0], role=s.role, purpose=s.purpose, harness=s.spec)
         s.token = begun["token"]
+        s.tmp = os.path.join(self.home, "tmp", s.token[:8]) if self.reviewer_tmp and s.role == "reviewer" \
+            and not s.writable else None
+        if s.tmp:
+            os.makedirs(s.tmp, exist_ok=True)
 
         def body():
             _local.cancel, _local.goal_errors = s.cancel, []
@@ -94,7 +100,8 @@ class Runner:
                 role=s.role, purpose=s.purpose, writable=s.writable, on_spawn=on_spawn,
                 raw_path=os.path.join(self.home, "raw", f"{s.label}-{s.token[:8]}.jsonl"),
                 goal=goal_for(own, s.rid, s.tid, s.purpose), nudge=prompts.CONTINUE, max_nudges=2,
-                stall=self.stall, churn=self.churn, progress=progress)
+                stall=self.stall, churn=self.churn, progress=progress, tmp_dir=s.tmp,
+                env={**os.environ, "TMPDIR": s.tmp + "/"} if s.tmp else None)
             s.started = time.time()
             try:
                 run = adapters.run(s.spec, launch)
@@ -107,6 +114,8 @@ class Runner:
                 run.ok = False
                 run.note("interrupted")
             s.run = run
+            if s.tmp:
+                gitops.remove_dir(s.tmp)
             own.close()
         s.thread = threading.Thread(target=body, name=s.label, daemon=True)
         s.thread.start()
@@ -119,7 +128,8 @@ class Runner:
                               harness_session=r.session if r else None, seconds=r.seconds if r else 0,
                               tokens_in=r.tokens_in if r else 0, tokens_cached=r.tokens_cached if r else 0,
                               tokens_out=r.tokens_out if r else 0, final_text=r.text if r else "",
-                              error=r.error if r else "no run")
+                              error=r.error if r else "no run", limited=(r.limited or "") if r else "",
+                              resets_at=r.resets_at if r else None, limit_text=r.limit_text if r else "")
 
     def wait(self, sessions: list[Session], on_done=None) -> None:
         """Wait for these sessions; end each in the main thread as it finishes; on_done(s) after each."""
@@ -149,6 +159,7 @@ def describe(s: Session) -> dict:
             "tokens_in": r.tokens_in if r else 0, "tokens_cached": r.tokens_cached if r else 0,
             "tokens_out": r.tokens_out if r else 0, "nudges": r.nudges if r else 0,
             "onto_calls": r.onto_calls() if r else [], "error": (r.error if r else "")[:600],
+            "limited": r.limited if r else None,
             "final_text": (r.text if r else "")[:300]}
 
 
