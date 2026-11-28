@@ -45,7 +45,7 @@ def parse(code: int, events: list[dict], stderr: str, timed_out: bool) -> Run:
         elif kind in ("turn.failed", "error"):
             run.ok, run.error = False, json.dumps(event, ensure_ascii=False)[:500]
     if timed_out:
-        run.error = "timed out"
+        run.error = "cut off by FreeHands"
     elif code != 0 and not run.error:
         run.error = stderr[-500:]
     elif run.ok and not run.text:

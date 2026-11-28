@@ -17,7 +17,7 @@ import threading
 import time
 
 from ..tools import TOOLS
-from .base import POLL_S, Family, Launch, Run, popen, server_spec
+from .base import POLL_S, Family, Launch, Pulse, Run, popen, server_spec
 
 READ_KINDS = ("read", "search", "think", "fetch")
 WRITE_KINDS = READ_KINDS + ("edit", "execute", "move", "delete")
@@ -56,10 +56,14 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
             raw_file.close()
         raise
     family = Family(proc.pid)
+    helpers: set[int] = {proc.pid}
+    pulse = Pulse.of(launch, exclude=helpers)  # the agent's helpers idle and still tick: not its work
+    pulse.watch(family)
     inbox: queue.Queue = queue.Queue()
 
     def pump():
         for line in proc.stdout:
+            pulse.heard()  # anything the agent says is a sign of life, and talk
             if raw_file:
                 raw_file.write(line)
             try:
@@ -71,13 +75,14 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
     pumper = threading.Thread(target=pump, daemon=True)
     pumper.start()
     run = Run(harness)
-    started, deadline = time.time(), time.time() + launch.timeout
+    started = time.time()
+    deadline = launch.deadline(started)
     chunks: list[str] = []
     titles: dict[str, str] = {}
     kinds: dict[str, str] = {}
     rejected: list[str] = []
-    helpers: set[int] = {proc.pid}
     gone = [False]  # the agent process has exited
+    cut = [False]  # stopped mid-turn (stuck or out of time): it gets no grace to exit by itself
     counter = [0]
 
     def send(obj):
@@ -128,16 +133,24 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
         counter[0] += 1
         rid = counter[0]
         send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+        pulse.beat()  # a new request starts new work
         # A turn runs until the agent ends it, even after the goal is reached: an agent that submitted
-        # and is still checking its work is not cut off. Only the session's timeout stops it.
+        # and is still checking its work is not cut off. Only being stuck or spinning (or a hard timeout) stops it.
         while True:
             now = time.time()
             if now >= deadline:
+                cut[0] = True
                 raise TimeoutError(f"timed out after {launch.timeout:.0f}s during {method}")
             try:
                 msg = inbox.get(timeout=min(POLL_S, max(0.01, deadline - now)))
+                empty = False
             except queue.Empty:
+                empty = True
                 family.poll()  # trace what the agent starts while it can still be traced
+            if pulse.check():  # also while messages flow: an agent that never stops talking may be spinning
+                cut[0] = True
+                raise TimeoutError(f"{pulse.why()} during {method}")
+            if empty:
                 continue
             if msg is None:
                 gone[0] = True
@@ -152,16 +165,18 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
         """After a turn: wait while the agent's background work runs or the agent goes on talking by
         itself, until it has been quiet for `launch.idle`. If the goal gets reached meanwhile, it still
         waits for quiet, so the agent's wrap-up is not cut off. Returns "idle", "gone" (the agent
-        exited), "waited" (background work outlasted `background_wait`) or "timeout"."""
+        exited), "waited" (background work still runs but shows no sign of life: a server left
+        running, say), "spinning" or "timeout"."""
         last = time.time()
-        stop = min(deadline, last + launch.background_wait)
         while True:
             now = time.time()
             if now >= deadline:
                 return "timeout"
+            if pulse.spinning():  # an agent that goes on talking by itself, with nothing to show for it
+                return "spinning"
             busy = bool(family.alive(helpers)) and not launch.reached()
             if busy:
-                if now >= stop:
+                if pulse.stalled():
                     return "waited"
                 last = now  # something the agent started is still running
             elif now - last >= launch.idle:
@@ -212,6 +227,10 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
                 timed_out = True
                 run.note(f"timed out after {launch.timeout:.0f}s waiting for the agent")
                 break
+            if outcome == "spinning":
+                timed_out = cut[0] = True
+                run.note(pulse.why("spinning"))
+                break
             if outcome == "gone":
                 run.note("the agent exited after its turn")
                 break
@@ -219,7 +238,7 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
                 break
             said = "".join(chunks[turn_start:]).strip()
             if outcome == "waited":
-                run.note("background work still running after the wait; nudging anyway")
+                run.note(f"background work still running but {pulse.why()}; nudging anyway")
                 helpers.update(family.alive(helpers))  # long-lived by now: not waited for again
             if len(rejected) > turn_rejected and not said:
                 # Observed with agy 1.5.18: after a rejected permission it ends the turn with no text.
@@ -245,7 +264,7 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
                 proc.stdin.close()
             except OSError:  # the agent is gone and the pipe with it
                 pass
-            if not gone[0]:
+            if not gone[0] and not cut[0]:
                 proc.wait(timeout=10)
         except BaseException as exc:  # an interrupt here must not skip the kill below, nor be lost
             interrupted = exc if not isinstance(exc, Exception) else None

@@ -18,6 +18,7 @@ never writes the user's git configuration.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import shutil
 import stat
@@ -173,6 +174,35 @@ def changed_paths(cwd: str) -> list[str]:
             i += 1
         i += 1
     return paths
+
+
+SMALL_FILE = 1 << 20  # untracked files up to this size are fingerprinted by content, larger ones by size and time
+
+
+def tree_state(cwd: str) -> str:
+    """A fingerprint of what the worktree holds: its HEAD, the diff of tracked files against it, and
+    every untracked file that is not ignored. It changes when the code does, and comes back to an
+    earlier value when an edit is undone. Read-only: no index lock is taken (an agent may be running
+    git in the same worktree), nothing is written to the object store, and a big untracked file
+    (data, a checkpoint) is not read, only its size and modification time are."""
+    digest = hashlib.sha256()
+    digest.update(git(cwd, "--no-optional-locks", "rev-parse", "HEAD", check=False).encode())
+    digest.update(git(cwd, "--no-optional-locks", "diff", "HEAD", "--no-ext-diff", "--no-color", "--no-textconv",
+                      check=False, strip=False).encode(errors="replace"))
+    others = git(cwd, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z",
+                 check=False, strip=False)
+    for path in sorted(p for p in others.split("\0") if p):
+        digest.update(b"\0" + path.encode(errors="replace"))
+        try:
+            st = os.stat(os.path.join(cwd, path))
+            if st.st_size <= SMALL_FILE:
+                with open(os.path.join(cwd, path), "rb") as f:
+                    digest.update(hashlib.sha256(f.read()).digest())
+            else:
+                digest.update(f"{st.st_size}:{st.st_mtime_ns}".encode())
+        except OSError:  # gone or unreadable since it was listed
+            digest.update(b"?")
+    return digest.hexdigest()
 
 
 def commit_submission(impl: str, owns, message: str, submission: str, base: str | None = None) -> tuple[str, list[str]]:

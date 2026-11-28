@@ -28,7 +28,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
-from freehands import prompts, scheduler  # noqa: E402
+from freehands import gitops, prompts, scheduler  # noqa: E402
 from freehands.adapters import base, fake  # noqa: E402
 from freehands.adapters.base import Family, Launch, Run, headless, run_once, wait_background  # noqa: E402
 from freehands.store import Store  # noqa: E402
@@ -111,7 +111,7 @@ def parse(code: int, events: list[dict], stderr: str, timed_out: bool) -> Run:
         run.tokens_out += e.get("tout", 0)
         run.tools.extend((name, ok) for name, ok in e.get("tools", []))
     if timed_out:
-        run.error = "timed out"
+        run.error = "cut off by FreeHands"
     elif code != 0:
         run.error = f"exit code {code}: {stderr[-300:]}"
     return run
@@ -209,7 +209,7 @@ class Case(unittest.TestCase):
     def launch(self, **kw) -> Launch:
         defaults = dict(cwd=self.dir, prompt="go", mcp_env={}, role="implementer", purpose="implement",
                         writable=True, on_spawn=self.groups.append, goal=self.goal, nudge=NUDGE, max_nudges=2,
-                        idle=0.5, background_wait=5, timeout=20)
+                        idle=0.5, stall=5, timeout=20)
         return Launch(**{**defaults, **kw})
 
     def resumer(self, *scripts: str, snapshot=None):
@@ -303,18 +303,19 @@ class WaitThenNudge(Case):
         run = self.headless(sh(script), self.resumer(script), max_nudges=1)
         self.assertEqual((run.nudges, len(self.resumes)), (1, 1))
 
-    def test_background_wait_exceeded_nudges_anyway_with_a_note_and_kills_it_at_the_end(self):
+    def test_background_work_with_no_sign_of_life_is_nudged_anyway_with_a_note_and_killed_at_the_end(self):
         first = sh(f"sleep 30 >/dev/null 2>&1 & echo $! > bg.pid; {SESSION}; sleep 1")
         started = time.time()
         resume = self.resumer(REACH, snapshot=lambda: {"bg_gone": is_gone(int(read(self.p("bg.pid"))))})
-        run = self.headless(first, resume, background_wait=1.5)
+        run = self.headless(first, resume, stall=1.5)
         bg = self.pid_file()
         self.assertEqual(len(self.resumes), 1)
         self.assertFalse(self.resumes[0]["bg_gone"], "nudged while it still ran")
         waited = self.resumes[0]["t"] - started
-        self.assertGreater(waited, 2.0, "it waited for background_wait first")
-        self.assertLess(waited, 6.0, "and no longer than about background_wait")
-        self.assertIn("background work still running after the wait; nudging anyway", run.error)
+        self.assertGreater(waited, 2.0, "it waited for `stall` with no sign of life first")
+        self.assertLess(waited, 6.0, "and no longer than about that")
+        self.assertIn("background work still running but stuck", run.error)
+        self.assertIn("nudging anyway", run.error)
         self.assertTrue(run.ok, run.error)
         self.assert_gone(bg)
 
@@ -437,7 +438,7 @@ class TimeoutsAndInterrupts(Case):
     def test_a_timeout_while_waiting_for_background_work(self):
         first = sh(f"sleep 30 >/dev/null 2>&1 & echo $! > bg.pid; {SESSION}; sleep 1")
         started = time.time()
-        run = self.headless(first, self.resumer(REACH), timeout=3, background_wait=30)
+        run = self.headless(first, self.resumer(REACH), timeout=3, stall=30)
         elapsed = time.time() - started
         self.assertGreater(elapsed, 2.5)
         self.assertLess(elapsed, 7)
@@ -455,7 +456,7 @@ class TimeoutsAndInterrupts(Case):
         timer.start()
         try:
             with self.assertRaises(expected):
-                self.headless(first, self.resumer(REACH), background_wait=30)
+                self.headless(first, self.resumer(REACH), stall=30)
         finally:
             timer.cancel()
             signal.signal(signum, old)
@@ -539,6 +540,215 @@ class Absorb(Case):
         run = self.headless(sh(SESSION), self.resumer("exit 3"), max_nudges=1)
         self.assertFalse(run.ok)
         self.assertIn("exit code 3", run.error)
+
+
+# --- stuck, not slow ---------------------------------------------------------------------------------
+
+def busy(seconds: float, then: str = "") -> str:
+    """An sh command running a child that burns CPU for `seconds`, prints nothing, then runs `then` (Python)."""
+    code = f"import time\nend = time.time() + {seconds}\nwhile time.time() < end: pass\n{then}"
+    return f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
+
+
+class StuckNotSlow(Case):
+    def test_no_hard_limit_by_default(self):
+        launch = Launch(cwd=self.dir, prompt="go", mcp_env={}, role="implementer", purpose="implement", writable=True)
+        self.assertEqual(launch.timeout, 0)
+        self.assertEqual(launch.deadline(100.0), float("inf"))
+        self.assertEqual(launch.stall, base.DEFAULT_STALL_S)
+        self.assertEqual(self.launch(timeout=5).deadline(100.0), 105.0)
+
+    def test_a_silent_idle_turn_is_stopped_as_stuck_and_everything_killed(self):
+        first = sh(f"echo $$ > h.pid; sleep 30 >/dev/null 2>&1 & echo $! > bg.pid; {SESSION}; sleep 30")
+        started = time.time()
+        run = self.headless(first, self.resumer(REACH), stall=1.5, timeout=0)
+        self.assertLess(time.time() - started, 6)
+        self.assertFalse(run.ok)
+        self.assertIn("stuck", run.error)
+        self.assertNotIn("timed out", run.error)
+        self.assertEqual(self.resumes, [], "a stuck turn is not resumed")
+        self.assert_gone(self.pid_file("h.pid"), self.pid_file())
+
+    def test_a_turn_that_keeps_printing_runs_well_past_stall(self):
+        first = sh(f"{SESSION}; for i in 1 2 3 4 5 6 7 8; do echo .; sleep 0.5; done; {REACH}")
+        started = time.time()
+        run = self.headless(first, self.resumer(REACH), stall=1.5, timeout=0)
+        self.assertGreater(time.time() - started, 3.5)
+        self.assertTrue(run.ok, run.error)
+        self.assertEqual(run.text, "done")
+        self.assertEqual(self.resumes, [])
+
+    def test_a_silent_turn_busy_on_cpu_runs_well_past_stall(self):
+        first = sh(f"{SESSION}; {busy(6)}; {REACH}")
+        started = time.time()
+        run = self.headless(first, self.resumer(REACH), stall=3, timeout=0)
+        self.assertGreater(time.time() - started, 5.5)
+        self.assertTrue(run.ok, run.error)
+        self.assertNotIn("stuck", run.error)
+
+    def test_background_work_busy_on_cpu_is_waited_for_past_stall(self):
+        job = busy(6, "open('busy.done', 'w').close()")
+        first = sh(f"{job} >/dev/null 2>&1 & echo $! > bg.pid; {SESSION}")
+        resume = self.resumer(REACH, snapshot=lambda: {"done": os.path.exists(self.p("busy.done"))})
+        run = self.headless(first, resume, stall=3, timeout=0)
+        self.assertTrue(run.ok, run.error)
+        self.assertEqual(len(self.resumes), 1)
+        self.assertTrue(self.resumes[0]["done"], "nudged only after the busy job finished")
+        self.assertNotIn("nudging anyway", run.error)
+        self.assert_gone(self.pid_file())
+
+    def test_a_hard_timeout_still_applies_when_set(self):
+        first = sh(f"{SESSION}; for i in $(seq 1 60); do echo .; sleep 0.2; done")
+        started = time.time()
+        run = self.headless(first, self.resumer(REACH), stall=30, timeout=2)
+        self.assertLess(time.time() - started, 6)
+        self.assertFalse(run.ok)
+        self.assertIn("timed out after 2s", run.error)
+
+    def test_cpu_time_as_ps_writes_it(self):
+        self.assertEqual(base.cpu_seconds("0:00.46"), 0.46)
+        self.assertAlmostEqual(base.cpu_seconds("135:32.77"), 8132.77)  # macOS: minutes past 60
+        self.assertEqual(base.cpu_seconds("01:02:03"), 3723)  # Linux
+        self.assertEqual(base.cpu_seconds("2-01:00:00"), 2 * 86400 + 3600)
+
+    def test_cpu_ticks_too_small_to_count_never_add_up_across_signs_of_life(self):
+        pulse = base.Pulse(stall=10)
+        family = Family(os.getpid())
+        pulse.watch(family)
+        pulse.stalled()  # the first look takes the baseline
+        family.cpu[-1] = 0.0  # a stand-in member that idles: 1.5 s of CPU, then 1.5 s more
+        for tick in (1.5, 3.0):
+            pulse.beat()  # output came meanwhile: CPU counts from here
+            time.sleep(0.01)
+            pulse.stalled()
+            before = pulse.last
+            family.cpu[-1] = tick
+            time.sleep(0.01)
+            pulse.stalled()
+            self.assertEqual(pulse.last, before, f"{tick} s in all, 1.5 s since the last sign: not a sign")
+        family.cpu[-1] = 3.0 + base.CPU_STEP
+        pulse.stalled()
+        self.assertGreater(pulse.last, before, "CPU_STEP since the last sign of life is one")
+
+
+# --- alive, not progressing --------------------------------------------------------------------------
+
+def chatter(seconds: float, every: float = 0.1, then: str = "", each: str = "") -> str:
+    """An sh command that prints a line every `every` seconds for about `seconds`, running `each` per line."""
+    n = max(1, int(seconds / every))
+    return f"i=0; while [ $i -lt {n} ]; do i=$((i+1)); echo .; {each or ':'}; sleep {every}; done; {then or ':'}"
+
+
+class Spinning(Case):
+    def state(self) -> str:
+        try:
+            return read(self.p("state"))
+        except FileNotFoundError:
+            return ""
+
+    def test_talk_with_no_progress_is_stopped_as_spinning(self):
+        started = time.time()
+        run = self.headless(sh(f"{SESSION}; {chatter(30)}"), self.resumer(REACH), stall=30, timeout=0,
+                            progress=lambda: "the same", churn=2)
+        self.assertLess(time.time() - started, 8)
+        self.assertFalse(run.ok)
+        self.assertIn("spinning", run.error)
+        self.assertNotIn("stuck", run.error)
+        self.assertEqual(self.resumes, [], "a spinning turn is not resumed")
+
+    def test_talk_that_keeps_making_new_progress_runs_well_past_churn(self):
+        first = sh(f"{SESSION}; {chatter(4, each='echo $i > state', then=REACH)}")
+        started = time.time()
+        run = self.headless(first, self.resumer(REACH), stall=30, timeout=0, progress=self.state, churn=1.5)
+        self.assertGreater(time.time() - started, 3.5)
+        self.assertTrue(run.ok, run.error)
+        self.assertEqual(run.text, "done")
+
+    def test_undoing_and_redoing_the_same_edit_is_not_progress(self):
+        first = sh(f"{SESSION}; {chatter(30, each='echo $((i % 2)) > state')}")
+        started = time.time()
+        run = self.headless(first, self.resumer(REACH), stall=30, timeout=0, progress=self.state, churn=2)
+        self.assertLess(time.time() - started, 8)
+        self.assertIn("spinning", run.error)
+
+    def test_a_long_silent_step_is_never_spinning(self):
+        first = sh(f"{SESSION}; {busy(5)}; {REACH}")
+        run = self.headless(first, self.resumer(REACH), stall=3, timeout=0, progress=lambda: "the same", churn=1)
+        self.assertTrue(run.ok, run.error)
+        self.assertNotIn("spinning", run.error)
+
+    def test_progress_that_cannot_be_read_holds_nothing_against_the_session(self):
+        def broken():
+            raise RuntimeError("database is locked")
+        run = self.headless(sh(f"{SESSION}; {chatter(3, then=REACH)}"), self.resumer(REACH), stall=30, timeout=0,
+                            progress=broken, churn=1)
+        self.assertTrue(run.ok, run.error)
+
+    def test_off_without_progress_or_with_churn_zero(self):
+        for kw in ({"progress": None, "churn": 1}, {"progress": lambda: "the same", "churn": 0}):
+            run = self.headless(sh(f"{SESSION}; {chatter(2.5, then=REACH)}"), self.resumer(REACH), stall=30,
+                                timeout=0, **kw)
+            self.assertTrue(run.ok, (kw, run.error))
+
+
+class TreeState(Case):
+    def setUp(self):
+        super().setUp()
+        self.repo = os.path.join(self.dir, "repo")
+        gitops.init_repo(self.repo)
+        with open(os.path.join(self.repo, "a.py"), "w") as f:
+            f.write("a = 1\n")
+        with open(os.path.join(self.repo, ".gitignore"), "w") as f:
+            f.write("ignored/\n")
+        gitops.git(self.repo, "add", "-A")
+        gitops.git(self.repo, *gitops.NO_HOOKS, "commit", "-qm", "start")
+
+    def write(self, path: str, body) -> None:
+        full = os.path.join(self.repo, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb" if isinstance(body, bytes) else "w") as f:
+            f.write(body)
+
+    def test_an_edit_changes_it_and_undoing_the_edit_brings_it_back(self):
+        start = gitops.tree_state(self.repo)
+        self.write("a.py", "a = 2\n")
+        edited = gitops.tree_state(self.repo)
+        self.assertNotEqual(edited, start)
+        self.write("a.py", "a = 1\n")
+        self.assertEqual(gitops.tree_state(self.repo), start)
+
+    def test_new_untracked_files_count_and_ignored_ones_do_not(self):
+        start = gitops.tree_state(self.repo)
+        self.write("ignored/log.txt", "noise")
+        self.assertEqual(gitops.tree_state(self.repo), start)
+        self.write("b.py", "b = 1\n")
+        with_b = gitops.tree_state(self.repo)
+        self.assertNotEqual(with_b, start)
+        self.write("b.py", "b = 2\n")
+        self.assertNotEqual(gitops.tree_state(self.repo), with_b, "a small untracked file counts by content")
+
+    def test_a_big_untracked_file_is_not_read_but_its_growth_counts(self):
+        self.write("big.bin", b"x" * (gitops.SMALL_FILE + 1))
+        one = gitops.tree_state(self.repo)
+        self.write("big.bin", b"x" * (gitops.SMALL_FILE + 2))
+        self.assertNotEqual(gitops.tree_state(self.repo), one)
+
+    def test_a_commit_counts(self):
+        start = gitops.tree_state(self.repo)
+        self.write("a.py", "a = 3\n")
+        gitops.git(self.repo, *gitops.NO_HOOKS, "commit", "-qam", "agent commit")
+        self.assertNotEqual(gitops.tree_state(self.repo), start)
+
+    def test_read_only_even_while_an_agent_holds_the_index_lock(self):
+        lock = os.path.join(self.repo, ".git", "index.lock")
+        with open(lock, "w") as f:
+            f.write("held")
+        self.write("a.py", "a = 4\n")
+        before = os.listdir(os.path.join(self.repo, ".git", "objects"))
+        gitops.tree_state(self.repo)
+        with open(lock) as f:
+            self.assertEqual(f.read(), "held", "the lock was left alone")
+        self.assertEqual(os.listdir(os.path.join(self.repo, ".git", "objects")), before, "nothing was written")
 
 
 # --- the pieces on their own ------------------------------------------------------------------------
@@ -674,7 +884,7 @@ class FakeEndToEnd(Case):
         launch = self.launch(role="planner", purpose="plan", writable=False, nudge=prompts.CONTINUE,
                              goal=self.sched.goal(self.rid, None, "plan"),
                              mcp_env={"FREEHANDS_DB": self.paths.db, "FREEHANDS_TOKEN": self.token},
-                             timeout=40, background_wait=10, **kw)
+                             timeout=40, stall=10, **kw)
         return fake.run(launch, f"{MODULE}:{scenario}")
 
     def log(self) -> list[dict]:
