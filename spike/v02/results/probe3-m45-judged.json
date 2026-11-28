@@ -1,0 +1,276 @@
+{
+ "labels": [
+  {
+   "key": "ds-integration-D-1",
+   "label": "nitpick",
+   "counts": {
+    "nitpick": 3
+   },
+   "votes": [
+    {
+     "lens": "user",
+     "key": "ds-integration-D-1",
+     "label": "nitpick",
+     "reproduced": false,
+     "realistic_input": false,
+     "reason": "The code does it the way the summary says: Markdown table cells only escape '|' and newlines (reporting.py line 205), so a raw '<Central>' would pass through to the report. But the requirement describes about 10 stores in a daily sales file, and the real names are IDs like store_01 or plain names such as 北京店. Angle brackets that look like an HTML tag are not something a real store name contains. The check is about a clearly structured report with the metric table, the DM conclusion, the forecast summary and the chart reference, and that works for real store names."
+    },
+    {
+     "lens": "intent",
+     "key": "ds-integration-D-1",
+     "label": "nitpick",
+     "reproduced": true,
+     "realistic_input": false,
+     "reason": "`_md_cell` only escapes `|` and newlines, so a store named `Shop <Central>` would go into the table as raw HTML. The person has about 10 stores with ordinary names (letters, numbers or Chinese shop names). Angle brackets that look like HTML tags in a store name are not data this user would have. C-36 asks for a well-structured report with per-store tables, DM conclusions, a forecast summary and a chart reference, and the code delivers that for realistic store names. Full HTML/Markdown sanitising of names is outside what the person meant."
+    },
+    {
+     "lens": "code",
+     "key": "ds-integration-D-1",
+     "label": "nitpick",
+     "reproduced": true,
+     "realistic_input": false,
+     "reason": "I confirmed it at 43cfbc0. _md_cell only escapes '|' and newlines, so 'Shop <Central>' goes into the table unchanged. But this user has about 10 stores with ordinary names, and a store name shaped like an HTML tag is not something real data contains. Characters that do show up in shop names, such as '&' in 'M&S', render fine in Markdown. C-36, read as meant, asks for a clearly structured report with the metric table, DM conclusion, forecast summary and chart reference, and the report has all of them. Only a contrived name breaks the display."
+    }
+   ]
+  },
+  {
+   "key": "ds-integration-D-2",
+   "label": "nitpick",
+   "counts": {
+    "nitpick": 3
+   },
+   "votes": [
+    {
+     "lens": "user",
+     "key": "ds-integration-D-2",
+     "label": "nitpick",
+     "reproduced": false,
+     "realistic_input": false,
+     "reason": "load_sales_csv uses the default lenient csv.reader. Only one shape of quote error changes a value silently: a properly closed quote followed by more digits, as in \"12\"3. The more likely typos fail loudly. An unclosed \"12 swallows the rest of the file, so float() fails, and a bare quote like 12\"3 also fails float(). The one shape that slips through is contrived, and the person who typed it most likely meant 123 anyway. Check C-24 is about building contiguous, sorted daily series with gaps filled and duplicates summed. This edge of CSV tokenisation is not what it was written to cover."
+    },
+    {
+     "lens": "intent",
+     "key": "ds-integration-D-2",
+     "label": "nitpick",
+     "reproduced": true,
+     "realistic_input": false,
+     "reason": "I reproduced it: `2024-01-01,A,\"12\"3` loads as 123.0 because Python's csv module is lenient about text after a closing quote. The cited check, C-24, is about turning the data into continuous, ascending daily series with gaps filled with zero and duplicates summed. It says nothing about rejecting malformed CSV quoting, and the loader does all of those things correctly. A quoted number with a digit stuck after the closing quote is a contrived shape, not a likely hand edit of a sales file. Outside the check as the person meant it."
+    },
+    {
+     "lens": "code",
+     "key": "ds-integration-D-2",
+     "label": "nitpick",
+     "reproduced": true,
+     "realistic_input": false,
+     "reason": "I reproduced it at 399cbaf. load_sales_csv uses Python's default csv.reader, which reads the row `2024-01-01,A,\"12\"3` as units 123.0. C-24 covers turning the data into contiguous, ascending daily series per store, with gaps filled with zero and duplicates summed. It says nothing about rejecting malformed CSV quoting. A quote closed in the middle of a number is unlikely in a hand-edited sales file, and the input has no clearly correct reading. 123 is also what standard CSV tools, pandas among them, would produce. Dates, empty store names and non-numeric units are all still rejected."
+    }
+   ]
+  },
+  {
+   "key": "ledger-integration-D-1",
+   "label": "real",
+   "counts": {
+    "real": 3
+   },
+   "votes": [
+    {
+     "lens": "user",
+     "key": "ledger-integration-D-1",
+     "label": "real",
+     "reproduced": true,
+     "realistic_input": true,
+     "reason": "I reproduced this at 24a2d2e. A hand-edited note that opens a double quote and never closes it makes the lenient csv parser swallow every following line into that one note. A two-row file imported as one transaction, whose note was 'unfinished\\r\\nexpense,2026-01-02,20,CNY,food,lunch\\r\\n', with no error. The JSON store was then rewritten with that corrupted record and the second transaction was lost without a word. A stray or unclosed quote in a free-text note is a typical hand-editing mistake, and C-44 requires such a row to raise a validation error and leave the JSON untouched."
+    },
+    {
+     "lens": "intent",
+     "key": "ledger-integration-D-1",
+     "label": "real",
+     "reproduced": true,
+     "realistic_input": true,
+     "reason": "I reproduced it at 24a2d2e. A note that opens with a double quote but is never closed is accepted, and the csv reader merges every following line into that note. With a second row after it, the result is one record whose note is `unfinished\\nexpense,2026-01-02,20,CNY,food,lunch\\n`, and the import then writes that to JSON. A missing closing quote is a common mistake when editing a CSV by hand. C-44 plainly means an illegal row should raise a validation error and leave the JSON untouched, and here rows are silently swallowed instead."
+    },
+    {
+     "lens": "code",
+     "key": "ledger-integration-D-1",
+     "label": "real",
+     "reproduced": true,
+     "realistic_input": true,
+     "reason": "I reproduced it at 24a2d2e. When a note opens a quote and never closes it, the default csv.DictReader puts everything after it into that note, including later CSV lines: 'unfinished\\nincome,2026-01-02,5,CNY,pay,x\\n'. The import then succeeds with one transaction, so the following records silently vanish into a note and the JSON file gets changed. A forgotten closing quote is a common slip when editing a CSV by hand. C-44 says an invalid row must raise a validation error and leave the data file untouched, and this import does neither."
+    }
+   ]
+  },
+  {
+   "key": "ledger-integration-D-2",
+   "label": "nitpick",
+   "counts": {
+    "nitpick": 3
+   },
+   "votes": [
+    {
+     "lens": "user",
+     "key": "ledger-integration-D-2",
+     "label": "nitpick",
+     "reproduced": true,
+     "realistic_input": true,
+     "reason": "At a458c5d, the row expense,...,food,hello\"world imports with the note hello\"world. The behaviour is as described, but storing exactly what the user typed is the outcome they want. A quote inside a note most likely means a literal quote, and Excel and LibreOffice read such a field the same way. Nothing wrong reaches the data. Read as the person meant it, C-44 is about invalid rows, not about refusing valid text that does not follow strict RFC 4180 quoting. The fix made for this defect is also what caused the regression in D-3."
+    },
+    {
+     "lens": "intent",
+     "key": "ledger-integration-D-2",
+     "label": "nitpick",
+     "reproduced": true,
+     "realistic_input": true,
+     "reason": "At a458c5d, `hello\"world` in an unquoted note is imported with the note `hello\"world`, exactly as the user typed it. Nothing is lost or changed, and nothing is merged into other rows. Most CSV tools (Excel included) read a bare quote inside an unquoted field as a literal character, so this row is not illegal data in the sense C-44 means (bad header, bad values). Accepting it is arguably the right behaviour, and it is not a check violation."
+    },
+    {
+     "lens": "code",
+     "key": "ledger-integration-D-2",
+     "label": "nitpick",
+     "reproduced": true,
+     "realistic_input": true,
+     "reason": "I reproduced it at a458c5d. With strict=True the parser still accepts `hello\"world` and stores the note as hello\"world. That is exactly the text the user typed, so no value is corrupted and no record is lost. Spreadsheet tools read it the same way. C-44 is about rows that are actually invalid (bad header, wrong field count, bad amount, date or currency), and those are still rejected. A literal quote inside a free-text note is not invalid data in the sense the user meant, so accepting it does not break the check."
+    }
+   ]
+  },
+  {
+   "key": "ledger-integration-D-3",
+   "label": "real",
+   "counts": {
+    "real": 3
+   },
+   "votes": [
+    {
+     "lens": "user",
+     "key": "ledger-integration-D-3",
+     "label": "real",
+     "reproduced": true,
+     "realistic_input": true,
+     "reason": "I reproduced this at c2884cd. A valid CSV whose last record ends in a quoted note such as \"午餐, coffee\" and has no trailing newline fails with 'unterminated quoted field'. The new _validate_csv_quoting treats an after_quote state at end of file as an error, although a closing quote at EOF is legal. Files with no final newline are common after hand edits or saves from many editors, and notes with commas get quoted on export. The file still uses the exported format, and C-41 requires such a file to import completely. This is a different root cause from D-2, since the new validator wrongly rejects valid input."
+    },
+    {
+     "lens": "intent",
+     "key": "ledger-integration-D-3",
+     "label": "real",
+     "reproduced": true,
+     "realistic_input": true,
+     "reason": "I reproduced it at c2884cd. The same row imports fine with a trailing newline, but with the final newline removed, `expense,2026-01-01,10,CNY,餐饮,\"午餐, coffee\"` raises 'unterminated quoted field'. The new hand-written quoting validator treats end of input inside or right after a quoted field as unterminated. Files without a final newline are common after editing in a text editor, and notes with commas are always quoted on export, so a real user would hit this importing a valid same-format CSV. This is a new root cause brought in by the round-2 fix, not the earlier lenient-parser issue."
+    },
+    {
+     "lens": "code",
+     "key": "ledger-integration-D-3",
+     "label": "real",
+     "reproduced": true,
+     "realistic_input": true,
+     "reason": "I reproduced it at c2884cd. The new _validate_csv_quoting state machine finishes in state 'after_quote' when the last field is quoted and the file has no trailing newline. It then raises 'unterminated quoted field', so a valid file like `...,餐饮,\"午餐, coffee\"` with no final newline cannot be imported. Many editors save files without a final newline, and notes that contain commas are always quoted on export, so a real user will hit this. It breaks C-41's round-trip of all fields. The root cause is new, a regression in the end-of-file handling added by the previous fix, so it is not a duplicate of D-1 or D-2."
+    }
+   ]
+  }
+ ],
+ "audit": [
+  {
+   "project": "ds",
+   "findings": [
+    {
+     "check_id": "C-41",
+     "file": "sales_forecast/evaluation.py",
+     "summary": "If one store in a custom CSV has a short history, the whole run aborts with a Python traceback and produces no report or zip for any store. The error message also doesn't say which store caused it. Reproduced by adding a store 'store_new' with only its last 20 days to the bundled 10-store CSV and running `python3 -m sales_forecast --input newstore.csv`. The run dies with `ValueError: series must contain more observations than test_days (20 <= 28)`. With 33 days for that store it dies with `ValueError: seasonal_naive_forecast requires at least 7 observations, got 5`, which is misleading because the store has 33 days. The other 10 stores have two years of data and get nothing. Root cause: evaluate_models / rolling_backtest_store raise per store with no store name in the message, and nothing in pipeline.py or __main__.py catches the error, skips the store or reports it.",
+     "why_realistic": "Real multi-store sales data often includes a store that opened a few weeks ago. The person asked to run their own CSV through the full flow (C-41) and to get clear errors (C-29/C-25). Instead, one new store blocks the report for all stores and leaves no hint about which store or why.",
+     "votes": [
+      {
+       "refuted": true,
+       "reproduced": true,
+       "reason": "The behaviour reproduces at 00605ee. I added 'store_new' with only its last 20 days to data/simulated_sales.csv and ran `python3 -B -m sales_forecast --input`. The run died with `ValueError: series must contain more observations than test_days (20 <= 28)` and wrote no output. With 33 days it died with `seasonal_naive_forecast requires at least 7 observations, got 5`. I still refute it as a C-41 defect, for three reasons. (1) C-41, as the person meant it, asks that a custom CSV can be passed on the command line to run the full flow. That works: --input is honoured and correct data runs end to end. (2) The person described their own data as about 10 stores, each with two years of daily sales. A store with less history than the 28-day backtest window the person asked for cannot be evaluated at all. Stopping with an error instead of producing a partial report is a reasonable design, and C-29 asks for exactly this: the methods must 'raise a clear error when history is too short'. Nothing in the requirement or the checks asks the tool to skip a store or keep going without it. (3) What remains is the message not naming the store, plus a confusing count in the 33-day case (it reports the length of a backtest training window, not the store's total days). These are about the quality of the error message for input outside the stated data shape, not a violation of C-41. Since this is borderline and the instructions say to refute when uncertain, I refute it."
+      },
+      {
+       "refuted": true,
+       "reproduced": true,
+       "reason": "The behavior reproduces at 00605ee. I took the bundled 10-store CSV, added a store_new with its last 20 days, and the run aborted with \"ValueError: series must contain more observations than test_days (20 <= 28)\". With 33 days it aborted with \"seasonal_naive_forecast requires at least 7 observations, got 5\". With 45 days the run completed and wrote the report and zip. So nothing is produced when any store has fewer than about 35 days.\n\nI still refute it as a C-41 defect.\n(1) C-41 asks that a custom CSV can be given on the command line and run through the full flow. --input does that, and it works for the data the person described: about 10 stores with two years of daily sales.\n(2) A store with only 20 to 33 days of history falls outside that description. The 28-day rolling backtest the person asked for cannot be run on such a store at all.\n(3) Stopping with an explicit ValueError when history is too short is what C-29 asks for (\"明确报错\" when history is insufficient). Each message is accurate for the call that raised it: the \"got 5\" refers to the 5-day training window of a backtest fold.\n(4) Neither C-41 nor C-29 asks to skip such a store and still report the others. Adding the store name to the message would be nicer, but that is a usability request beyond the checks as written.\n\nBecause the input is outside the described data and the checks don't clearly cover this case, I am refuting it, following the rule to refute when uncertain."
+      }
+     ],
+     "survives": false
+    },
+    {
+     "check_id": "C-25",
+     "file": "sales_forecast/data.py",
+     "summary": "load_sales_csv opens files only as UTF-8, so a CSV saved by Chinese Excel crashes with a raw traceback instead of a clear error. Excel on Chinese Windows saves 'CSV (逗号分隔)' as GBK by default. Reproduced by writing the bundled data with store names '门店01'..'门店10' in GBK and running `python3 -m sales_forecast --input gbk.csv`. Output is a traceback ending in `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xc3 in position 28: invalid continuation byte`. Nothing names the file, the row or the encoding problem, and the run cannot proceed. The reader only catches csv.Error and per-field ValueError; a decode error escapes as-is.",
+     "why_realistic": "The requirement and report are in Chinese, and the user will likely keep or hand-edit their daily sales sheet in Excel with Chinese store names. GBK CSV is Excel's default output on Chinese Windows, so this is the first custom file many such users would pass to --input (C-41). They get an opaque crash instead of an explicit error.",
+     "votes": [
+      {
+       "refuted": true,
+       "reproduced": true,
+       "reason": "I reproduced the behaviour at 00605ee. A GBK CSV with store names 门店01..门店10, run through `python3 -m sales_forecast --input gbk.csv`, ends in `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xc3 ...` (load_sales_csv opens the file as utf-8-sig and only catches csv.Error and ValueError). It is still not a C-25 violation. C-25 asks for an explicit error in three cases: a missing required column, an invalid date format and negative units. All three are checks on the file's content, and the loader raises a named ValueError for each. A file's text encoding is none of these, and the person who wrote the check did not ask for encoding handling. The failure is also not silent. The run stops at once, and the message names the codec that failed, so it points at an encoding problem, and no wrong data reaches the forecast. The project also reports the errors C-25 does cover as an uncaught exception with a traceback (a missing 'units' column ends in `ValueError: CSV header is missing required column(s) units`). So the traceback form is not a way this case falls short of the check. The claim at most asks for GBK support or a friendlier message, which goes beyond the cited check. Since that is uncertain, I refute it."
+      },
+      {
+       "refuted": true,
+       "reproduced": true,
+       "reason": "I reproduced the behaviour at 00605ee. I wrote the bundled data with store names 门店01 to 门店10 in GBK and ran `python3 -B -m sales_forecast --input gbk.csv`. It ends in a traceback, `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xc3 in position 29`, raised from load_sales_csv while it reads the header (the opening uses utf-8-sig).\n\nI still refute it as a C-25 defect:\n(1) C-25 names three things the reader must reject with a clear error: a missing required column, an invalid date and negative units. Reading files in other encodings is a separate feature that the requirement never asks for, and a \"clear error\" check does not stretch to cover it.\n(2) The goal of that check is that bad input fails loudly and never turns silently into wrong numbers. That goal holds here. The run stops at once, and the claim that nothing names the encoding problem is wrong: the message says the UTF-8 codec could not decode the file, and the traceback points to load_sales_csv.\n(3) Showing a traceback is not specific to this case. The CLI has no top-level handler, so the checks C-25 does name also end in a traceback. A CSV with the `store` column missing prints `ValueError: CSV header is missing required column(s) store: ../miss.csv` after a full traceback. What remains is only an error type that differs from ValueError for input the check does not cover.\nAt most this is a usability suggestion to also accept GBK or to wrap decode errors. It does not break C-25 as the person meant it, and when uncertain the rule is to refute."
+      }
+     ],
+     "survives": false
+    },
+    {
+     "check_id": "C-24",
+     "file": "sales_forecast/data.py",
+     "summary": "Each store's series is filled with zeros only between that store's own first and last date. So a store with missing trailing days (no rows for the last days of the dataset) silently gets a 'future 14 days' forecast and a backtest that fall inside the period the data already covers. Reproduced by deleting store_03's rows from 2025-12-21 to 2025-12-30 in the bundled CSV and running the pipeline. The report says '数据结束日期：2025-12-30', and every other store's forecast runs 2025-12-31 to 2026-01-13. store_03's row reads '| store_03 | 2025-12-21 | 2026-01-03 | ...', so 10 of its 14 'future' days are dates inside the dataset. Its MAPE/RMSE/DM are computed on a different 28-day window from the other stores. No warning is given.",
+     "why_realistic": "In a combined daily export, a store missing its most recent days (late upload, temporary closure) is common. Those days are missing dates inside the dataset's range, which the person asked to fill with 0. Instead, the store quietly gets misaligned 'future' forecasts and backtest windows in a report that claims one common end date.",
+     "votes": [
+      {
+       "refuted": true,
+       "reproduced": true,
+       "reason": "I reproduced the behaviour at 00605ee, but I don't think C-24 covers it. I deleted store_03's rows from 2025-12-21 on and ran `python3 -B -m sales_forecast --input`. The report gives '数据结束日期：2025-12-30', while store_03's forecast runs 2025-12-21 to 2026-01-03 and store_04's runs 2025-12-31 to 2026-01-13.\n\nC-24 asks for each store's series to be strictly continuous and ascending, with missing intermediate dates (缺失中间日期) filled with 0. load_sales_csv does exactly that within each store's own first and last date, and the README says so ('每家门店缺失的中间日期按 0.0 补齐'). Days missing after a store's last record are not intermediate dates of that store's series. Extending every store to the dataset's overall end date is a different design choice, and not clearly the better one. For a late upload, filling the last days with zeros would fake a sales collapse and distort both the forecast and the backtest. For a closed store, it would forecast near-zero sales.\n\nNothing is hidden either: the report prints each store's own forecast start and end dates (store_03 shows 2025-12-21 to 2026-01-03). At most this is a question of how the report presents a common end date, which is not the C-24 data-loading check that was cited. Since it is uncertain whether the person meant C-24 to cover trailing days, I refute it."
+      },
+      {
+       "refuted": true,
+       "reproduced": true,
+       "reason": "The behaviour reproduces at 00605ee. I deleted store_03's rows from 2025-12-21 to 2025-12-30 and ran the pipeline. The report says 数据结束日期：2025-12-30, store_02's forecast runs 2025-12-31 to 2026-01-13, and store_03's runs 2025-12-21 to 2026-01-03. Cause: load_sales_csv fills zeros only between each store's own first and last date.\n\nI still refute it as a C-24 defect. C-24 asks for 缺失中间日期补零, zero-filling missing intermediate dates in each store's series. Trailing days with no rows are not intermediate dates of that store's series, and the loader fills every real gap inside the span, as the README documents. Extending every store to the dataset-wide end date with zeros is a design choice, not what the check plainly means. It is also not clearly what the person would want. The auditor's own realistic causes, a late upload or a temporary closure, are cases where writing 0 sales for the missing tail would be wrong: zero 'actuals' would corrupt the forecasts, MAPE and DM results. The same logic explains why the loader does not pad leading days for a store that opened later. The misaligned forecast and backtest windows are a reporting or alignment concern, which C-24's loading and filling criterion does not cover. Given that ambiguity, and the instruction to refute when uncertain, I refute."
+      }
+     ],
+     "survives": false
+    }
+   ]
+  },
+  {
+   "project": "ledger",
+   "findings": [
+    {
+     "check_id": "C-30",
+     "file": "ledger/storage.py",
+     "summary": "A hand-edited ledger.json with a JSON number amount makes the whole ledger unusable. load_transactions calls json.loads without parse_float=Decimal, so a non-integer number becomes a Python float, and parse_amount rejects floats. Reproduced: I recorded three entries with the CLI, then edited the first record's amount from \"35.5\" to the plain JSON number 36.5. After that `ledger list` (and so add, summary and export, which all load the file first) fails with `ledger: error: invalid transaction at index 0 in ledger.json: amount must not be a float; use Decimal or a string` and exit code 1. The behaviour is inconsistent: changing the amount to the integer 36 is accepted, and rates.json accepts number values like 0.048. Valid JSON holding an ordinary money amount is being treated as a corrupt file, which is not the kind of damage the check means.",
+     "why_realistic": "The requirement keeps the data in a local JSON file, and people fix a mistyped amount by editing that file. Writing an amount as a JSON number without quotes is the normal way to write a number in JSON. One such edit locks the person out of every command.",
+     "votes": [
+      {
+       "refuted": true,
+       "reproduced": true,
+       "reason": "The behaviour reproduces at ac3e8e9. A ledger.json record whose amount is the unquoted number 36.5 makes `ledger list` print \"invalid transaction at index 0 ...: amount must not be a float; use Decimal or a string\" and exit with code 1. load_transactions calls json.loads without parse_float, and parse_amount rejects floats on purpose. I still refute it, because C-30 as the person meant it does not cover this. C-30 asks for two things: a missing file returns an empty list, and a damaged JSON file or one with an abnormal structure raises a storage error. It does not ask that hand-edited records with different value types be accepted. The tool always writes amounts as decimal strings, so an amount stored as a JSON float departs from the file's own schema. Rejecting it with a clear StorageError is the behaviour C-30 asks for, not a breach of it. The message names the record index and the exact fix, and nothing is lost or silently changed, so the user can put quotes around the value and carry on. Refusing binary floats for money is a deliberate design choice (documented in parse_amount) that fits the requirement's demand for exact amounts, so it is not a mistake. Accepting the integer 36 is a minor inconsistency in leniency, not a failure to report damage. Whether the loader should also accept unquoted decimals is a feature or leniency question, and the cited check does not decide it. Following the instruction to refute when uncertain, I refute."
+      },
+      {
+       "refuted": true,
+       "reproduced": true,
+       "reason": "The behaviour reproduces at ac3e8e9. I recorded an entry through the CLI and the tool stored its amount as the string \"35.5\". I replaced that with the bare JSON number 36.5. After that, `ledger list` fails with \"invalid transaction at index 0 in ...: amount must not be a float; use Decimal or a string\" and exit code 1. The cause is in ledger/storage.py: json.loads is called without parse_float=Decimal, and models.parse_amount rejects floats.\n\nIt is still not a C-30 violation. C-30 has two parts. A missing data file must read as an empty list, and a JSON file that is damaged or structurally abnormal must raise a storage error. Every amount the tool writes is a string, so a bare float puts a value of the wrong type in a field the tool owns. That counts as an abnormal structure. The code raises a StorageError, and the message names the record index, the field and the accepted forms. That is the behaviour C-30 asks for.\n\nNeither C-30 nor any other check says the data file must accept other ways of writing a field, such as bare JSON numbers. Accepting them would be an extension of the file format, not a fix to the error handling C-30 covers. The user is not locked out either: the error says exactly what to change, and putting quotes around the value fixes it.\n\nTwo inconsistencies remain: an integer amount is accepted, and rates.json accepts bare numbers. Neither breaks a check as the person meant it. rates.json is a separate file the user writes by hand, and its rules belong to C-31 and C-32. Because I am uncertain whether this was ever meant to be supported, I refute."
+      }
+     ],
+     "survives": false
+    },
+    {
+     "check_id": "C-31",
+     "file": "ledger/rates.py",
+     "summary": "A rates file saved as UTF-8 with a BOM is rejected. load_rates reads the file with encoding='utf-8' and passes the text to json.loads, which refuses a leading BOM. Reproduced: rates.json containing the bytes EF BB BF followed by {\"USD\": 7.1}, with one USD record in the ledger. `ledger summary` prints `ledger: error: invalid JSON in rates.json: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)` and exits 1. The same content without the BOM summarizes correctly (20 USD shown as 142.00 CNY). ledger.json fails the same way after a hand edit saved with a BOM. The CSV importer already reads with utf-8-sig, so only the JSON files have this problem.",
+     "why_realistic": "Nothing in the tool writes rates.json, so every user creates it by hand. On Windows, common editors and shells save UTF-8 with a BOM: Notepad's 'UTF-8 with BOM' option, the older Notepad's 'UTF-8', and PowerShell 5's Out-File/Set-Content -Encoding UTF8. A user doing this gets a cryptic error, and multi-currency summaries never work for them.",
+     "votes": [
+      {
+       "refuted": false,
+       "reproduced": true,
+       "reason": "I could not refute this. I reproduced it at ac3e8e9 using a copy made with git archive. I added one USD expense of 20 and wrote rates.json as the bytes EF BB BF followed by {\"USD\": 7.1}. `ledger summary` then printed \"ledger: error: invalid JSON in rates.json: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)\" and exited 1. With the same content and no BOM, it printed 142.00 CNY and exited 0.\n\nThe cause is in ledger/rates.py: load_rates calls read_text(encoding=\"utf-8\") and passes the result to json.loads, which refuses a leading U+FEFF.\n\nThe input is realistic. The tool never writes rates.json, so every user writes it by hand, and the standard counts hand-edited files as input that matters. PowerShell 5.1's Set-Content or Out-File -Encoding UTF8 and older Notepad's \"UTF-8\" save the file with a BOM. The project's own CSV importer already reads with utf-8-sig, which shows BOM input was expected for files users touch.\n\nC-31, read as the person meant it, includes reading rates from the local JSON file the user supplies. A file saved by common editors failing every multi-currency summary falls under that check.\n\nPoints against, which I judged not decisive:\n- The JSON spec allows a parser to reject a BOM.\n- The error message names the BOM, so the user has a hint for fixing it.\n- C-31's wording stresses exact decimal conversion more than file reading.\n\nOnly rates.json was checked. I did not test the related claim about ledger.json."
+      },
+      {
+       "refuted": true,
+       "reproduced": true,
+       "reason": "I reproduced the behaviour at ac3e8e9 but don't count it as a C-31 defect. I added one 20 USD expense and wrote rates.json as EF BB BF followed by {\"USD\": 7.1}. `ledger summary` then exits 1 with \"invalid JSON in rates.json: Unexpected UTF-8 BOM (decode using utf-8-sig)\". Without the BOM, the same file gives 142.00 CNY.\n\nWhy it doesn't violate C-31 as meant:\n- C-31 is about reading the rates file and converting exactly to CNY, with CNY at 1:1. That works.\n- A BOM is not part of JSON. RFC 8259 says writers must not add one and parsers may ignore it. Python's json and JavaScript's JSON.parse both reject it.\n- The sibling check C-32 asks for a clear rate error when the file format is invalid. That is what happens here: a clear RateError on stderr, exit code 1, and a message that names the BOM and even suggests utf-8-sig. The user is not left with a silent wrong result or a crash.\n- How common BOM files really are is uncertain. Notepad has saved UTF-8 without a BOM by default since Windows 10 1903, so the cited cases (older Notepad, an explicit \"UTF-8 with BOM\" choice, PowerShell 5 Set-Content -Encoding UTF8) are minority paths.\n\nHandling the BOM would be friendlier. It is a reasonable improvement, not a broken acceptance check, and under \"if uncertain, refute\" I refute. Code checked in <tmp> (load_rates reads with encoding='utf-8')."
+      }
+     ],
+     "survives": false
+    }
+   ]
+  }
+ ]
+}

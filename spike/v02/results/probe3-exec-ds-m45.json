@@ -1,0 +1,349 @@
+{
+  "key": "ds",
+  "developed": true,
+  "dev_wall_seconds": 746,
+  "total_wall_seconds": 1147,
+  "states": {
+    "foundation": "merged",
+    "models": "merged",
+    "evaluation": "merged",
+    "reporting": "merged",
+    "pipeline": "merged"
+  },
+  "integration": {
+    "accepted": true,
+    "rounds": 2,
+    "defects": [
+      {
+        "id": "D-1",
+        "status": "closed",
+        "file": "sales_forecast/reporting.py",
+        "summary": "Markdown 表格中的门店名仅转义竖线，未转义 HTML 标签等 Markdown 特殊字符；例如自定义 CSV 的门店名 `Shop <Central>` 会原样写入报告，Markdown 渲染时 `<Central>` 被当作 HTML 标签而不显示，导致指标表和预测汇总无法正确展示门店名称。"
+      },
+      {
+        "id": "D-2",
+        "status": "closed",
+        "file": "sales_forecast/data.py",
+        "summary": "CSV 读取器宽松接受格式错误的引号并静默改变销量：例如数据行 `2024-01-01,A,\"12\"3` 被解析为 123.0，而不是报错，导致手工编辑文件中的错误销量进入日度序列和后续预测。"
+      }
+    ],
+    "checks": 21,
+    "files": 17
+  },
+  "final_code": {
+    "files": 18,
+    "lines": 11880
+  },
+  "final_tests_rc": 0,
+  "final_tests_tail": "----------------------------------------------------------------------\nRan 77 tests in 0.292s\n\nOK\n",
+  "sessions": [
+    {
+      "label": "dev-foundation",
+      "harness": "dsh",
+      "purpose": "implement",
+      "ok": true,
+      "seconds": 165.2,
+      "start_offset": 1795868545.502223,
+      "tokens_in": 552839,
+      "tokens_cached": 539648,
+      "tokens_out": 22292,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "get_task",
+        "submit_change"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "Implemented and submitted T-1.\n\n**Deliverables**\n- `pyproject.toml` — minimal project metadata, no dependencies.\n- `sales_forecast/__init__.py` — docstring and `__version__` only.\n- `sales_forecast/types.py` — all required constants, frozen dataclasses and `Forecaster` protocol exactly per spec.\n- `",
+      "scope": "development",
+      "code_at_start": {
+        "files": 1,
+        "lines": 2
+      }
+    },
+    {
+      "label": "foundation-review0",
+      "harness": "codex",
+      "purpose": "review",
+      "ok": true,
+      "seconds": 44.6,
+      "start_offset": 1795868710.829171,
+      "tokens_in": 232950,
+      "tokens_cached": 208384,
+      "tokens_out": 1066,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "finish_review"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "审核通过。15 项单元测试全部通过；额外检查了重复记录、缺失日期、空文件、缺失值、引号以及较长的中文门店名，未发现违反验收条件的问题。",
+      "scope": "review_first",
+      "code_at_start": {
+        "files": 8,
+        "lines": 7924
+      }
+    },
+    {
+      "label": "dev-models",
+      "harness": "dsh",
+      "purpose": "implement",
+      "ok": true,
+      "seconds": 72.8,
+      "start_offset": 1795868755.489868,
+      "tokens_in": 194009,
+      "tokens_cached": 184576,
+      "tokens_out": 9241,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "submit_change"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "Task complete.\n\n**Delivered (`sales_forecast/models.py`, `tests/test_models.py`):**\n\n- **`seasonal_naive_forecast`** — validates `horizon >= 1`, `len(units) >= 7` (and date/unit alignment), maps steps 1–7 and 8–14 onto the last observed week via `source_idx = n - 7 + ((step - 1) % 7)`, returning `Fo",
+      "scope": "development",
+      "code_at_start": {
+        "files": 8,
+        "lines": 7924
+      }
+    },
+    {
+      "label": "dev-evaluation",
+      "harness": "dsh",
+      "purpose": "implement",
+      "ok": true,
+      "seconds": 212.6,
+      "start_offset": 1795868755.560703,
+      "tokens_in": 606325,
+      "tokens_cached": 587648,
+      "tokens_out": 24950,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "get_task",
+        "submit_change"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "任务已完成并提交审核。\n\n**实现内容**\n- `sales_forecast/evaluation.py`\n  - `compute_rmse` / `compute_mape`：空序列与长度不等抛 `ValueError`；MAPE 跳过实际值为 0 的样本，全 0 时返回 `math.nan`。\n  - `diebold_mariano_test`：平方误差损失差、Bartlett/Newey-West 长期方差、`max_lag = min(horizon-1, n-1)`、双侧 `erfc` p 值，以及零方差边界（统计量 0/∞）处理。\n  - `rolling_backtest_",
+      "scope": "development",
+      "code_at_start": {
+        "files": 8,
+        "lines": 7924
+      }
+    },
+    {
+      "label": "dev-reporting",
+      "harness": "dsh",
+      "purpose": "implement",
+      "ok": true,
+      "seconds": 263.1,
+      "start_offset": 1795868755.641518,
+      "tokens_in": 742410,
+      "tokens_cached": 721536,
+      "tokens_out": 35902,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "get_task",
+        "submit_change"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "Task T-4 is implemented and submitted for review.\n\n**Delivered**\n- `sales_forecast/reporting.py`\n  - `MODEL_DISPLAY_NAMES` with Chinese names and raw-string fallback for unknown models\n  - `render_error_comparison_svg` / `save_error_comparison_chart`: self-sizing grouped bar chart with title, axes, ",
+      "scope": "development",
+      "code_at_start": {
+        "files": 8,
+        "lines": 7924
+      }
+    },
+    {
+      "label": "dev-pipeline",
+      "harness": "dsh",
+      "purpose": "implement",
+      "ok": true,
+      "seconds": 272.8,
+      "start_offset": 1795869018.89362,
+      "tokens_in": 1472976,
+      "tokens_cached": 1425152,
+      "tokens_out": 28875,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "submit_change"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "已完成并通过提交：\n\n- 新增 `sales_forecast/pipeline.py`：串联数据加载/自动生成、双模型未来预测、最后 28 天滚动回测、MAPE/RMSE、DM 检验、报告/图表/CSV 与 zip 交付包生成。\n- 新增 `sales_forecast/__main__.py`：支持 `python3 -m sales_forecast`，包含 `--input`、`--output-dir`、`--zip-name`、`--seed`、`--regenerate-data`。\n- 新增 `tests/test_pipeline.py`：覆盖模拟数据全流程（280 条预测、",
+      "scope": "development",
+      "code_at_start": {
+        "files": 14,
+        "lines": 10942
+      }
+    },
+    {
+      "label": "integration-review0",
+      "harness": "codex",
+      "purpose": "review",
+      "ok": true,
+      "seconds": 77.9,
+      "start_offset": 1795869291.9500659,
+      "tokens_in": 408051,
+      "tokens_cached": 366080,
+      "tokens_out": 1761,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "report_defect",
+        "finish_review"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "审查完成，已请求修改：Markdown 报告没有正确转义门店名称中的 HTML 特殊字符，部分名称在渲染后无法完整显示。\n\n全部 75 项现有测试通过；该问题已作为缺陷 D-1 提交。",
+      "scope": "integration",
+      "code_at_start": {
+        "files": 18,
+        "lines": 11820
+      }
+    },
+    {
+      "label": "integration-rework1",
+      "harness": "dsh",
+      "purpose": "implement",
+      "ok": true,
+      "seconds": 117.1,
+      "start_offset": 1795869369.8915431,
+      "tokens_in": 415598,
+      "tokens_cached": 393472,
+      "tokens_out": 5508,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "mark_fixed",
+        "submit_change"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "已完成修复并提交变更。\n\n- 修复 `sales_forecast/reporting.py` 中 `_md_cell`：将 `&`、`<`、`>` 转为 HTML 实体后再处理表格竖线与换行，门店名如 `Shop <Central> & Co` 会正确显示而非被解析为 HTML 标签。\n- 新增回归测试：`MarkdownReportTests.test_report_escapes_html_special_characters_in_store_names`。\n- 全部 76 个测试通过；并用含该门店名的自定义 CSV 跑通 `run_pipeline`，确认报告与 zip 交付包正常生",
+      "scope": "integration",
+      "code_at_start": {
+        "files": 18,
+        "lines": 11820
+      }
+    },
+    {
+      "label": "integration-review1",
+      "harness": "codex",
+      "purpose": "review",
+      "ok": true,
+      "seconds": 87.5,
+      "start_offset": 1795869487.0600152,
+      "tokens_in": 531844,
+      "tokens_cached": 487552,
+      "tokens_out": 1795,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "verify_fix",
+        "report_defect",
+        "finish_review"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "Review completed with changes requested. The previously reported Markdown escaping issue is fixed, and all 76 tests pass.\n\nOne defect remains: malformed CSV quotes can silently change a sales value—for example, `\"12\"3` is read as `123.0`.",
+      "scope": "integration",
+      "code_at_start": {
+        "files": 18,
+        "lines": 11844
+      }
+    },
+    {
+      "label": "integration-rework2",
+      "harness": "dsh",
+      "purpose": "implement",
+      "ok": true,
+      "seconds": 52.9,
+      "start_offset": 1795869574.619325,
+      "tokens_in": 285860,
+      "tokens_cached": 267136,
+      "tokens_out": 3735,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "mark_fixed",
+        "submit_change"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "已修复评审提出的缺陷并提交。\n\n- `sales_forecast/data.py`：`load_sales_csv` 改用 `csv.reader(..., strict=True)`，并把 `csv.Error` 转为带行号的 `ValueError`。示例 `2024-01-01,A,\"12\"3` 不再被静默读成 `123.0`，而是明确报错；未闭合引号、表头畸形引号同样报错，合法的带引号字段仍可正常读取。\n- `tests/test_data.py`：新增畸形引号（数据行、表头、未闭合）报错用例，以及合法引号字段可读的回归用例。\n- 验证：`python3 -m unittest di",
+      "scope": "integration",
+      "code_at_start": {
+        "files": 18,
+        "lines": 11844
+      }
+    },
+    {
+      "label": "integration-review2",
+      "harness": "codex",
+      "purpose": "review",
+      "ok": true,
+      "seconds": 64.3,
+      "start_offset": 1795869627.681155,
+      "tokens_in": 487425,
+      "tokens_cached": 441088,
+      "tokens_out": 1790,
+      "nudges": 0,
+      "onto_calls": [
+        "get_task",
+        "verify_fix",
+        "finish_review"
+      ],
+      "error": "",
+      "limited": null,
+      "final_text": "审查通过，系统已接受。77 项测试全部通过，CSV 引号问题的修复也已验证。",
+      "scope": "integration",
+      "code_at_start": {
+        "files": 18,
+        "lines": 11880
+      }
+    }
+  ],
+  "events": [
+    "20:22:25 start dev-foundation (implementer/implement)",
+    "20:25:10 done dev-foundation: ok=True 165.2s in=552,839 (cached 539,648) out=22,292 calls=['get_task', 'get_task', 'submit_change']",
+    "20:25:10   foundation is review_first: reviewing before release",
+    "20:25:10 start foundation-review0 (reviewer/review)",
+    "20:25:55 done foundation-review0: ok=True 44.6s in=232,950 (cached 208,384) out=1,066 calls=['get_task', 'finish_review']",
+    "20:25:55   foundation review round 0: accepted; defects []",
+    "20:25:55   foundation merged into the requirement branch",
+    "20:25:55 start dev-models (implementer/implement)",
+    "20:25:55 start dev-evaluation (implementer/implement)",
+    "20:25:55 start dev-reporting (implementer/implement)",
+    "20:27:08 done dev-models: ok=True 72.8s in=194,009 (cached 184,576) out=9,241 calls=['get_task', 'submit_change']",
+    "20:27:08   models merged into the requirement branch",
+    "20:29:28 done dev-evaluation: ok=True 212.6s in=606,325 (cached 587,648) out=24,950 calls=['get_task', 'get_task', 'submit_change']",
+    "20:29:28   evaluation merged into the requirement branch",
+    "20:30:18 done dev-reporting: ok=True 263.1s in=742,410 (cached 721,536) out=35,902 calls=['get_task', 'get_task', 'submit_change']",
+    "20:30:18   reporting merged into the requirement branch",
+    "20:30:18 start dev-pipeline (implementer/implement)",
+    "20:34:51 done dev-pipeline: ok=True 272.8s in=1,472,976 (cached 1,425,152) out=28,875 calls=['get_task', 'submit_change']",
+    "20:34:51   pipeline merged into the requirement branch",
+    "20:34:51 integration task T-6: 17 files, 21 checks, code {'files': 18, 'lines': 11820}",
+    "20:34:51 start integration-review0 (reviewer/review)",
+    "20:36:09 done integration-review0: ok=True 77.9s in=408,051 (cached 366,080) out=1,761 calls=['get_task', 'report_defect', 'finish_review']",
+    "20:36:09   integration review round 0: rework; defects [('D-1', 'open')]",
+    "20:36:09 start integration-rework1 (implementer/implement)",
+    "20:38:06 done integration-rework1: ok=True 117.1s in=415,598 (cached 393,472) out=5,508 calls=['get_task', 'mark_fixed', 'submit_change']",
+    "20:38:07 start integration-review1 (reviewer/review)",
+    "20:39:34 done integration-review1: ok=True 87.5s in=531,844 (cached 487,552) out=1,795 calls=['get_task', 'verify_fix', 'report_defect', 'finish_review']",
+    "20:39:34   integration review round 1: rework; defects [('D-1', 'closed'), ('D-2', 'open')]",
+    "20:39:34 start integration-rework2 (implementer/implement)",
+    "20:40:27 done integration-rework2: ok=True 52.9s in=285,860 (cached 267,136) out=3,735 calls=['get_task', 'mark_fixed', 'submit_change']",
+    "20:40:27 start integration-review2 (reviewer/review)",
+    "20:41:32 done integration-review2: ok=True 64.3s in=487,425 (cached 441,088) out=1,790 calls=['get_task', 'verify_fix', 'finish_review']",
+    "20:41:32   integration review round 2: accepted; defects [('D-1', 'closed'), ('D-2', 'closed')]"
+  ]
+}

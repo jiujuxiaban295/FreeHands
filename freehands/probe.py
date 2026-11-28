@@ -14,7 +14,8 @@ a throwaway home, with a fixed prompt of its own (not a role's prompt), and chec
 
     python3 -m freehands.probe [codex] [dsh] [agy] [acp:<command>]
 
-Every probe calls a real model on your account (Codex alone is about 26 000 input tokens a call).
+Every probe calls a real model on your account. Measured on 2026-11-28: dsh about 23 000 input tokens,
+agy about 36 000, Codex about 210 000 (two invocations and a shell command; most of it cache hits).
 Exit code 0 when every probe passed, 1 when one failed, 5 when nothing failed but an account's usage
 limit kept a probe from running (run it again when the limit comes back).
 """

@@ -1,0 +1,56 @@
+[
+  {
+    "key": "ledger-T-5-r0-pass2-D-2",
+    "label": "nitpick",
+    "votes": [
+      {
+        "lens": "user",
+        "label": "nitpick",
+        "reproduced": true,
+        "realistic_input": true,
+        "reason": "I reproduced the behaviour. With the standard six-column header, the row `expense,2026-01-01,10,CNY,food` imports with an empty note and gets written to the JSON file. That happens because csv.DictReader fills the missing column with None, and note is not one of the required fields in _REQUIRED_FIELDS. A real user editing the CSV by hand could easily leave off a trailing empty note, so the input is realistic. But note is the one optional field in the requirement. A row that has every required value and only drops the optional trailing column is not the 'illegal data' C-44 is about. Someone who wants a ledger tool would expect that row to import as a blank note, not to be rejected over a missing trailing comma. Rows that really are broken (missing required columns, extra columns, bad values, wrong header) are still rejected and the JSON file is left alone. So the check as meant is not violated, and asking for strict column counts is a matter of letter-of-the-spec strictness."
+      },
+      {
+        "lens": "intent",
+        "label": "nitpick",
+        "reproduced": true,
+        "realistic_input": true,
+        "reason": "I reproduced it. With the standard six-column header, the row `expense,2026-01-01,10,CNY,food` imports without error and is saved to the JSON with an empty note. This happens because csv.DictReader fills the missing column with None, `_read_rows` does not treat note as required, and Transaction turns None into \"\". Someone hand-editing a CSV could plausibly leave off an empty trailing note, so the input is realistic. But C-44 is about rejecting a mismatched header or invalid row data so the JSON file is not corrupted. In the requirement the note is an optional free-text field, so a row with no note value is not invalid data. The record that gets saved is exactly what the user meant: every required field is checked and the note is empty. Nothing is corrupted or misread. Rejecting that row is a stricter rule the reviewer would like, not what the person asking for the tool meant by 非法数据 (invalid data). Its root cause also differs from the unclosed-quote defect, so it is not a duplicate."
+      },
+      {
+        "lens": "code",
+        "label": "nitpick",
+        "reproduced": true,
+        "realistic_input": true,
+        "reason": "I reproduced it on a copy of the tree. With the standard six-column header, the row `expense,2026-01-01,10,CNY,food` imported as ImportResult(imported=1) and was written to the JSON file with note \"\". This happens because `_read_rows` in ledger/csv_io.py only requires the five fields in `_REQUIRED_FIELDS`, so a missing trailing note comes through as None, and `Transaction.from_dict` turns that into \"\". Someone hand-editing a CSV could plausibly leave off the trailing comma for an empty note. But C-44 is meant to reject invalid data before it touches the JSON file. This row is not invalid in that sense: note is optional, and the stored record is exactly what the user meant. Requiring a trailing comma is a stricter format rule that the requirement and the check never ask for. It is not a duplicate of the quote-leniency defect, because that comes from how the csv reader handles quoting, while this comes from the required-field list leaving out note."
+      }
+    ]
+  },
+  {
+    "key": "ds-T-6-r0-pass2-D-2",
+    "label": "nitpick",
+    "votes": [
+      {
+        "lens": "user",
+        "label": "nitpick",
+        "reproduced": true,
+        "realistic_input": false,
+        "reason": "I reproduced it. A single store with units 100, 101, ... for 90 days, run with backtest_horizon=1 and backtest_step=1, shows the DM statistic as \"N/A\" in report.md (per-store row and overall line) and as \"nan\" in store_metrics.csv. This happens because _finite_float maps the infinity that diebold_mariano_test returns to NaN. The infinite statistic only appears when the loss differential has zero variance. That needs a perfectly noiseless linear series, where the regression error is exactly zero and the naive error is the same every day. Real daily store sales, and simulated data with seasonality, trend and noise, never look like that. Even in that case the report keeps the DM conclusion: p value 0.0000, significant \"是\", and the better model named. So the check as the person meant it (a report that includes the DM test conclusion) still holds for any realistic data."
+      },
+      {
+        "lens": "code",
+        "label": "nitpick",
+        "reproduced": true,
+        "realistic_input": false,
+        "reason": "I reproduced it on a copy of the tree. With 90 days of perfectly linear units (100, 101, ...) and backtest_horizon=1, backtest_step=1, evaluation.diebold_mariano_test finds zero long-run variance and returns a statistic of +/-inf with p=0. reporting._finite_float then turns that into NaN, so the report shows \"N/A\" for the store and overall DM statistic, and store_metrics.csv writes \"nan\". The infinite statistic only appears when the loss differential is exactly constant across every backtest point, here a seasonal naive error of exactly 7 every day against a regression error of exactly zero. Real daily sales for about 10 stores over two years never look like that, and the example also needs non-default backtest settings, so this is a contrived data shape. The check as meant (the report includes a DM conclusion) still holds in that case: the row still shows p=0.0000, 显著性 \"是\" and the better method, and the conclusion line names the better model. The chart-label defect has a different root cause (SVG layout), so this is not a duplicate."
+      },
+      {
+        "lens": "intent",
+        "label": "nitpick",
+        "reproduced": true,
+        "realistic_input": false,
+        "reason": "I reproduced it. With a perfectly linear series (100, 101, ...) the loss differential is constant, so the long-run variance is zero and diebold_mariano_test returns statistic=+inf with p=0. _finite_float then turns the statistic into nan, so the report shows N/A and store_metrics.csv shows nan. The DM conclusion itself still comes through: the same row shows p = 0.0000, significance 是 and the better method, and the overall conclusion sentence says the difference is significant. So C-36's requirement of a DM conclusion in the report is still met. The only loss is the display of an infinite statistic, and that happens only when the loss differential is exactly constant, which takes noise-free, perfectly linear sales. Daily sales from about 10 stores over two years, or the simulated data with seasonality and noise, never look like that. This is a contrived data shape, not a case the requirement's author would run into."
+      }
+    ]
+  }
+]

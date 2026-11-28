@@ -53,7 +53,7 @@ class Exec:
         self.plan, self.requirement, self.home = plan, requirement, home
         self.store = realrun.init_home(home)
         self.repo, self.hid = self.store.config("repo"), self.store.config("home_id")
-        self.runner = Runner(home, self.store, stall=900, churn=1800)
+        self.runner = Runner(home, self.store, stall=900, churn=1800, reviewer_tmp=True)  # as the scheduler since M4.5
         self.runner.install_sigint()
         self.req_branch = f"freehands/{self.hid}/R-int"
         self.req_tree = os.path.join(home, "worktrees", "impl-R-int")
@@ -125,10 +125,21 @@ class Exec:
 
     def review_loop(self, name: str, rid: str, tid: str, impl_tree: str, files: list[str], scope: str) -> bool:
         """v0.1's loop on one task: review, rework, review... True if approved."""
-        for rnd in range(MAX_ROUNDS + 1):
+        rnd, tries = 0, 0
+        while rnd <= MAX_ROUNDS:
             sha = self.store.latest_change(tid)["sha"]
-            r = self.start(f"{name}-review{rnd}", rid, tid, "reviewer", "review", self.review_tree(name, sha), scope)
+            r = self.start(f"{name}-review{rnd}" + (f"-retry{tries}" if tries else ""), rid, tid, "reviewer", "review",
+                           self.review_tree(name, sha), scope)
             self.runner.wait([r], on_done=self.record)
+            if r.run and r.run.limited and self.store.task(tid)["status"] == "in_review" and tries < 3:
+                # The account's usage limit (design 8.6): wait for it as `run --wait` would, then redo this round.
+                until = r.run.resets_at or time.time() + 900
+                self.log(f"  {name} review round {rnd}: the reviewer's account hit its usage limit; sleeping until "
+                         f"{time.strftime('%H:%M', time.localtime(until))}")
+                time.sleep(max(0.0, until - time.time()) + 30)
+                tries += 1
+                continue
+            tries = 0
             status = self.store.task(tid)["status"]
             self.log(f"  {name} review round {rnd}: {status}; defects "
                      f"{[(d['id'], d['status']) for d in self.store.defects(tid)]}")
@@ -142,6 +153,7 @@ class Exec:
                 self.log(f"  {name} rework {rnd + 1}: not submitted ({self.store.task(tid)['status']})")
                 return False
             self.commit(tid, impl_tree, files, self.store.latest_change(tid)["sha"])
+            rnd += 1
         return False
 
     # --- development phase ------------------------------------------------------------------------

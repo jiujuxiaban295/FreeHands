@@ -188,6 +188,11 @@
 | 只放开临时目录 | 18 | 21 | 9 | 7/8 |
 | 只改提示词 | 18 | 3 | 1 | 8/8 |
 | 两样都改 | 10 | 0 | 0 | 5/5 |
+| 正式代码（`replay_formal.py`，M4.5，两遍） | 18 | 2 | 0 | 8/8 |
+
+`replay_formal.py` 用同样的倒回，但每次验收走 `freehands/` 的 `Scheduler.session()`，不打补丁：`python3 spike/v02/replay_formal.py [--dry] <输出目录> <标签>`。结果在 `results/replay-formal-1.json`、`replay-formal-2.json`；第二遍新登记的 2 个缺陷由 3 个评审独立判定为钻牛角尖，见 `results/nitpick-labels-formal.json`。所有测试都跑通，没有临时目录报错。
+
+M4.5 后重跑探测三（`exec_probe.py` 现在给验收者开会话自己的临时目录，撞上用量上限时睡到恢复再重做这一轮）：结果在 `results/probe3-exec-{ds,ledger}-m45.json` 和 `probe3-{ds,ledger}-m45.log`，缺陷判定和审计在 `results/probe3-m45-judged.json`。两个地基都一轮通过；集成阶段 5 个缺陷里 2 个真问题、3 个钻牛角尖；审计没有找到成立的遗漏。详见设计文档 9.9 末尾。
 
 结论：跑不了测试不是钻牛角尖的原因，但能跑测试后找到的真问题更多；起作用的是提示词，只改提示词和完整方案一样好。"两样都改"的第二遍只完成了 1 个用例，因为 Codex 账号的用量到了上限，其余 8 个是 `turn.failed`，没有计入。
 

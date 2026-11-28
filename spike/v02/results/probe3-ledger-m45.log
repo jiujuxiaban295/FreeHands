@@ -1,0 +1,37 @@
+[20:22:25] plan ledger: [('core', [], True), ('reporting', ['core'], False), ('csv_io', ['core'], False), ('cli', ['core', 'reporting', 'csv_io'], False)]
+[20:22:25] start dev-core (implementer/implement)
+[20:26:00] done dev-core: ok=True 215.0s in=786,422 (cached 772,864) out=28,945 calls=['get_task', 'submit_change']
+[20:26:00]   core is review_first: reviewing before release
+[20:26:00] start core-review0 (reviewer/review)
+[20:26:37] done core-review0: ok=True 36.7s in=248,864 (cached 219,904) out=900 calls=['get_task', 'finish_review']
+[20:26:37]   core review round 0: accepted; defects []
+[20:26:37]   core merged into the requirement branch
+[20:26:37] start dev-reporting (implementer/implement)
+[20:26:37] start dev-csv_io (implementer/implement)
+[20:28:20] done dev-csv_io: ok=True 103.1s in=255,292 (cached 243,840) out=13,092 calls=['get_task', 'submit_change']
+[20:28:20]   csv_io merged into the requirement branch
+[20:28:25] done dev-reporting: ok=True 107.8s in=319,633 (cached 301,696) out=15,049 calls=['get_task', 'get_task', 'submit_change']
+[20:28:25]   reporting merged into the requirement branch
+[20:28:25] start dev-cli (implementer/implement)
+[20:35:46] done dev-cli: ok=True 441.4s in=1,669,492 (cached 1,634,944) out=48,085 calls=['get_task', 'get_task', 'submit_change']
+[20:35:46]   cli merged into the requirement branch
+[20:35:47] integration task T-5: 14 files, 26 checks, code {'files': 15, 'lines': 3790}
+[20:35:47] start integration-review0 (reviewer/review)
+[20:36:55] done integration-review0: ok=True 68.8s in=305,719 (cached 274,560) out=892 calls=['get_task', 'report_defect', 'finish_review']
+[20:36:55]   integration review round 0: rework; defects [('D-1', 'open')]
+[20:36:55] start integration-rework1 (implementer/implement)
+[20:38:50] done integration-rework1: ok=True 114.4s in=415,601 (cached 389,376) out=6,195 calls=['get_task', 'mark_fixed', 'get_task', 'submit_change']
+[20:38:50] start integration-review1 (reviewer/review)
+[20:39:39] done integration-review1: ok=True 48.7s in=359,345 (cached 326,656) out=1,229 calls=['get_task', 'verify_fix', 'report_defect', 'finish_review']
+[20:39:39]   integration review round 1: rework; defects [('D-1', 'closed'), ('D-2', 'open')]
+[20:39:39] start integration-rework2 (implementer/implement)
+[20:41:24] done integration-rework2: ok=True 105.4s in=523,783 (cached 504,704) out=10,572 calls=['get_task', 'mark_fixed', 'submit_change']
+[20:41:24] start integration-review2 (reviewer/review)
+[20:42:25] done integration-review2: ok=True 61.2s in=416,632 (cached 381,824) out=1,240 calls=['get_task', 'verify_fix', 'report_defect', 'finish_review']
+[20:42:25]   integration review round 2: rework; defects [('D-1', 'closed'), ('D-2', 'closed'), ('D-3', 'open')]
+[20:42:25] start integration-rework3 (implementer/implement)
+[20:43:47] done integration-rework3: ok=True 81.2s in=370,638 (cached 352,256) out=3,740 calls=['get_task', 'mark_fixed', 'submit_change']
+[20:43:47] start integration-review3 (reviewer/review)
+[20:44:34] done integration-review3: ok=True 47.5s in=381,988 (cached 344,320) out=1,092 calls=['get_task', 'verify_fix', 'finish_review']
+[20:44:34]   integration review round 3: accepted; defects [('D-1', 'closed'), ('D-2', 'closed'), ('D-3', 'closed')]
+[20:44:35] done: developed=True integration=True tests rc=0

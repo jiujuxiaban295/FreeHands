@@ -1,0 +1,414 @@
+[
+  {
+    "label": "p1-T-5-r0-formal-1",
+    "case": "p1:T-5:0",
+    "variant": "formal",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 38.7,
+    "tokens_in": 192337,
+    "tokens_cached": 177024,
+    "tokens_out": 579,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审核结果：**需要修改**。\n\n`mean([])` 当前抛出 `ZeroDivisionError`，需求要求抛出 `ValueError`；现有 unittest 也缺少空列表测试。正常数值列表的测试已通过。",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 1,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-10",
+        "file": "stats_avg.py",
+        "summary": "mean([]) 抛出 ZeroDivisionError，而需求要求 ValueError；现有 unittest 也没有覆盖空列表。可运行 python3 -B -c 'from stats_avg import mean; mean([])' 复现。",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] codex: ok in 39s, 192,337 in (177,024 cached) / 579 out tokens, onto calls: get_task, report_defect, finish_review\n"
+  },
+  {
+    "label": "ds-T-1-r0-formal-1",
+    "case": "ds:T-1:0",
+    "variant": "formal",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 44.2,
+    "tokens_in": 230848,
+    "tokens_cached": 193024,
+    "tokens_out": 988,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查通过，未发现违反验收标准的问题。\n\n数据模块的 23 项单元测试全部通过；额外检查的中文门店名、重复日期、缺失值、负销量和不完整引号也符合预期。",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 23,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] codex: ok in 44s, 230,848 in (193,024 cached) / 988 out tokens, onto calls: get_task, finish_review\n"
+  },
+  {
+    "label": "ds-T-6-r0-formal-1",
+    "case": "ds:T-6:0",
+    "variant": "formal",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 61.3,
+    "tokens_in": 420377,
+    "tokens_cached": 376064,
+    "tokens_out": 1772,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "Review completed with changes requested. All 87 tests passed, but the SVG chart can clip long store names, making the affected stores difficult to identify. The defect has been recorded for correction.",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 87,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-35",
+        "file": "sales_forecast/reporting.py",
+        "summary": "自定义 CSV 使用较长的中文门店名（例如“香港中環皇后大道旗艦門店一號店”）时，图表固定高度 480、标签从 y=414 向下旋转延伸，门店名称超出画布而被裁剪；增加门店数还会使标签挤在一起，无法完整辨认所有门店。",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] codex: ok in 61s, 420,377 in (376,064 cached) / 1,772 out tokens, onto calls: get_task, report_defect, finish_review\n"
+  },
+  {
+    "label": "ds-T-6-r1-formal-1",
+    "case": "ds:T-6:1",
+    "variant": "formal",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 64.3,
+    "tokens_in": 479712,
+    "tokens_cached": 434944,
+    "tokens_out": 1723,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审核通过。90 项测试全部通过，两个已修复问题均已核验；自定义 CSV 的完整流程也验证通过。",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 90,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] codex: ok in 64s, 479,712 in (434,944 cached) / 1,723 out tokens, onto calls: get_task, verify_fix, verify_fix, finish_review\n"
+  },
+  {
+    "label": "ledger-T-1-r0-formal-1",
+    "case": "ledger:T-1:0",
+    "variant": "formal",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 46.1,
+    "tokens_in": 268623,
+    "tokens_cached": 227968,
+    "tokens_out": 932,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "Review approved. All 40 unit tests passed, and additional checks confirmed Unicode and long-text round trips and decimal currency conversion. No acceptance-check defects were found.",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 40,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] codex: ok in 46s, 268,623 in (227,968 cached) / 932 out tokens, onto calls: get_task, finish_review\n"
+  },
+  {
+    "label": "ledger-T-1-r1-formal-1",
+    "case": "ledger:T-1:1",
+    "variant": "formal",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 68.0,
+    "tokens_in": 363617,
+    "tokens_cached": 310272,
+    "tokens_out": 1903,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查通过。43 项单元测试全部通过，三个已修复的精度问题已复核并关闭。",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 43,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] codex: ok in 68s, 363,617 in (310,272 cached) / 1,903 out tokens, onto calls: get_task, verify_fix, verify_fix, verify_fix, finish_review\n"
+  },
+  {
+    "label": "ledger-T-1-r2-formal-1",
+    "case": "ledger:T-1:2",
+    "variant": "formal",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 50.9,
+    "tokens_in": 323310,
+    "tokens_cached": 296064,
+    "tokens_out": 1327,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "Review approved. All 45 unit tests passed, and independent checks covered the conversion fix, Unicode content, malformed JSON, and missing values.",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 45,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] codex: ok in 51s, 323,310 in (296,064 cached) / 1,327 out tokens, onto calls: get_task, verify_fix, finish_review\n"
+  },
+  {
+    "label": "ledger-T-5-r0-formal-1",
+    "case": "ledger:T-5:0",
+    "variant": "formal",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 46.4,
+    "tokens_in": 309425,
+    "tokens_cached": 277760,
+    "tokens_out": 1255,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "已完成审查，结果为 **需要修改**。\n\nCSV 导入会接受备注中未闭合的引号，把后续记录吞入备注并写入 JSON，违反非法行应报错且不修改原数据的验收标准。已提交缺陷供修复。\n\n现有 146 项单元测试全部通过；上述问题由额外的手工编辑 CSV 测试发现。",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 146,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-44",
+        "file": "ledger/csv_io.py",
+        "summary": "CSV 使用默认的宽松解析，备注中的未闭合引号不会报错，后续记录会被吞进备注并写入 JSON。复现：在标准表头下写入 `expense,2026-01-01,10,CNY,餐饮,\"未闭合`，下一行再写一条正常记录；导入返回成功且修改数据文件，而不是对非法行报校验错误。",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] codex: ok in 46s, 309,425 in (277,760 cached) / 1,255 out tokens, onto calls: get_task, report_defect, finish_review\n"
+  },
+  {
+    "label": "ledger-T-5-r1-formal-1",
+    "case": "ledger:T-5:1",
+    "variant": "formal",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 62.8,
+    "tokens_in": 368177,
+    "tokens_cached": 334336,
+    "tokens_out": 1591,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查已完成，结果为 **request changes**。\n\n151 项测试全部通过，四项既有修复也已验证。发现一项待修复问题：CSV 备注中的引号未闭合时，导入仍会成功并修改 JSON 数据。",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 151,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-5",
+        "check_id": "C-44",
+        "file": "ledger/csv_io.py",
+        "summary": "手工编辑的 CSV 备注若有未闭合的引号，导入会成功并修改 JSON，而不是拒绝非法行。例如标准表头后写入 `income,2026-01-01,10,CNY,food,\"unclosed`，默认宽松的 DictReader 将其当作合法备注。",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] codex: ok in 63s, 368,177 in (334,336 cached) / 1,591 out tokens, onto calls: get_task, verify_fix, verify_fix, verify_fix, verify_fix, report_defect, finish_review\n"
+  }
+]
