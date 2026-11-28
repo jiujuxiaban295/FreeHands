@@ -1,0 +1,318 @@
+scheduler process 87676 started
+step 1: R-1 `draft`
+  [R-1 plan] agy: ok in 349s, 145,407 in (87,934 cached) / 28,186 out tokens, onto calls: get_requirement, create_plan
+step 2: R-1 `awaiting_approval`, T-4 `todo`
+  WAITING FOR A PERSON — the plan for R-1 needs approval:
+    本项目将用 Python 标准库实现命令行记账工具 ledger，支持收入与支出记账、按时间区间查询、多币种汇率读取与人民币汇总、本地 JSON 持久化，以及同格式 CSV 导出与去重导入，并配有完整单元测试。
+    
+    ## 计划拆分的各部分
+    
+    - **核心数据模型与本地 JSON 存储**：首先开发并先行评审，定义记账记录的数据结构、字段校验规则、去重判定依据以及本地 JSON 文件的读写逻辑，作为其余部分共同依赖的基础。
+    - **多币种汇率读取与按月按分类汇总**：等待核心部分完成后开发，负责读取本地汇率文件、将各币种金额换算为人民币，并分别按月份和按分类计算汇总结果。
+    - **CSV 导出与去重导入**：等待核心部分完成后开发，可与汇率汇总部分并行进行，负责将记录导出为固定列格式的 CSV 文件，以及从相同格式的 CSV 导入记录并跳过重复项。
+    - **命令行界面与集成测试**：等待前三部分全部完成后开发，串联记账、列表、汇总、导出、导入全部子命令，提供命令行参数解析、终端展示、错误提示与端到端测试。
+    
+    ## 我做的设计决定
+    
+    - 运行与测试方式：我决定将 ledger 实现为 Python 标准包模块，通过模块方式直接运行，并用 Python 标准库自带的测试框架编写和运行全部测试，不依赖第三方包。
+    - 本地 JSON 数据格式：我决定在本地 JSON 文件中以包含记录列表的对象格式存储数据，默认读写当前目录下的数据文件；写入采用 UTF-8 编码，并通过临时文件原子替换避免写入中断导致文件损坏。
+    - 汇率文件格式与换算规则：我决定本地汇率文件采用 JSON 键值对格式，记录每个币种对应人民币的汇率（币种名不区分大小写，未显式列出人民币时默认汇率为 1）；金额运算使用精确十进制，每笔记录换算成人民币后四舍五入保留两位小数再汇总。
+    - 字段校验规则：我决定记录类型限定为收入或支出，日期采用年-月-日格式，金额必须大于零，币种和分类不能为空，币种统一规范为大写保存。
+    - 列表查询规则：我决定按时间段列出记录时采用包含起止日期的闭区间过滤，结果按日期从早到晚排列；未提供起止日期时列出全部记录。
+    - CSV 格式与去重规则：我决定 CSV 采用 UTF-8 编码，固定包含类型、日期、金额、币种、分类、备注六列（导入时兼容带或不带字节顺序标记的 UTF-8）；六项规范化字段完全相同即视为重复，导入时同时跳过与已有数据重复以及同一份 CSV 内重复的记录；若 CSV 任意一行不合法则整批拒绝导入，不改动原有数据。
+    
+    ## 超出你字面要求的部分
+    
+    - 记账默认参数：未填日期时默认使用当天日期，未填币种时默认使用人民币，未填备注时默认为空字符串。
+    - 额外的命令行选项：额外提供指定本地 JSON 数据文件路径的选项、指定本地汇率文件路径的选项，以及汇总时可选仅按月、仅按分类或同时输出两者的选项。
+    - 纯人民币汇总回退：未显式指定汇率文件且默认汇率文件不存在时，若所有记录均为人民币则直接完成汇总；仅在遇到非人民币币种或显式指定了不存在的汇率文件时报错。
+    - 净额与操作计数输出：按月和按分类汇总除总收入与总支出外，额外输出净额（收入减去支出）；导出和导入完成后输出导出条数或新增与跳过条数。
+    - 异常与边界校验验收：额外包含非法日期、非正金额、起止日期倒挂、缺少币种汇率、损坏 JSON 或 CSV 文件时的报错及保护原数据不被部分改写的验收项。
+    
+    T-1: 核心数据模型与本地 JSON 存储  [files: ledger/__init__.py, ledger/models.py, ledger/storage.py, tests/__init__.py, tests/test_core.py]  [reviewed before the parts after it start]
+      Build the shared foundation package for `ledger` using ONLY the Python standard library. Do not add any third-party dependencies.
+      
+      ### Owned files
+      - `ledger/__init__.py`: Package skeleton. Re-export `Record`, `LedgerError`, `ValidationError`, `load_records`, `save_records`. Downstream parts will import from submodules (`ledger.models`, `ledger.storage`) and do not modify `ledger/__init__.py`.
+      - `ledger/models.py`: Shared domain types, validation, formatting, serialization, and deduplication key helpers.
+      - `ledger/storage.py`: Local JSON file read/write persistence.
+      - `tests/__init__.py`: Empty file so `python3 -m unittest discover -s tests` discovers all test modules across parts.
+      - `tests/test_core.py`: Unit tests covering `ledger.models` and `ledger.storage`.
+      
+      ### Required interfaces in `ledger/models.py`
+      1. Exceptions:
+         - `class LedgerError(Exception): pass`
+         - `class ValidationError(LedgerError): pass`
+      2. Constants:
+         - `VALID_RECORD_TYPES: tuple[str, str] = ("income", "expense")`
+      3. Dataclass:
+         ```python
+         @dataclass(frozen=True)
+         class Record:
+             type: str       # "income" or "expense"
+             date: datetime.date
+             amount: Decimal # finite, strictly > 0
+             currency: str   # non-empty stripped uppercase ASCII alphanumeric (e.g. "CNY", "USD")
+             category: str   # non-empty stripped string
+             note: str = ""
+         ```
+      4. Validation & formatting functions:
+         - `parse_record_type(value: str) -> str`: Must be `str`; strips and lowercases; must be in `VALID_RECORD_TYPES`, else raises `ValidationError`.
+         - `parse_date(value: str) -> datetime.date`: Must be `str` of exact `YYYY-MM-DD` format (length 10 matching `^\d{4}-\d{2}-\d{2}$`) and a valid calendar date (`datetime.date.fromisoformat`), else raises `ValidationError`.
+         - `parse_amount(value: str | int | float | Decimal) -> Decimal`: Reject `bool` (since `isinstance(True, int)` is True) and `None`; convert via `Decimal(str(value).strip())` if string else `Decimal(str(value))` (catch `InvalidOperation`); require `amount.is_finite()` and `amount > 0`, else raise `ValidationError`.
+         - `normalize_currency(value: str) -> str`: Must be `str`; strip and uppercase; require non-empty and ASCII alphanumeric (`all(ch.isascii() and ch.isalnum() for ch in normalized)`), else raise `ValidationError`.
+         - `normalize_category(value: str) -> str`: Must be `str`; strip; require non-empty, else raise `ValidationError`.
+         - `format_amount(value: Decimal) -> str`: Formats finite `Decimal` as fixed-point string without scientific notation. Remove trailing fractional zeros first; if the result has <= 2 fractional digits, format with exactly 2 decimal places (`"100"` -> `"100.00"`, `"12.5"` -> `"12.50"`); if > 2 significant fractional digits, preserve exact significant digits (`"12.3450"` -> `"12.345"`).
+         - `make_record(record_type: str, date_str: str, amount: str | int | float | Decimal, currency: str, category: str, note: str = "") -> Record`: Validates and normalizes all fields (`note` must be `str`, defaulting to `""` when `None` is not passed; if `note` is not `str`, raise `ValidationError`), returns `Record`.
+         - `record_key(record: Record) -> tuple[str, datetime.date, Decimal, str, str, str]`: Returns `(record.type, record.date, record.amount, record.currency, record.category, record.note)`. Because Python `Decimal` equality and hashing treat `Decimal("100")` and `Decimal("100.00")` as equal, this key matches equivalent numeric amounts in sets/dicts.
+         - `record_to_dict(record: Record) -> dict[str, str]`: Returns a dict with exact keys:
+           - `"type"`: `record.type`
+           - `"date"`: `record.date.isoformat()` (`"YYYY-MM-DD"`)
+           - `"amount"`: `format_amount(record.amount)`
+           - `"currency"`: `record.currency`
+           - `"category"`: `record.category`
+           - `"note"`: `record.note`
+         - `record_from_dict(data: dict) -> Record`: Requires `isinstance(data, dict)` and keys `"type"`, `"date"`, `"amount"`, `"currency"`, `"category"` present (`"note"` optional, defaults to `""`, must be `str` if present). Calls `make_record(...)` and raises `ValidationError` if any key is missing or invalid.
+      
+      ### Required interfaces & file format in `ledger/storage.py`
+      - JSON file format:
+        - UTF-8 encoded JSON object with top-level key `"records"` mapping to a JSON array of record objects matching `record_to_dict` (`{"records": [{"type": ..., "date": ..., "amount": ..., "currency": ..., "category": ..., "note": ...}, ...]}`).
+      - Functions:
+        - `load_records(data_path: Path | str) -> list[Record]`:
+          - Convert to `Path(data_path)`.
+          - If the file does not exist, return `[]`.
+          - Read UTF-8 text and parse JSON. Raise `LedgerError` on `OSError`, `json.JSONDecodeError`, if top-level is not a `dict`, if `"records"` is missing or not a `list`, or if any element fails `record_from_dict` (wrap/propagate as `LedgerError` with item index context).
+        - `save_records(data_path: Path | str, records: list[Record]) -> None`:
+          - Convert to `Path(data_path)`.
+          - Create parent directory (`path.parent.mkdir(parents=True, exist_ok=True)`).
+          - Serialize `{"records": [record_to_dict(r) for r in records]}` with `json.dumps(..., ensure_ascii=False, indent=2) + "\n"`.
+          - Write atomically using `tempfile.NamedTemporaryFile` in `path.parent` (UTF-8), flush/close, and `os.replace(tmp_name, path)` (cleaning up temp file on error). Raise `LedgerError` on `OSError`.
+      
+      ### Tests in `tests/test_core.py`
+      - Use `unittest.TestCase` and `tempfile.TemporaryDirectory`.
+      - Cover round-trip save/load for income and expense records (including Chinese category/note, Decimal precision, currency uppercasing), missing file returning `[]`, parent directory auto-creation, validation errors (invalid type, invalid date including non-YYYY-MM-DD and Feb 30, <=0 / NaN / bool amounts, empty currency/category), `record_key` matching `100` vs `100.00`, `format_amount` edge cases, and malformed JSON / missing `records` key errors.
+      C-1 (planner): 写入收入和支出记录（包含日期、金额、币种、分类、备注）到本地 JSON 文件后再读取，六项字段值保持一致，且币种规范为大写、金额保留精确十进制数值。
+      C-2 (planner): 本地 JSON 文件不存在时读取返回空列表，写入记录时自动创建父目录和文件并以 UTF-8 编码保存中文分类与备注。
+      C-3 (planner): 传入非 income/expense 类型、非 YYYY-MM-DD 有效日期、小于等于 0 的金额、空币种或空分类时抛出校验错误。
+      C-4 (planner): 本地 JSON 文件不是合法 JSON 或顶层缺少 records 列表结构时，读取抛出错误。
+      C-5 (planner): 运行 `python3 -m unittest discover -s tests -p "test_core.py" -v` 全部通过。
+    T-2: 多币种汇率读取与按月按分类汇总  [files: ledger/rates.py, ledger/summary.py, tests/test_reporting.py]  [after: T-1]
+      Build multi-currency exchange rate loading and monthly/category CNY aggregation using ONLY the Python standard library and the interfaces from `core` (`ledger.models`).
+      
+      ### Owned files
+      - `ledger/rates.py`: Local exchange rate file loader and CNY conversion.
+      - `ledger/summary.py`: Monthly and category CNY aggregation.
+      - `tests/test_reporting.py`: Unit tests covering `ledger.rates` and `ledger.summary`.
+      
+      ### Exchange rate file format (`ledger/rates.py`)
+      - UTF-8 JSON object mapping currency code strings to positive numeric rates representing how many CNY equal 1 unit of that currency.
+        Example: `{"CNY": 1, "USD": 7.25, "EUR": 7.85, "JPY": 0.048}`
+      - Keys are normalized using `normalize_currency` (case-insensitive, stripped, uppercase).
+      - Values are validated using `parse_amount` (rejects booleans, non-numeric values, non-finite values, and values <= 0).
+      - If `"CNY"` is omitted from the JSON object, `"CNY": Decimal("1")` is added automatically.
+      
+      ### Required interfaces in `ledger/rates.py`
+      - `load_rates(rates_path: Path | str) -> dict[str, Decimal]`:
+        - Reads `Path(rates_path)` as UTF-8 JSON.
+        - Raises `LedgerError` if file does not exist, cannot be read, is invalid JSON, top-level is not a `dict`, or any currency key / rate value is invalid (wrapping `ValidationError` or propagating `LedgerError`).
+        - Returns `dict[str, Decimal]` mapping uppercase currency codes to positive `Decimal` rates, guaranteed to include `"CNY"`.
+      - `convert_to_cny(amount: Decimal, currency: str, rates: dict[str, Decimal]) -> Decimal`:
+        - Normalizes `currency` via `normalize_currency`.
+        - If `currency == "CNY"` and `"CNY"` is not in `rates`, uses `Decimal("1")`.
+        - Otherwise looks up `rates.get(currency)`; if missing, raises `LedgerError(f"Missing exchange rate for currency: {currency}")`.
+        - Computes `(amount * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)` and returns the quantized `Decimal`.
+      
+      ### Required interfaces in `ledger/summary.py`
+      - Dataclass:
+        ```python
+        @dataclass(frozen=True)
+        class SummaryRow:
+            key: str          # "YYYY-MM" for monthly summary, category name for category summary
+            income: Decimal   # CNY total income, quantized to 2 decimal places (e.g. Decimal("0.00"))
+            expense: Decimal  # CNY total expense, quantized to 2 decimal places (e.g. Decimal("0.00"))
+            net: Decimal      # income - expense, quantized to 2 decimal places
+        ```
+      - Functions:
+        - `summarize_by_month(records: list[Record], rates: dict[str, Decimal]) -> list[SummaryRow]`:
+          - Converts each record's amount to CNY via `convert_to_cny(record.amount, record.currency, rates)`.
+          - Groups by `record.date.strftime("%Y-%m")`.
+          - Sums `income` (for `record.type == "income"`) and `expense` (for `record.type == "expense"`), initializing missing side to `Decimal("0.00")`.
+          - Sets `net = income - expense` (all quantized to `Decimal("0.01")`).
+          - Returns list of `SummaryRow` sorted ascending by `key` (`"YYYY-MM"`). Returns `[]` when `records` is empty.
+        - `summarize_by_category(records: list[Record], rates: dict[str, Decimal]) -> list[SummaryRow]`:
+          - Same CNY conversion and `income` / `expense` / `net` calculation, grouped by `record.category`.
+          - Returns list of `SummaryRow` sorted ascending by `key` (`category`). Returns `[]` when `records` is empty.
+      
+      ### Tests in `tests/test_reporting.py`
+      - Use `unittest.TestCase` and `tempfile.TemporaryDirectory`.
+      - Test loading valid rates (case-insensitive keys, CNY default when omitted, int/float/string numeric rates), invalid rate files (missing file, malformed JSON, non-object JSON, bool/zero/negative/non-numeric rate, invalid currency key).
+      - Test `convert_to_cny` including `ROUND_HALF_UP` rounding (e.g. `0.005` rounds up to `0.01`) and missing currency error message containing the currency code.
+      - Test `summarize_by_month` and `summarize_by_category` with mixed currencies (CNY, USD, EUR, JPY), mixed income/expense in same month/category, empty record list, and ascending sort order.
+      C-6 (planner): 从本地 JSON 汇率文件读取多币种对人民币汇率（键不区分大小写，未列出 CNY 时默认 CNY 汇率为 1），文件不存在、JSON 非法或汇率小于等于 0 时抛出错误。
+      C-7 (planner): 汇总时将每笔记录按对应币种汇率乘算并四舍五入（HALF_UP）保留两位小数换算为人民币，遇到汇率文件中缺少的币种时抛出包含该币种名称的错误。
+      C-8 (planner): 按月汇总按 YYYY-MM 升序输出每个有记录月份的人民币总收入、总支出和净额（总收入减去总支出）。
+      C-9 (planner): 按分类汇总按分类名升序输出每个分类的人民币总收入、总支出和净额（总收入减去总支出）。
+      C-10 (planner): 运行 `python3 -m unittest discover -s tests -p "test_reporting.py" -v` 全部通过。
+    T-3: CSV 导出与去重导入  [files: ledger/csv_io.py, tests/test_csv_io.py]  [after: T-1]
+      Build CSV export and deduplicating CSV import using ONLY the Python standard library and the interfaces from `core` (`ledger.models`, `ledger.storage`).
+      
+      ### Owned files
+      - `ledger/csv_io.py`: CSV export and import with duplicate skipping.
+      - `tests/test_csv_io.py`: Unit tests covering `ledger.csv_io`.
+      
+      ### CSV file format
+      - Encoding:
+        - Export writes UTF-8 (`encoding="utf-8", newline=""`).
+        - Import reads UTF-8 with optional BOM (`encoding="utf-8-sig", newline=""`).
+      - Exact header row (column names and order):
+        - `CSV_FIELDNAMES: tuple[str, ...] = ("type", "date", "amount", "currency", "category", "note")`
+      - Each data row corresponds to `record_to_dict(record)`:
+        - `type`: `"income"` or `"expense"`
+        - `date`: `"YYYY-MM-DD"`
+        - `amount`: fixed-point decimal string via `format_amount`
+        - `currency`: uppercase currency code
+        - `category`: category string
+        - `note`: note string (may be empty, may contain commas/quotes/Chinese characters, handled via stdlib `csv`)
+      
+      ### Required interfaces in `ledger/csv_io.py`
+      - Constant:
+        - `CSV_FIELDNAMES = ("type", "date", "amount", "currency", "category", "note")`
+      - Dataclass:
+        ```python
+        @dataclass(frozen=True)
+        class ImportResult:
+            imported: int
+            skipped: int
+        ```
+      - Functions:
+        - `export_csv(data_path: Path | str, csv_path: Path | str) -> int`:
+          - Loads records via `load_records(data_path)`.
+          - Creates parent directories of `Path(csv_path)` if needed.
+          - Writes header `CSV_FIELDNAMES` and one row per record (`record_to_dict(r)`) using `csv.DictWriter` with `encoding="utf-8", newline=""`.
+          - Raises `LedgerError` on `OSError`.
+          - Returns `len(records)`.
+        - `import_csv(data_path: Path | str, csv_path: Path | str) -> ImportResult`:
+          - Reads `Path(csv_path)` with `encoding="utf-8-sig", newline=""` (raises `LedgerError` if file does not exist or cannot be read).
+          - Uses `csv.DictReader` and validates `reader.fieldnames == list(CSV_FIELDNAMES)`. If file is empty or header does not match `list(CSV_FIELDNAMES)`, raises `LedgerError`.
+          - Parses and validates ALL rows into `list[Record]` BEFORE modifying `data_path`:
+            - For each row (starting at 1-based CSV line number 2, where line 1 is header):
+              - Check for extra columns (`None in row` with non-empty values) or missing columns (any value in `CSV_FIELDNAMES` is `None`); if so, raise `LedgerError` including the 1-based row number.
+              - Call `make_record(row["type"], row["date"], row["amount"], row["currency"], row["category"], row["note"])`; on `ValidationError`, raise `LedgerError` including the 1-based row number and reason.
+          - Loads existing records via `load_records(data_path)`.
+          - Deduplication:
+            - Build `seen = {record_key(r) for r in existing_records}`.
+            - Maintain `merged = list(existing_records)`, `imported = 0`, `skipped = 0`.
+            - For each parsed `record`:
+              - Compute `key = record_key(record)`.
+              - If `key in seen`: `skipped += 1`.
+              - Else: `seen.add(key)`, `merged.append(record)`, `imported += 1`.
+          - If `imported > 0`, calls `save_records(data_path, merged)`.
+          - Returns `ImportResult(imported=imported, skipped=skipped)`.
+      
+      ### Tests in `tests/test_csv_io.py`
+      - Use `unittest.TestCase` and `tempfile.TemporaryDirectory`.
+      - Test exporting empty ledger (writes header only, returns 0) and non-empty ledger (including Chinese text, commas, quotes in `note`/`category`).
+      - Test round-trip export -> import into fresh JSON file preserves all fields.
+      - Test re-importing the same CSV skips all rows (`imported=0, skipped=N`), partial overlap imports only new rows, equivalent amounts (`100` vs `100.00`) and lowercase currency (`usd` vs `USD`) are treated as duplicates, and duplicate rows inside a single CSV file are deduplicated.
+      - Test UTF-8 BOM CSV import succeeds.
+      - Test error handling: missing CSV file, wrong/missing header columns, malformed row (bad date, <=0 amount, extra/missing column) raises `LedgerError` containing the line number and leaves existing JSON file untouched.
+      C-11 (planner): 导出功能将本地 JSON 中的所有记录写入 UTF-8 编码的 CSV 文件，表头固定为 type,date,amount,currency,category,note，且包含逗号或中文的备注原样保留。
+      C-12 (planner): 从相同格式的 CSV 文件导入记录到本地 JSON 文件后，重新读取本地 JSON 文件可得到全部导入记录且六项字段与 CSV 内容一致。
+      C-13 (planner): 重复导入同一份 CSV 文件，或 CSV 文件内包含重复行（类型、日期、规范化十进制金额、大写币种、分类、备注六项完全相同）时，跳过重复记录并返回新增条数与跳过条数。
+      C-14 (planner): CSV 文件缺少必需列或任意一行存在非法字段时抛出包含行号的错误，且原有本地 JSON 文件内容保持不变。
+      C-15 (planner): 运行 `python3 -m unittest discover -s tests -p "test_csv_io.py" -v` 全部通过。
+    T-4: 命令行界面与集成测试  [files: ledger/cli.py, ledger/__main__.py, tests/test_cli.py]  [after: T-1, T-2, T-3]
+      Build the command-line interface (`python3 -m ledger ...`) and end-to-end tests using ONLY the Python standard library and the interfaces from `core`, `reporting`, and `csv_io`.
+      
+      ### Owned files
+      - `ledger/cli.py`: Argument parsing, command handler functions, terminal output formatting, and `main(argv=None) -> int`.
+      - `ledger/__main__.py`: Module entry point calling `raise SystemExit(main())` from `ledger.cli`.
+      - `tests/test_cli.py`: End-to-end tests exercising `main(...)` and `subprocess` (`python3 -m ledger ...`).
+      
+      ### CLI specification & matching function signatures in `ledger/cli.py`
+      Global option:
+      - `--data PATH`: Path to the local JSON data file, default `"ledger.json"`. Must be accepted both before the subcommand (`python3 -m ledger --data path.json add ...`) and after the subcommand (`python3 -m ledger add --data path.json ...`) by defining a shared parent parser with `default=argparse.SUPPRESS` on subparsers and resolving to `Path(getattr(args, "data", "ledger.json"))`.
+      
+      Subcommands and their exact matching handler functions:
+      1. `add`:
+         - CLI options:
+           - `--type {income,expense}` (required)
+           - `--amount AMOUNT` (required)
+           - `--category CATEGORY` (required)
+           - `--date YYYY-MM-DD` (optional, default `None` -> uses `datetime.date.today().isoformat()`)
+           - `--currency CURRENCY` (optional, default `"CNY"`)
+           - `--note NOTE` (optional, default `""`)
+         - Function:
+           `cmd_add(data_path: Path, record_type: str, amount: str, category: str, date_str: str | None = None, currency: str = "CNY", note: str = "") -> Record`
+         - Behavior: resolves `date_str or datetime.date.today().isoformat()`, builds `Record` via `make_record`, loads existing records with `load_records(data_path)`, appends the new record, saves with `save_records(data_path, records)`, returns the created `Record`. CLI prints a confirmation line showing date, type, formatted amount, currency, category, and note.
+      
+      2. `list`:
+         - CLI options:
+           - `--from YYYY-MM-DD` (`dest="start_date"`, optional, default `None`)
+           - `--to YYYY-MM-DD` (`dest="end_date"`, optional, default `None`)
+         - Function:
+           `cmd_list(data_path: Path, start_date: str | None = None, end_date: str | None = None) -> list[Record]`
+         - Behavior: parses non-None `start_date`/`end_date` with `parse_date`; if both are provided and `parsed_start > parsed_end`, raises `ValidationError("Start date cannot be after end date")`. Loads records via `load_records(data_path)`, filters inclusively (`parsed_start <= r.date <= parsed_end`), sorts ascending by `r.date` (stable sort preserving insertion order for same date), and returns the filtered list. CLI prints a readable table/lines with columns date, type, formatted amount, currency, category, note (or a clear message like `"No records found."` when empty).
+      
+      3. `summary`:
+         - CLI options:
+           - `--rates PATH` (`dest="rates_path"`, optional, default `None`)
+           - `--by {month,category,both}` (optional, default `"both"`)
+         - Function:
+           `cmd_summary(data_path: Path, rates_path: Path | None = None, by: str = "both") -> dict[str, list[SummaryRow]]`
+         - Behavior:
+           - Validates `by in ("month", "category", "both")`, else raises `ValidationError`.
+           - Loads records via `load_records(data_path)`.
+           - Loads exchange rates:
+             - If `rates_path is not None`: calls `load_rates(rates_path)` (fails if missing/invalid).
+             - Else if `Path("rates.json").exists()`: calls `load_rates(Path("rates.json"))`.
+             - Else: uses `{"CNY": Decimal("1")}` (so pure-CNY ledgers succeed, while any non-CNY record triggers `LedgerError` from `convert_to_cny`).
+           - Builds result dict with keys:
+             - `"month"`: `summarize_by_month(records, rates)` when `by in ("month", "both")`
+             - `"category"`: `summarize_by_category(records, rates)` when `by in ("category", "both")`
+           - CLI prints clearly labeled sections (e.g. `Monthly Summary (CNY)` and/or `Category Summary (CNY)`) with columns key, income, expense, net (each formatted to 2 decimal places), or a clear empty-state message when a section has no rows.
+      
+      4. `export`:
+         - CLI positional argument:
+           - `csv_path` (required path to output CSV file)
+         - Function:
+           `cmd_export(data_path: Path, csv_path: Path) -> int`
+         - Behavior: calls `export_csv(data_path, csv_path)`, returns count; CLI prints exported record count to stdout.
+      
+      5. `import`:
+         - CLI positional argument:
+           - `csv_path` (required path to input CSV file)
+         - Function:
+           `cmd_import(data_path: Path, csv_path: Path) -> ImportResult`
+         - Behavior: calls `import_csv(data_path, csv_path)`, returns `ImportResult`; CLI prints imported and skipped counts to stdout (clearly showing both numbers, e.g. `Imported 0 records, skipped 3 duplicates.`).
+      
+      Entry point:
+      - `build_parser() -> argparse.ArgumentParser`
+      - `main(argv: list[str] | None = None) -> int`: parses `argv`, dispatches to the corresponding `cmd_*` function, formats stdout output, returns `0` on success. Catches `LedgerError` (including `ValidationError`), prints `f"Error: {exc}"` to `sys.stderr`, and returns `1`.
+      
+      ### Tests in `tests/test_cli.py`
+      - Use `unittest.TestCase`, `tempfile.TemporaryDirectory`, and both direct `main([...])` calls and `subprocess.run([sys.executable, "-m", "ledger", ...])` invocations.
+      - Cover:
+        - Adding income and expense records (with explicit options and with defaults for `--date`, `--currency`, `--note`), verifying JSON persistence.
+        - `--data` working both before and after subcommand.
+        - `list` with no filters, `--from` only, `--to` only, `--from` + `--to` inclusive boundaries, ascending date order, and `--from` > `--to` returning exit code 1 with error on stderr.
+        - `summary` with multi-currency `--rates` file (`--by both`, `--by month`, `--by category`), verifying exact CNY income/expense/net values; pure-CNY summary without rates file; missing rate / missing explicit `--rates` file returning exit code 1 with error on stderr.
+        - `export` followed by `import` into a new JSON file, and re-importing the same CSV reporting 0 imported and N skipped.
+        - Invalid inputs (`add` with negative amount or invalid date, `import` with bad CSV) returning exit code 1 with error on stderr.
+      C-16 (planner): 通过 `python3 -m ledger add` 可记录一笔包含类型、日期、金额、币种、分类、备注的收入或支出并持久化到本地 JSON 文件。
+      C-17 (planner): 通过 `python3 -m ledger list --from 开始日期 --to 结束日期` 仅输出该闭区间内的记录并按日期升序排列，开始日期晚于结束日期时返回非零退出码并在标准错误输出提示。
+      C-18 (planner): 通过 `python3 -m ledger summary --rates 汇率文件` 同时输出按月和按分类的人民币汇总（含总收入、总支出、净额），并支持通过 `--by month` 或 `--by category` 单独查看其中一种。
+      C-19 (planner): 通过 `python3 -m ledger export 文件路径` 导出 CSV，再通过 `python3 -m ledger import 文件路径` 导入同一文件时跳过所有重复记录并在标准输出报告新增 0 条及跳过条数。
+      C-20 (planner): 项目全部代码仅使用 Python 标准库（无第三方依赖），运行 `python3 -m unittest discover -s tests -v` 全部测试通过。
+  approve with: freehands approve R-1 [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]
+  or send back: freehands replan R-1 --note WHY
+
+=== status ===
+R-1 `awaiting_approval`: 做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导
+  T-1 `todo` round 0/4: 核心数据模型与本地 JSON 存储
+  T-2 `todo` round 0/4: 多币种汇率读取与按月按分类汇总
+  T-3 `todo` round 0/4: CSV 导出与去重导入
+  T-4 `todo` round 0/4: 命令行界面与集成测试
+  sessions: 1 | tokens in 145,407 (87,934 cached) / out 28,186 | questions to a person: 0
+refused actions: 0
+exit 3

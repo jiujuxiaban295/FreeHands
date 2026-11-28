@@ -1,0 +1,134 @@
+scheduler process 87679 started
+step 1: R-1 `draft`
+  [R-1 plan] agy: ok in 294s, 486,397 in (352,534 cached) / 29,118 out tokens, onto calls: get_requirement, create_plan
+step 2: R-1 `awaiting_approval`, T-1 `todo`
+  WAITING FOR A PERSON — the plan for R-1 needs approval:
+    为 freehands 增加按需求导出为 JSON 的功能，命令行和网页版共用同一套导出逻辑，保证两边导出的内容完全一致，且不包含任何会话令牌。
+    
+    ## 实施部分
+    
+    - **需求 JSON 导出（命令行与网页版）**（共一部分，无需等待其他部分）：负责把单个需求的全部数据整理为不含会话令牌的 JSON，接入命令行导出指令，在网页版提供对应的下载接口并在需求页加上“导出”按钮，同时补齐自动化测试。
+    
+    ## 我做的决定
+    
+    - **未指定输出文件时的默认输出**：命令行不传输出文件参数时，直接把 JSON 输出到标准输出；传入输出文件参数时，以两格缩进的 UTF-8 格式写入该文件（若文件已存在则直接覆盖），并在标准输出打印一条导出完成的提示。
+    - **JSON 顶层结构**：采用顶层平铺的八个分组，分别对应需求原话与基本信息、人的意见、任务、检查项、变更、缺陷、待决事项和回答、会话用量；原本存为文本的列表字段（如文件列表、依赖关系、忽略路径、待决选项）统一展开为 JSON 数组，开关标记统一转为布尔值。
+    - **历史记录的保留**：重做计划后作废的任务、已删除的检查项以及尚未结束的会话记录都会保留在导出结果里并标明各自状态；刚提交、尚未产生任务或会话的需求同样输出完整的八个分组，对应列表为空数组。
+    - **会话用量与令牌排除方式**：每个会话只导出编号、关联任务、代理名、角色、用途、底层工具名、起止时间、耗时、输入与缓存及输出用量、执行结果、是否推进状态、限额受限信息和错误说明；显式排除会话令牌及内部进程信息，也不导出原始事件日志，确保令牌不会以任何形式出现。
+    - **网页端按钮位置**：在需求页顶部标题栏右侧、“工作记录”按钮旁边增加“导出”按钮，点击后直接触发浏览器下载以需求号命名的 JSON 文件；未选中具体需求的新建页或未选项目页不显示该按钮。
+    
+    ## 超出原话范围的补充
+    
+    以下行为、输出和检查超出字面要求，如不需要可以直接划掉：
+    
+    - **命令行错误与空写入保护**：导出不存在的需求时，沿用仓库现有命令行的惯例以退出码 2 失败并在标准错误输出说明原因，且不会创建目标文件；输出路径无法写入时以退出码 1 失败。
+    - **需求间数据隔离**：同一仓库里存在多个需求时，导出某个需求只包含该需求的数据，不混入其他需求的记录。
+    - **网页端下载响应头与访问限制**：网页导出接口返回附件下载响应头以指定默认文件名；同时沿用仓库现有网页服务的本机主机名校验，拒绝非本机来源请求，并对不存在的需求或项目返回未找到状态。
+    - **附带运行原有网页测试**：验收检查除运行新增的导出测试外，还会运行仓库原有的网页版测试，确认既有网页功能不受影响。
+    
+    T-1: 需求 JSON 导出（命令行与网页版）  [files: freehands/export.py, freehands/cli.py, freehands/web/server.py, freehands/web/static/app.js, freehands/web/static/app.css, tests/test_export.py]
+      Implement requirement JSON export across a shared core module, the CLI, the web server/frontend, and unit/integration tests, using Python 3.12 standard library only.
+      
+      ### 1. Shared export module: `freehands/export.py`
+      
+      Provide two public functions:
+      - `export_requirement(store: Store, requirement_id: str) -> dict`
+      - `export_json(store: Store, requirement_id: str) -> str`
+      
+      `export_json(store, requirement_id)` calls `export_requirement(store, requirement_id)` and returns `json.dumps(data, ensure_ascii=False, indent=2) + "\n"`.
+      
+      `export_requirement(store, requirement_id)` MUST:
+      - Call `req = store.requirement(requirement_id)` first so an unknown requirement raises `RuleError(f"no requirement {requirement_id}")`.
+      - Never query or include `events`, and never select or include `sessions.token` (or internal process/fingerprint columns `valid`, `pgid`, `proc_start`, `state_before`, `state_after`, `final_text`, `harness_session`, `reaped`).
+      - Read directly via `store.requirement(rid)` and SQL queries on `store.db` (do not modify `freehands/store.py`).
+      - Return a dict with **exact top-level keys**:
+        1. `"requirement"`: dict with keys:
+           - `"id"`: `req["id"]`
+           - `"text"`: `req["text"]` (verbatim)
+           - `"status"`: `req["status"]`
+           - `"plan_summary"`: `req["summary"]`
+           - `"report"`: `req["report"]`
+           - `"created"`: `req["created"]`
+        2. `"notes"`: list of dicts from `notes` where `requirement_id = ?`, ordered by `ts, CAST(SUBSTR(id, 3) AS INTEGER)`:
+           - `"id"`, `"kind"`, `"text"`, `"ts"`
+        3. `"tasks"`: list of dicts from `tasks` where `requirement_id = ?` (including `void` tasks), ordered by `CAST(SUBSTR(id, 3) AS INTEGER)`:
+           - `"id"`, `"title"`, `"spec"`, `"files"` (`json.loads(t["files"])`), `"status"`, `"kind"`, `"name"`, `"depends_on"` (`json.loads(t["depends_on"] or "[]")`), `"review_first"` (`bool(t["review_first"])`), `"round"`, `"round_limit"`, `"ruling"` (`bool(t["ruling"])`), `"ruled"` (`bool(t["ruled"])`), `"resume_status"`, `"summary"`
+        4. `"checks"`: list of dicts from `checks c JOIN tasks t ON c.task_id = t.id WHERE t.requirement_id = ?` (including `dropped` checks and checks of `void` tasks), ordered by `CAST(SUBSTR(c.id, 3) AS INTEGER)`:
+           - `"id"`, `"task_id"`, `"text"`, `"source"`, `"status"`
+        5. `"changes"`: list of dicts from `changes ch JOIN tasks t ON ch.task_id = t.id WHERE t.requirement_id = ?`, ordered by `CAST(SUBSTR(ch.id, 4) AS INTEGER)`:
+           - `"id"`, `"task_id"`, `"sha"`, `"round"`, `"summary"`, `"author"`, `"ignored"` (`json.loads(ch["ignored"] or "[]")`)
+        6. `"defects"`: list of dicts from `defects d JOIN tasks t ON d.task_id = t.id WHERE t.requirement_id = ?`, ordered by `CAST(SUBSTR(d.id, 3) AS INTEGER)`:
+           - `"id"`, `"task_id"`, `"change_id"`, `"check_id"`, `"file"`, `"summary"`, `"status"`, `"failed_fixes"`, `"fix_note"`, `"verify_note"`, `"disputed"` (`bool(d["disputed"])`), `"dispute_reason"`, `"ruling_note"`, `"ruling_quote"`, `"closed_by"`
+        7. `"decisions"`: list of dicts from `decisions WHERE requirement_id = ?`, ordered by `CAST(SUBSTR(id, 3) AS INTEGER)`:
+           - `"id"`, `"task_id"`, `"question"`, `"options"` (`json.loads(d["options"])`), `"effects"` (`json.loads(d["effects"])`), `"status"`, `"raised_by"`, `"raised_at"`, `"choice"`, `"note"`, `"new_check"`, `"answered_at"`, `"detail"`, `"kind"`, `"harness"`
+        8. `"sessions"`: list of dicts using explicit SQL column allowlist `SELECT n, task_id, agent, role, purpose, harness, started, ended, seconds, tokens_in, tokens_cached, tokens_out, ok, progressed, limited, limited_until, error FROM sessions WHERE requirement_id = ? ORDER BY n`:
+           - `"n"`, `"task_id"`, `"agent"`, `"role"`, `"purpose"`, `"harness"`, `"started"`, `"ended"`, `"seconds"`, `"tokens_in"`, `"tokens_cached"`, `"tokens_out"`, `"ok"` (`None if s["ok"] is None else bool(s["ok"])`), `"progressed"` (`None if s["progressed"] is None else bool(s["progressed"])`), `"limited"`, `"limited_until"`, `"error"`
+      
+      All 8 keys are always present (empty sections are `[]`). Data belonging to other requirements must never be included.
+      
+      ### 2. CLI command: `freehands/cli.py`
+      
+      - Import `export_json` from `.export`.
+      - Document `freehands export R-1 [--out PATH]` in the module docstring.
+      - Register subparser `"export"` in `parser()`:
+        - Positional argument: `requirement`
+        - Optional argument: `--out` (default `None`, metavar `"FILE"`)
+        - `s.set_defaults(func=cmd_export)`
+      - Implement `cmd_export(args) -> int`:
+        - `store, _ = open_home(args.home)`
+        - Compute `payload = export_json(store, args.requirement)` inside `try ... finally: store.close()` BEFORE opening any output file (so unknown requirements raise `RuleError` and never create `--out`).
+        - If `args.out`: write `payload` to `args.out` with `encoding="utf-8"` (overwriting if it exists) and print `f"exported {args.requirement} to {args.out}"` to stdout.
+        - Else: `sys.stdout.write(payload)`.
+        - Return `0`.
+        - Existing error handling in `main()` handles `RuleError` (stderr + exit 2) and `OSError` (stderr + exit 1).
+      
+      ### 3. Web backend: `freehands/web/server.py`
+      
+      - Import `export_json` from `..export`.
+      - Extend `Handler._send(self, status: int, body: bytes, kind: str, headers: dict[str, str] | None = None) -> None` to send any extra `headers` before `self.end_headers()` while preserving existing headers (`Content-Type`, `Content-Length`, `Cache-Control`, `X-Content-Type-Options`, `Content-Security-Policy`).
+      - In `do_GET`, inside the `/api/p/([0-9a-f]{10})(/.*)` block (after `self._local()` and `self._project(...)` checks), handle:
+        `m2 = re.fullmatch(r"/requirements/(R-\d+)/export", rest)`
+        - Call `body = export_json(store, rid).encode("utf-8")`.
+        - Return `self._send(200, body, "application/json; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{rid}.json"'})`.
+        - Unknown requirement raises `RuleError`, caught by the existing `except RuleError` block and returned as HTTP 404 JSON.
+      
+      ### 4. Web frontend: `freehands/web/static/app.js` and `freehands/web/static/app.css`
+      
+      - In `renderThread()` (`app.js`), add an `"导出"` button (`<button type="button" class="mini export-btn">导出</button>`) alongside the `"工作记录"` / `"回到对话"` toggle button inside a `<div class="head-actions">` container in `#head`.
+      - Clicking the `"导出"` button downloads the requirement's export JSON by creating a temporary `<a>` element with `href = api(`/requirements/${req.id}/export`)` and `download = `${req.id}.json``, appending it to `document.body`, calling `.click()`, and removing it.
+      - Do not add the `"导出"` button to `renderEmpty()` or `renderNoProject()`.
+      - In `app.css`, add `.head-actions { margin-left: auto; display: flex; gap: 0.4rem; align-items: center; }` and remove `margin-left: auto;` from `.log-toggle`.
+      
+      ### 5. Tests: `tests/test_export.py`
+      
+      Write comprehensive `unittest.TestCase` tests (using standard library only, fast and without calling real models) covering:
+      1. Full data export across all 8 top-level keys: verbatim multi-line requirement text, plan_summary, report, replan human notes, voided and active tasks (with decoded `files` and `depends_on`), active/dropped/human/planner checks, changes (with decoded `ignored`), defects (with fix/verify/dispute/ruling fields), decisions (open and answered with `choice`, `note`, `new_check`, `options`, `effects`), and sessions (both ended with usage counts/seconds/error/limited and an active unended session).
+      2. Multi-requirement isolation: populating `R-1` and `R-2` in the same store and verifying exporting `R-1` includes nothing from `R-2`.
+      3. Token exclusion: verifying recursively that no dict key is named `"token"` and no session token value from `store.sessions("R-1")` (ended or active) appears anywhere in CLI output or Web export response.
+      4. CLI behaviour:
+         - `freehands export R-1` exits 0 and stdout parses to expected JSON with exact 8 top-level keys.
+         - `freehands export R-1 --out <file>` exits 0 and file bytes equal stdout bytes from `freehands export R-1`.
+         - `freehands export R-999` exits 2 with error on stderr; passing `--out <file>` does not create `<file>`.
+         - `freehands export R-1 --out <nonexistent_dir>/out.json` exits 1 with error on stderr.
+      5. Web HTTP endpoint and parity:
+         - `GET /api/p/<pid>/requirements/R-1/export` returns 200, `Content-Type: application/json; charset=utf-8`, `Content-Disposition: attachment; filename="R-1.json"`, and response body bytes are byte-for-byte identical to CLI export output.
+         - Unknown requirement (`R-999`) returns 404; unknown project ID returns 404; non-local `Host` header (`evil.example:8765`) returns 403.
+         - Served `/static/app.js` contains the `"导出"` button in `renderThread` pointing to `/requirements/${req.id}/export` and `${req.id}.json`, and not in `renderEmpty` / `renderNoProject`.
+      C-1 (planner): 运行 `freehands export <需求号>` 不带 `--out` 时，命令退出码为 0，标准输出为合法的 UTF-8 JSON，且顶层恰好包含 `requirement`、`notes`、`tasks`、`checks`、`changes`、`defects`、`decisions`、`sessions` 这八个字段。
+      C-2 (planner): 运行 `freehands export <需求号> --out <路径>` 时，命令退出码为 0，在指定路径写入的 JSON 文件内容与不带 `--out` 时的标准输出逐字节一致。
+      C-3 (planner): 导出的 JSON 完整包含该需求的原话、人的意见（含重做计划说明）、所有任务（含已作废任务）、所有检查项（含已删除和人追加的检查项）、所有变更、所有缺陷、所有待决事项及其回答、以及每个会话的用量，且不包含同一存储里其他需求的任何数据。
+      C-4 (planner): 无论是已结束还是仍在进行的会话，导出的 JSON 中都不存在名为 `token` 的字段，且全文不出现该需求任何会话的令牌字符串。
+      C-5 (planner): 对不存在的需求号执行 `freehands export <不存在的需求号>` 时，命令以退出码 2 失败并在标准错误输出提示原因；若同时传了 `--out`，不会创建目标文件。
+      C-6 (planner): 请求网页版导出接口 `GET /api/p/<项目号>/requirements/<需求号>/export` 时，返回 HTTP 200、响应头 `Content-Type` 为 `application/json; charset=utf-8`、`Content-Disposition` 为 `attachment; filename="<需求号>.json"`，且响应体与命令行导出结果逐字节一致。
+      C-7 (planner): 对网页版导出接口传入不存在的需求号或不存在的项目号时返回 HTTP 404，传入非本机 `Host` 请求头时返回 HTTP 403。
+      C-8 (planner): 网页版的需求页标题栏中显示一个“导出”按钮，点击后向该需求的导出接口发起下载（文件名为 `<需求号>.json`），而在未选中需求的新建页或未选项目页中不显示该按钮。
+      C-9 (planner): 运行 `python3 -m unittest tests.test_export` 与 `python3 -m unittest tests.test_web` 全部测试通过。
+  approve with: freehands approve R-1 [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]
+  or send back: freehands replan R-1 --note WHY
+
+=== status ===
+R-1 `awaiting_approval`: 给 freehands 加一个导出功能：命令行 `freehands export <需求号> [--out 文件]`，把一个需求的所有内容（需求原话、人的意见、任务、检查项、变更、缺陷、待决事项和回答、每个会话的用量）导出成一个 JSON
+  T-1 `todo` round 0/4: 需求 JSON 导出（命令行与网页版）
+  sessions: 1 | tokens in 486,397 (352,534 cached) / out 29,118 | questions to a person: 0
+refused actions: 0
+exit 3

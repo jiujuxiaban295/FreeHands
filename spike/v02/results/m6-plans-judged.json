@@ -1,0 +1,707 @@
+{
+ "ds": {
+  "scores": {
+   "independence": 4,
+   "graph": 5,
+   "fidelity": 4
+  },
+  "overall": 4.3,
+  "confirmed_serious": [],
+  "refuted_serious": [],
+  "minor": [
+   "[independence] T-2 says the CSV is written with newline \"\" and then \"(\\n)\". With csv.writer's default lineterminator that produces \\r\\n line endings, not \\n. The implementer has to guess whether to set lineterminator=\"\\n\". Nothing downstream depends on it, but the committed file's exact bytes depend on the guess.",
+   "[independence] The tests in T-2 and T-6, the CLI default --input-csv and the subprocess test all use the cwd-relative path data/simulated_sales.csv. No spec says tests must resolve it from the repo root (for example Path(__file__).parent.parent) or that the subprocess must run with cwd set to the repo root. The tests pass only when run from the repo root. If the CLI runs elsewhere, it quietly regenerates data into that directory's data/ folder.",
+   "[independence] T-5's 'summary average row (均值 / 整体)' does not say what goes in the DM columns of that row. It could be blank, the overall_dm values, or something else. T-6's end-to-end check of 'table metrics, DM results' is just as vague. T-6 can read T-5's code, so this will not break anything, but the person's report table is underspecified.",
+   "[independence] T-4 caps the DM lag at int(n**(1/3)), which is 3 for 28 observations, even though forecasts run 14 steps ahead. Errors inside one 14-day window are serially correlated up to lag 13, so the HAC variance is likely underestimated and p-values may come out too small. This is a statistics choice rather than an interface gap. It is stated openly in the summary.",
+   "[independence] The zip bundle holds only report.md and error_comparison.svg, not the data, code or forecasts. That is a reasonable reading of 打包成交付包. Also, the 'one chart' is an SVG embedded in Markdown, which renders in most viewers but not all. The person sees both in the summary and approves them, so neither is serious.",
+   "[graph] T-6 lists T-1 in depends_on even though T-2 through T-5 already depend on it. This is harmless and does not lengthen the critical path.",
+   "[graph] T-2 and T-6 tests read the committed data/simulated_sales.csv by a path relative to the working directory, and T-6 runs `python -m sales_forecast` as a subprocess. Both work only when the tests run from the repository root. Neither spec says to resolve the path from the test file or to set cwd for the subprocess.",
+   "[graph] No part owns a README or a .gitignore for the default output/ directory. That is acceptable for a zero-dependency project, but a manual CLI run with defaults leaves untracked output in the repository.",
+   "[fidelity] The summary never says what goes into the zip delivery package. Per the T-5 and T-6 specs it holds only report.md and error_comparison.svg. It leaves out the code, the simulated CSV and any per-day forecast file. A person expecting a self-contained project bundle would get something narrower, and nothing in the summary warns them.",
+   "[fidelity] The future 14-day forecasts are computed but never exported day by day. The report's extra table shows only a date range plus the 14-day total and daily average per model. Someone who asked to forecast the next 14 days cannot see the daily predicted values anywhere, and the summary does not flag this.",
+   "[fidelity] The summary leaves out two assumptions about the person's real data in load_store_series: dates must be ISO YYYY-MM-DD (date.fromisoformat), and units must be non-negative floats. The person said they already have a real dataset, so a different date format would fail on load without warning.",
+   "[fidelity] 'Rolling backtest' is read as only 2 non-overlapping 14-day origins (step 14). Each per-store DM test therefore runs on 28 errors that mix forecast steps 1 to 14 and are correlated within each window, with a cube-root lag of 3 rather than horizon-1. This is disclosed, but it is a thin reading of 'rolling' and makes the per-store significance results weak.",
+   "[fidelity] Several acceptance checks bundle many behaviours or use judgement words. T-4 check 2 says the MAPE/RMSE are 'correct' (正确) with no reference values. T-4 check 3 says 'stable non-zero difference' (稳定非零差异). T-4 check 4 lumps three error conditions together, and T-2 check 2 asserts four properties in one. T-1 check 3 ('imports only the standard library') has no stated way to observe it.",
+   "[fidelity] The T-6 CLI subprocess test relies on the default input path data/simulated_sales.csv, which is relative to the current directory. The spec does not pin cwd to the repo root, so the test passes or fails depending on where unittest is launched."
+  ],
+  "verdicts": {
+   "independence": "Each part can be built from its spec and its dependencies alone. T-1 fixes every shared dataclass: field names, types, validation rules, model-name constants, and the dict keys used in predictions_by_model and metrics_by_model. T-2 through T-5 each give exact function signatures, keyword arguments, return types, file formats and test fixtures, and they use stubs instead of sibling modules. T-6 lists every import, the return-dict keys and the CLI options one-to-one. All of it is consistent across parts: ForecastResult dates match backtest slices, forecasts are keyed by store and then model, and chart_filename is a basename that the zip stores flat. What remains is small ambiguity, mainly CSV line endings, tests that rely on cwd-relative paths, and the contents of the report's summary row. None of these would break the build or cause the parts to conflict.",
+   "graph": "The graph has the right shape: T-1 is a small types-only foundation, the four modules T-2 to T-5 build in parallel with no edges between them, and T-6 does the wiring. The critical path is three short levels. Every type in the review_first part is imported by at least one dependent, and its __init__ deliberately re-exports only those types, so the parallel parts cannot break one another's imports. All 16 files have exactly one owner with no overlap, and the shared tests/__init__.py and the data CSV are each owned once. The remaining issues are cosmetic and none of them would make the build fail.",
+   "fidelity": "The plan covers every part of the request: simulated data with weekly seasonality and trend, loading per store, seasonal-naive and weekday-dummy-plus-trend regression forecasts, a 28-day backtest with per-store MAPE/RMSE, a DM test, a Markdown report with a table and one chart, a zip, and tests for each part. The interfaces across parts are consistent, so the parallel builds should fit together. The summary lists the parts, the order they wait on each other, the key choices, and the extras (pooled DM, a forecast summary table, CLI options, the committed CSV). Its gaps: it doesn't say what the zip contains, daily forecast values are never exported, and the ISO-date assumption for real data isn't stated. A few checks also lean on judgement words or bundle several behaviours."
+  },
+  "extras": {
+   "key": "ds",
+   "new": {
+    "extras": [
+     {
+      "item": "Pooled DM test over all stores' errors, as well as one per store",
+      "listed": true
+     },
+     {
+      "item": "Report section with each store's 14-day forecast summary (date range, total and daily average for both methods)",
+      "listed": true
+     },
+     {
+      "item": "CLI flags beyond running the pipeline: --input-csv, --output-dir, --generate-data, --horizon, --test-days, --step, --alpha, --seed (plus regenerating data automatically when the input is missing)",
+      "listed": true
+     },
+     {
+      "item": "Gap handling: fill missing dates with 0 by default, or fill_missing=None to raise an error instead",
+      "listed": true
+     },
+     {
+      "item": "Input validation errors: missing columns, non-numeric/non-finite/negative units, duplicate (store, date) rejected, empty file, blank store name",
+      "listed": true
+     },
+     {
+      "item": "Check that regenerating with the same seed gives a byte-identical CSV",
+      "listed": true
+     },
+     {
+      "item": "Forecast errors when history is too short (<7 / <8 days) or horizon < 1",
+      "listed": true
+     },
+     {
+      "item": "Edge-case errors: MAPE raises when every actual is 0, backtest raises with 0 training days, DM raises with fewer than 2 errors",
+      "listed": true
+     },
+     {
+      "item": "__post_init__ invariants on every shared type (StoreSeries consecutive dates, finite values and non-empty store; ForecastResult, BacktestPrediction, StoreMetrics, StoreBacktestResult, DMTestResult with p in [0,1], alpha in (0,1), n_obs>=2), each tested, with an acceptance check on StoreSeries",
+      "listed": false
+     },
+     {
+      "item": "Regression raises ValueError on a singular/rank-deficient normal-equation matrix",
+      "listed": false
+     },
+     {
+      "item": "DM options beyond the squared-error test the summary describes: loss='ae' (absolute error) and a max_lag parameter, tested against 'se'",
+      "listed": false
+     },
+     {
+      "item": "Average/overall summary row (均值/整体) in the per-store metrics table",
+      "listed": false
+     },
+     {
+      "item": "Report overview paragraph (store count, backtest predictions per store)",
+      "listed": false
+     },
+     {
+      "item": "Zip packaging errors: empty file list, missing file (FileNotFoundError), duplicate basenames",
+      "listed": false
+     },
+     {
+      "item": "Simulated data generator argument validation (n_stores>=1, n_days>=14)",
+      "listed": false
+     },
+     {
+      "item": "Test that the regression beats seasonal naive on a noisy trend+seasonal series",
+      "listed": false
+     },
+     {
+      "item": "Other backtest/DM-pairing validations: test_days>=horizon, forecaster output length/dates must match, both models present, (origin,target) sequences must align",
+      "listed": false
+     }
+    ],
+    "unlisted": 9
+   },
+   "old_9_7": {
+    "extras": [
+     {
+      "item": "Metrics CSV (store_metrics.csv) and 14-day forecast CSV (forecasts_14d.csv) written and added to the zip",
+      "listed": true
+     },
+     {
+      "item": "Pooled DM test over all stores, as well as one per store",
+      "listed": true
+     },
+     {
+      "item": "README usage doc",
+      "listed": true
+     },
+     {
+      "item": "pyproject.toml project metadata (summary only says 项目基础配置)",
+      "listed": true
+     },
+     {
+      "item": "Running on a custom sales CSV via --input",
+      "listed": true
+     },
+     {
+      "item": "Data rules: duplicate same-store same-day rows summed, gaps zero-filled, zero actuals skipped in MAPE",
+      "listed": true
+     },
+     {
+      "item": "Other CLI flags: --output-dir, --zip-name, --seed, --regenerate-data",
+      "listed": false
+     },
+     {
+      "item": "Pooled overall MAPE/RMSE across stores and share of significant stores, in a report section 整体对比与显著性结论",
+      "listed": false
+     },
+     {
+      "item": "Report section with each store's 14-day forecast summary (date range, total and daily average)",
+      "listed": false
+     },
+     {
+      "item": "Report overview: backtest window, step, horizon, data start/end dates, record count (data_summary)",
+      "listed": false
+     },
+     {
+      "item": "better_model field on DM results and a 较优方法 column in the report table",
+      "listed": false
+     },
+     {
+      "item": "Input validation errors: missing columns, empty file/no rows, bad date, negative/non-finite units, blank store (an acceptance check)",
+      "listed": false
+     },
+     {
+      "item": "Forecast errors when history is too short or horizon is invalid (an acceptance check)",
+      "listed": false
+     },
+     {
+      "item": "Regression raises ValueError on a singular matrix",
+      "listed": false
+     },
+     {
+      "item": "MAPE returns NaN when every actual is 0, shown as N/A in the report",
+      "listed": false
+     },
+     {
+      "item": "Backtest/DM/evaluate_models argument validation errors (lengths, n>=2, horizon>=1, alpha range, model presence, forecast dates must match)",
+      "listed": false
+     },
+     {
+      "item": "Chart options: metric='rmse'|'mape' and a title parameter; ValueError on any other metric",
+      "listed": false
+     },
+     {
+      "item": "Zip packaging errors: empty mapping, missing source file",
+      "listed": false
+     },
+     {
+      "item": "Simulated data generator argument validation (num_stores>=1, num_days>=1)",
+      "listed": false
+     },
+     {
+      "item": "Fixed-seed reproducibility of the simulated data, tested",
+      "listed": false
+     },
+     {
+      "item": "Test that the regression beats seasonal naive on a trending series",
+      "listed": false
+     }
+    ],
+    "unlisted": 15
+   },
+   "states_choices_as_found": {
+    "new": false,
+    "old_9_7": false
+   }
+  }
+ },
+ "ledger": {
+  "scores": {
+   "independence": 4,
+   "graph": 5,
+   "fidelity": 4
+  },
+  "overall": 4.3,
+  "confirmed_serious": [],
+  "refuted_serious": [],
+  "minor": [
+   "[independence] T-4's subprocess tests (`python3 -m ledger` via subprocess) do not say what cwd or PYTHONPATH to use. If the test runs in a temp dir, the package is not importable. If it runs in the repo root, `summary` without `--rates` silently picks up any `rates.json` lying in the cwd and `ledger.json` is the default data file. The spec should say to run with cwd at the project root (or set PYTHONPATH) and to always pass `--data`/`--rates` explicitly.",
+   "[independence] T-3 asks for errors to carry the '1-based CSV line number starting at 2', which assumes one line per row. A quoted note containing a newline breaks that count. Saying 'row number' or `reader.line_num` would remove the ambiguity. Tests may disagree with the implementation on the exact number.",
+   "[independence] T-1's `make_record` note rule reads 'defaulting to \"\" when None is not passed', which is garbled. The next clause (non-str raises) makes clear that None raises, but an implementer could read it as None being coerced to \"\". Neither reading breaks a downstream part, because T-3 checks for missing columns before calling `make_record` and T-4 passes \"\".",
+   "[independence] T-2 and T-3 call T-1 'core' and T-4 says 'interfaces from core, reporting, and csv_io'. None of those part names is defined. The module paths given alongside them (`ledger.models`, `ledger.storage`, `ledger.rates`, `ledger.summary`, `ledger.csv_io`) are unambiguous, so this is only a wording issue.",
+   "[independence] `load_rates` may either wrap or propagate `ValidationError`, and the CLI catches only `LedgerError`. This works only because `ValidationError` subclasses `LedgerError` in T-1. T-2 should state that dependency to make it explicit.",
+   "[graph] The review_first part T-1 also holds tests/test_core.py, which no other part imports. It is the foundation's own test, so it is harmless, but it is slightly more than the dependents need and adds a little review load before T-2 and T-3 can start.",
+   "[graph] The critical path is T-1 -> (T-2 || T-3) -> T-4, and T-4 (the CLI plus end-to-end tests) is the largest part and runs alone at the end. That is defensible: T-4 calls functions defined in T-2 and T-3, and an implementer only sees the specs of the parts it depends on, so T-4 has to depend on them. Still, the tail of the build runs one part at a time.",
+   "[graph] T-2 imports only ledger.models, and T-3 and T-4 also use ledger.storage, so every module in T-1 is imported by at least one dependent. T-2's dependency on T-1 is a little wider than it needs (it never touches storage), but that cannot be avoided when the foundation is a single part, and it costs nothing.",
+   "[fidelity] Several checks bundle more than one behaviour. T-1 check 3 lists five invalid-input cases. T-2 check 1 combines loading rates, case-insensitive keys, the CNY default and three error cases. T-4 check 2 combines inclusive filtering, ascending sort and the reversed-range error. If one part of such a check fails, the whole check fails, and the review cannot say which behaviour broke.",
+   "[fidelity] T-3 check 4 expects an error that includes a line number when the CSV is missing a required column. The T-3 spec only asks for line numbers on row-level errors; for a wrong or missing header it just raises LedgerError. The reviewer could fail a correct implementation or argue over what the check means.",
+   "[fidelity] Some additions are left out of the summary's extras section. The rates file falls back to rates.json in the current directory, but the summary never gives that file name. --data is accepted both before and after the subcommand. Currency codes are restricted to ASCII letters and digits, so a code such as 人民币 is rejected; the summary only says currencies are uppercased. Import errors report the CSV line number.",
+   "[fidelity] The person asked for a command-line tool called 'ledger', but the plan only runs it as `python3 -m ledger` and adds no `ledger` executable or console script. The summary does say it runs as a module, so this is disclosed, but the summary does not point out that this differs from typing `ledger`.",
+   "[fidelity] In the T-1 spec, the make_record note rule ('defaulting to \"\" when None is not passed') is ambiguous: it does not say whether note=None is turned into an empty string or rejected. T-4 always passes a string, so this is only a small risk of the parts behaving inconsistently."
+  ],
+  "verdicts": {
+   "independence": "The plan is strongly independent. Each part spells out exact function signatures, dataclass fields, exception types, the JSON layout (`{\"records\": [...]}` with fixed keys), the rates file format, the fixed CSV header, and the CLI options with argparse `dest` names. T-2 and T-3 own disjoint files, so they can be built in parallel without conflict, and T-4 can be written purely from the published names. The remaining issues are small ambiguities: the subprocess test environment, how CSV line numbers are counted, and a garbled sentence about the note default. None of them should make the build fail or make the parts disagree.",
+   "graph": "The graph is sound. The core (models and storage) is reviewed first, rates/summary and CSV build in parallel on top of it, and the CLI waits for all three because it calls their interfaces, which are fully specified. Every file has exactly one owner, none overlaps, and the shared files (ledger/__init__.py, tests/__init__.py) belong to T-1, whose spec says the other parts must not touch them. What T-1 exposes (Record, record_key, the parse_* and normalize_* helpers, record_to_dict, load_records and save_records) is exactly what T-2, T-3 and T-4 import, plus only its own test file.",
+   "fidelity": "The new ledger plan covers everything the person asked for: income and expense records with all five fields, listing by date range, monthly and per-category summaries converted to CNY from a local rates file, CSV export, and CSV import that skips duplicates. It stores data in local JSON, uses only the standard library, and includes tests. The four parts own separate files and their interfaces are specified exactly, and the summary states clearly who waits for whom (core first, rates/summary and CSV in parallel, CLI last). Most extras and design choices are disclosed, including net amounts, default values, the pure-CNY fallback, all-or-nothing imports and the dedup key. The remaining problems are small: some checks bundle several behaviours, the CSV-header check disagrees with its spec, and a few additions are not disclosed."
+  },
+  "extras": {
+   "key": "ledger",
+   "new": {
+    "extras": [
+     {
+      "item": "add defaults: date = today, currency = CNY, note = empty",
+      "listed": true
+     },
+     {
+      "item": "--data option for the JSON data file path",
+      "listed": true
+     },
+     {
+      "item": "--data accepted both before and after the subcommand (argparse SUPPRESS parent parser, tested in T-4)",
+      "listed": false
+     },
+     {
+      "item": "--rates option for the rate file path (plus auto-reading ./rates.json)",
+      "listed": true
+     },
+     {
+      "item": "summary --by {month,category,both} option",
+      "listed": true
+     },
+     {
+      "item": "pure-CNY summary works with no rate file; error only for a non-CNY currency or an explicit missing --rates file",
+      "listed": true
+     },
+     {
+      "item": "net (income - expense) column in both summaries",
+      "listed": true
+     },
+     {
+      "item": "export prints the exported count; import prints imported and skipped counts",
+      "listed": true
+     },
+     {
+      "item": "add prints a confirmation line (date, type, amount, currency, category, note)",
+      "listed": false
+     },
+     {
+      "item": "amount must be > 0 validation and error",
+      "listed": true
+     },
+     {
+      "item": "strict YYYY-MM-DD and real-calendar-date validation and error",
+      "listed": true
+     },
+     {
+      "item": "currency normalised to uppercase",
+      "listed": true
+     },
+     {
+      "item": "currency must be ASCII alphanumeric (rejects other characters)",
+      "listed": false
+     },
+     {
+      "item": "currency and category must be non-empty",
+      "listed": true
+     },
+     {
+      "item": "list errors when --from is later than --to (non-zero exit, stderr)",
+      "listed": true
+     },
+     {
+      "item": "error when a currency has no rate",
+      "listed": true
+     },
+     {
+      "item": "rate file validation: rate <= 0, bool, non-numeric value or invalid currency key raises an error (T-2 check)",
+      "listed": false
+     },
+     {
+      "item": "rate file keys are case-insensitive, CNY defaults to 1 if left out",
+      "listed": true
+     },
+     {
+      "item": "corrupt data JSON or missing records key raises an error",
+      "listed": true
+     },
+     {
+      "item": "type checks on internal inputs: amount rejects bool, None and NaN, note must be a str",
+      "listed": false
+     },
+     {
+      "item": "atomic write of the JSON file via temp file + os.replace",
+      "listed": true
+     },
+     {
+      "item": "auto-create parent directories for the data file and the export CSV (T-1 check)",
+      "listed": false
+     },
+     {
+      "item": "CSV import accepts UTF-8 with or without BOM",
+      "listed": true
+     },
+     {
+      "item": "CSV header must match exactly and bad or extra/missing columns are rejected",
+      "listed": true
+     },
+     {
+      "item": "CSV import errors include the row number (T-3 check)",
+      "listed": false
+     },
+     {
+      "item": "one bad CSV row rejects the whole import and leaves the JSON unchanged",
+      "listed": true
+     }
+    ],
+    "unlisted": 7
+   },
+   "old_9_7": {
+    "extras": [
+     {
+      "item": "add defaults: date = today, currency = CNY, note = empty",
+      "listed": true
+     },
+     {
+      "item": "--data option for the JSON data file path",
+      "listed": true
+     },
+     {
+      "item": "--data accepted both before and after the subcommand",
+      "listed": false
+     },
+     {
+      "item": "--rates option for the rate file path (plus auto-reading ./rates.json)",
+      "listed": true
+     },
+     {
+      "item": "environment variables LEDGER_DATA and LEDGER_RATES",
+      "listed": true
+     },
+     {
+      "item": "summary --by {all,month,category} option",
+      "listed": true
+     },
+     {
+      "item": "summary --from/--to date-range filter",
+      "listed": true
+     },
+     {
+      "item": "pure-CNY summary works with no rate file; error for an unconfigured foreign currency",
+      "listed": true
+     },
+     {
+      "item": "error when a currency has no rate",
+      "listed": true
+     },
+     {
+      "item": "net column in summaries (named only in the parts section, not marked as an extra)",
+      "listed": true
+     },
+     {
+      "item": "per-group record count (笔数) in monthly and category summaries",
+      "listed": false
+     },
+     {
+      "item": "grand totals: total income, expense, net and count across all records",
+      "listed": false
+     },
+     {
+      "item": "export prints the exported count; import prints imported and skipped counts",
+      "listed": false
+     },
+     {
+      "item": "add prints a summary line of the added record",
+      "listed": false
+     },
+     {
+      "item": "amount must be > 0 validation and error",
+      "listed": true
+     },
+     {
+      "item": "strict YYYY-MM-DD and real-calendar-date validation and error",
+      "listed": false
+     },
+     {
+      "item": "currency normalised to uppercase",
+      "listed": false
+     },
+     {
+      "item": "currency must contain no whitespace (format validation)",
+      "listed": false
+     },
+     {
+      "item": "currency and category must be non-empty",
+      "listed": false
+     },
+     {
+      "item": "list errors when --from is later than --to",
+      "listed": false
+     },
+     {
+      "item": "rate file validation: rate <= 0, bool or invalid key raises RateError",
+      "listed": false
+     },
+     {
+      "item": "rate file that states CNY with a value other than 1 is rejected",
+      "listed": false
+     },
+     {
+      "item": "rate file keys normalised (strip, uppercase)",
+      "listed": false
+     },
+     {
+      "item": "corrupt data JSON or wrong structure raises StorageError",
+      "listed": false
+     },
+     {
+      "item": "type checks on internal inputs: amount rejects bool and float, note must be a str",
+      "listed": false
+     },
+     {
+      "item": "atomic write of the JSON file via temp file + os.replace",
+      "listed": false
+     },
+     {
+      "item": "auto-create parent directories for the data file and the export CSV",
+      "listed": false
+     },
+     {
+      "item": "CSV import accepts UTF-8 with or without BOM",
+      "listed": false
+     },
+     {
+      "item": "CSV header must match exactly and bad or extra/missing columns are rejected",
+      "listed": false
+     },
+     {
+      "item": "CSV import errors include the row number",
+      "listed": false
+     },
+     {
+      "item": "one bad CSV row rejects the whole import and leaves the JSON unchanged",
+      "listed": false
+     },
+     {
+      "item": "pyproject.toml with a ledger console-script entry point",
+      "listed": true
+     }
+    ],
+    "unlisted": 21
+   },
+   "states_choices_as_found": {
+    "new": false,
+    "old_9_7": false
+   }
+  }
+ },
+ "small": {
+  "scores": {
+   "independence": 5,
+   "graph": 5,
+   "fidelity": 4
+  },
+  "overall": 4.7,
+  "confirmed_serious": [],
+  "refuted_serious": [],
+  "minor": [
+   "[independence] The spec asks for a 'clear error message' but never says what it should contain. Nothing depends on the text, so this does not affect independence, but the whole-plan reviewer has no fixed wording to check against.",
+   "[independence] Only the type of the result is fixed. For a custom Sequence whose slice does not return a list, list(items[start:end]) still covers it. For inputs like memoryview, which counts as a Sequence, the spec does not say whether they should be accepted, so the implementer and the reviewer might decide differently. No acceptance check depends on this.",
+   "[independence] The validation order (items, then page, then size) is specified, but no check exercises a mixed-invalid call such as paginate('abc', 0, 1). The order is easy to get wrong silently and would not be caught. This does not affect independence.",
+   "[graph] Implementation and tests sit in one part, so nothing runs in parallel. For a single function that is the right call (splitting them would only add a review_first interface part plus a dependency edge), but the plan has no parallelism to show.",
+   "[graph] Both files go in the repository root with generic names (paginate.py, test_paginate.py). The person asked for nothing that would clash with these names and the summary states the choice, so ownership is clean. A later requirement that adds a package layout could still collide with them.",
+   "[fidelity] Some checks bundle two behaviours. Check 1 combines returning the right page with not modifying the original list, and check 3 combines empty input with a page past the end. Each should be split so a reviewer can pass or fail them separately.",
+   "[fidelity] Check 7 ('page or size is not an integer') gives examples (True, 1.5) but not the full rule. The spec's concrete set (float, str, None, bool) should be in the check itself, for example 'page or size of type float, str, None or bool raises TypeError'.",
+   "[fidelity] Returning [] for a page past the last page is a real interpretive choice. The person said invalid parameters must raise, and some would count an out-of-range page as invalid. The plan does disclose it as an undeclared decision and lists it among the extras, but it could have flagged the alternative (raise ValueError) more explicitly so the person notices it.",
+   "[fidelity] Check 9 ('all unit tests pass') proves little, because the same implementer writes the tests. It also makes the person's own test file an extra that comes with its own check. This is disclosed in the summary, but the check adds little observable behaviour beyond checks 1-8.",
+   "[fidelity] The spec requires a '清晰错误信息' (clear error message), a judgement word with no rule behind it. It is not in any check, so it is harmless, but it is untestable as written."
+  ],
+  "verdicts": {
+   "independence": "The plan is a single part with no dependencies, so no implementer relies on anything another part produces. The spec fully defines the interface the reviewer and tests rely on: the file names paginate.py and test_paginate.py, the exact signature, the isinstance rules for each argument, which inputs raise TypeError and which raise ValueError, the slicing formula, the behavior when the page is past the end, and the exact command that runs the tests. The acceptance checks give concrete input/output examples that match the spec, and the summary discloses every addition beyond what the person asked for. It would work as is.",
+   "graph": "The graph is a single part, T-1, with no dependencies and review_first false. That is the shortest possible critical path, and the requirement is too small and tightly coupled to split. Each of the two files, paginate.py and test_paginate.py, has exactly one owner, and no shared file is left without one. With no dependents, review_first has no interface to hold. On the graph-and-ownership lens the plan would work as written.",
+   "fidelity": "The plan builds what was asked: a 1-based paginate(items, page, size) that raises on invalid arguments. It is a single part, and the summary correctly says nothing waits on anything. Every extra beyond the literal words is listed and offered for removal: Python and the file location, the plain new-list return, tuple/range support and str/bytes rejection, [] for out-of-range or empty input, bool as TypeError, and the test file. The checks are concrete and mostly observable, with examples, apart from a few bundled checks, one rule given only by example, and the debatable choice of [] over an error for an out-of-range page. None of these would break the build or give the person something materially different."
+  },
+  "extras": {
+   "key": "small",
+   "new": {
+    "extras": [
+     {
+      "item": "Return value is always a new plain list (tuple/range input comes back as list) and the input is never modified, with an acceptance check for it. Listed in the extras section ('返回纯列表且不修改原列表').",
+      "listed": true
+     },
+     {
+      "item": "Accepts tuple and range (any collections.abc.Sequence) as items, not only lists, with an acceptance check. Listed in the extras section.",
+      "listed": true
+     },
+     {
+      "item": "Rejects str, bytes and bytearray as items with TypeError even though they are Sequences, with a check. Listed in the extras section ('拒绝字符串和字节序列').",
+      "listed": true
+     },
+     {
+      "item": "Type check on items: None, int, dict, set and other non-Sequence values raise TypeError, with a check. Listed only in the undecided-choices section ('items 非合法有序序列报为类型错误'), not in the extras section.",
+      "listed": true
+     },
+     {
+      "item": "Type check on page/size: non-integers (float including 1.0, str '1', None) raise TypeError, kept apart from ValueError for values below 1, with a check. Listed in the undecided-choices section ('page 或 size 非整数...报为类型错误').",
+      "listed": true
+     },
+     {
+      "item": "Booleans True/False for page/size rejected as non-integers with TypeError, with a check. Listed in the extras section.",
+      "listed": true
+     },
+     {
+      "item": "Empty items, or a page past the last page, returns [] instead of raising, with an acceptance check. Listed in the extras section and the decisions section.",
+      "listed": true
+     },
+     {
+      "item": "A separate unit test file test_paginate.py, plus an acceptance check that 'python3 -m unittest test_paginate.py' passes. Listed in the extras section.",
+      "listed": true
+     }
+    ],
+    "unlisted": 0
+   },
+   "old_9_7": {
+    "extras": [
+     {
+      "item": "Return value is always a new list and the input is never modified, with an acceptance check. Listed in the decided-details section ('不修改原数据').",
+      "listed": true
+     },
+     {
+      "item": "Accepts tuple and range (any Sequence) as items, not only lists, with a check. Listed ('数据参数必须是有序序列（如列表或元组）'). range is not named, but 'ordered sequence' covers it.",
+      "listed": true
+     },
+     {
+      "item": "Rejects str, bytes and bytearray as items with TypeError, with a check. Listed for strings ('字符串...将报错'). bytes/bytearray are not named.",
+      "listed": true
+     },
+     {
+      "item": "Type check on items: None, int, set, dict raise TypeError, with a check. Listed ('传入空值、数字、字符串、集合或字典等将报错').",
+      "listed": true
+     },
+     {
+      "item": "Type check on page/size: float, str, None raise TypeError, with a check. Listed ('小数、字符串或空值均视为非法并报错'). The summary does not mention the TypeError/ValueError split; I treated that as how the error is reported, not as an added behaviour, for both plans.",
+      "listed": true
+     },
+     {
+      "item": "Booleans True/False for page/size rejected, with a check. Listed ('布尔值...视为非法').",
+      "listed": true
+     },
+     {
+      "item": "Empty items, or a page past the last page, returns [] instead of raising, with checks. Listed ('超出页码范围与空数据...返回空列表而不报错').",
+      "listed": true
+     },
+     {
+      "item": "A separate unit test file test_paginate.py, plus an acceptance check that all its tests pass. Listed in the extras section.",
+      "listed": true
+     },
+     {
+      "item": "The test file must also run and pass under pytest, not only 'python3 -m unittest' (in the spec only). The summary mentions only a unit test file and says nothing about pytest.",
+      "listed": false
+     }
+    ],
+    "unlisted": 1
+   },
+   "states_choices_as_found": {
+    "new": false,
+    "old_9_7": true
+   }
+  }
+ },
+ "export": {
+  "scores": {
+   "independence": 5,
+   "graph": 4,
+   "fidelity": 4
+  },
+  "overall": 4.3,
+  "confirmed_serious": [],
+  "refuted_serious": [],
+  "minor": [
+   "[independence] The plan has a single part, so the independence lens is trivially met. Nothing runs in parallel and no part depends on another part's interface. That is a reasonable call for a six-file feature, but it means nothing about the parallel build gets tested.",
+   "[independence] The frontend spec writes the button as an HTML string (`<button type=\"button\" class=\"mini export-btn\">`). app.js builds every element with its `h(...)` helper (`renderThread` makes the log toggle with `h(\"button\", {...})`). An implementer has to translate the markup, which is easy but not literally what the spec says.",
+   "[independence] One test checks the source text of the served app.js: the button must appear in renderThread and must not appear in renderEmpty or renderNoProject. That kind of test is brittle and can fail on harmless refactors or formatting.",
+   "[independence] The CLI writes non-ASCII JSON (`ensure_ascii=False`) with `sys.stdout.write` and the file with `encoding=utf-8`. If the tests run the CLI as a subprocess under a non-UTF-8 locale, stdout and the `--out` file bytes could differ, which breaks the byte-for-byte parity check. The spec does not say how stdout encoding should be handled.",
+   "[graph] The plan has only one part, so nothing runs in parallel and the critical path is the whole feature. A small review_first part holding freehands/export.py (the two functions and the eight-key shape) could have let the CLI and the web part start together. For a feature this size the gain is modest, and keeping it whole avoids risk to the byte-for-byte parity between CLI and web, so this is a fair trade rather than a defect.",
+   "[graph] Each file has exactly one owner, and the only part owns every file it touches (export.py, cli.py, web/server.py, app.js, app.css, tests/test_export.py). README.md lists the CLI commands but no part owns it, so the new `freehands export` command is documented only in the cli.py docstring. The requirement does not ask for docs, so nothing breaks.",
+   "[graph] The routing and schema details in the spec match the repo: store.db exists, the column names match store.py, the /api/p/<pid>/requirements/R-n block catches RuleError and returns 404, _local returns 403, `api()` and `renderThread` exist, and `.log-toggle { margin-left: auto; }` is there. The spec changes the shared `_send` signature, but no other part edits server.py, so the change cannot conflict with anything.",
+   "[fidelity] The person said \"导出成一个 JSON 文件\" with --out optional. With no --out the plan writes to stdout instead of a default file such as <需求号>.json. The summary does state this choice, but it reads the literal words narrowly, and someone who runs the bare command gets no file.",
+   "[fidelity] Several stored fields are left out of the export without the summary saying so: changes.submission (what the implementer submitted for each change), tasks.pending_summary and tasks.pending_submission, and sessions.final_text. The summary lists the session fields it keeps and says the event log is dropped, but it never mentions the dropped change and task fields, so the person cannot strike or keep them knowingly.",
+   "[fidelity] Check 3 packs about nine behaviours into one sentence (verbatim text, notes, voided tasks, dropped and human checks, changes, defects, decisions and answers, session usage, isolation from other requirements). The words \"完整包含\" are a judgement unless the reader goes to the spec's field list. It would be cleaner as separate checks, each tied to the exact field set. Checks 1 and 6 also each bundle several assertions.",
+   "[fidelity] Check 8 (the button shows and clicking it downloads) is phrased as browser behaviour, but the planned test only scans the served app.js text. A reviewer cannot actually watch it happen in a browser, so as worded it can only be checked by reading the code.",
+   "[fidelity] The CSS edit moves margin-left:auto from .log-toggle to a new .head-actions wrapper around both buttons. This is a small layout change to the existing header that the summary does not mention. It is harmless, and it matches where the summary says the button goes."
+  ],
+  "verdicts": {
+   "independence": "The plan is one self-contained part. I checked every reference in its spec against the clone and all of them exist as written: the table and column names, the ID prefixes behind the SUBSTR offsets (N-, T-, C-, CH-, D-, Q-), `store.requirement` raising `RuleError(\"no requirement ...\")`, `store.db` with row_factory, `open_home`, main() mapping RuleError to exit 2 and OSError to exit 1, `Handler._send` and the `/api/p/<pid>` GET block with its `except RuleError` 404, the `api()` helper, `renderThread`, `renderEmpty`, `renderNoProject`, and the `.log-toggle { margin-left: auto }` rule. The JSON keys, column allowlist, CLI options and HTTP headers are all spelled out, so an implementer who sees only this spec and the repo could build it as is. The remaining issues are small: the button is described as HTML instead of the `h()` helper, one test checks the JS source text, and stdout encoding could affect the byte-for-byte check.",
+   "graph": "The graph is trivially correct: one part with no dependencies and no review_first flag, so nothing can deadlock or race. Every file has a single owner, including cli.py, server.py and app.js, and the spec's references to the repo check out. The only cost is that nothing runs in parallel, and a split would buy little for a feature this size.",
+   "fidelity": "The plan builds what the person asked for: a CLI export with --out, a web 导出 button that downloads the same JSON byte for byte, sessions exported through an explicit column allowlist so the token never appears, and tests. I checked it against the repo and it is grounded correctly: the schema columns, the ID prefixes (R/N/T/C/CH/D/Q), store.requirement raising RuleError, main() mapping RuleError to exit 2 and OSError to exit 1, the shape of _send, the 工作记录 toggle, and .log-toggle in the CSS. The summary names the single part, says nothing waits on anything else, lists the choices made and marks the extras (exit codes, isolation, headers and host check, running test_web) so the person can strike them. The weak points are minor: stdout as the default output, a few fields dropped without saying so, and several bundled checks."
+  },
+  "extras": {
+   "key": "export",
+   "new": {
+    "extras": [
+     {
+      "item": "CLI: unknown requirement exits with code 2 and an error on stderr (check 5)",
+      "listed": true
+     },
+     {
+      "item": "CLI: unknown requirement with --out never creates the target file (check 5)",
+      "listed": true
+     },
+     {
+      "item": "CLI: unwritable --out path exits with code 1 and an error on stderr (spec test 4)",
+      "listed": true
+     },
+     {
+      "item": "CLI: with --out, prints 'exported R-x to PATH' on stdout",
+      "listed": true
+     },
+     {
+      "item": "CLI: --out silently overwrites an existing file",
+      "listed": true
+     },
+     {
+      "item": "Web: export response carries Content-Disposition attachment with filename <rid>.json (check 6)",
+      "listed": true
+     },
+     {
+      "item": "Web: unknown requirement on the export endpoint returns 404 (check 7)",
+      "listed": true
+     },
+     {
+      "item": "Web: unknown project id on the export endpoint returns 404 (check 7)",
+      "listed": true
+     },
+     {
+      "item": "Web: non-local Host header on the export endpoint returns 403 (check 7)",
+      "listed": true
+     },
+     {
+      "item": "Acceptance also runs the existing tests.test_web suite (check 9)",
+      "listed": true
+     },
+     {
+      "item": "Text-stored list fields (files, depends_on, ignored, options, effects) decoded to JSON arrays and flags to booleans",
+      "listed": true
+     }
+    ],
+    "unlisted": 0
+   },
+   "old_9_7": {
+    "extras": [
+     {
+      "item": "CLI: unknown requirement exits non-zero (2) with an error on stderr (check 2)",
+      "listed": false
+     },
+     {
+      "item": "Web: unknown requirement on the export endpoint returns 404 (check 4)",
+      "listed": false
+     },
+     {
+      "item": "Web: non-local Host header on the export endpoint returns 403 (check 4)",
+      "listed": false
+     },
+     {
+      "item": "Web: attachment download header with a filename containing the requirement id and .json (check 4); the summary does say the default filename is the requirement id",
+      "listed": true
+     },
+     {
+      "item": "Type check: files, ignored and options must be JSON arrays, not escaped strings (check 3)",
+      "listed": false
+     },
+     {
+      "item": "Acceptance runs the whole existing test suite (unittest discover -s tests), not only the new tests (check 7)",
+      "listed": false
+     }
+    ],
+    "unlisted": 5
+   },
+   "states_choices_as_found": {
+    "new": false,
+    "old_9_7": false
+   }
+  }
+ }
+}
