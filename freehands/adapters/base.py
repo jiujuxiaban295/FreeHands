@@ -1,19 +1,47 @@
 """What every adapter shares: the normalized run report, starting a harness in its own process
-group so the scheduler can record it and kill it whole, and the rule for when a session is over.
+group so the scheduler can record it and kill it whole, the rule for when a session is over, and
+the probe that tells a session that is working from one that is stuck.
 
 When a session is over. A reply is not the end: an agent often answers, waits for something it
 started in the background, and answers again with the result. The end is the session's goal
 being reached in the store (the scheduler passes `Launch.goal`: for an implementer, a submitted
-change or a question to a person; for a reviewer, a verdict; and so on), or the time running out.
-So when a harness's turn ends without the goal:
+change or a question to a person; for a reviewer, a verdict; and so on), or the session being
+stuck (see below). So when a harness's turn ends without the goal:
 
     1. if processes the agent started are still running, wait for them (they are not killed);
     2. once they are done, tell the agent so in the same session (`Launch.nudge`, fixed text),
        and let it carry on, at most `max_nudges` times;
     3. once the goal is reached, nudge no more, but let the turn that reached it end by itself:
        an agent that submitted and is still running its tests or tidying up is not cut off. Only
-       the session's timeout stops a turn.
+       being stuck (or an optional hard timeout) stops a turn.
     4. when the session is over, kill everything it started.
+
+Stuck, not slow. A session has no time limit of its own by default (`Launch.timeout` 0): some
+work, a training run, a long build, takes hours, and the harnesses have their own limits for a
+call that hangs. What FreeHands watches instead is whether anything happens (`Pulse`). Each of
+these is a sign of life:
+
+    * the harness writes output (an event, a message chunk, anything on stdout or stderr);
+    * a process joins the session's family, or one of its members ends;
+    * the family's processes use CPU: CPU_STEP seconds of it since the last sign of life. The
+      harness process itself, the ontology MCP server and an ACP agent's helpers are left out:
+      a runtime that idles still ticks, and would keep a session that waits on nothing alive.
+
+A session with no sign of life for `Launch.stall` seconds is stuck: a turn is stopped, and a
+wait for background work ends as if that work were a server left running (nudge anyway). Work
+that prints nothing and uses almost no CPU for that long (waiting on a remote job) looks stuck
+too; raise `stall` for it.
+
+Alive, not progressing. A session can be very much alive and still go nowhere: an agent that
+keeps talking, editing and undoing, re-running the same failing command. Unlike a long silent
+step, that costs tokens all the time. So the probe also keeps a talk clock: it runs only while the
+harness produces output (counted in buckets of up to TALK_BUCKET_S seconds), and it is reset by
+progress. Progress is read every PROGRESS_CHECK_S seconds or so (`Launch.progress`, from the
+scheduler: the store's fingerprint of the requirement, plus a fingerprint of the worktree's code
+for a session that may write), and counts only when the value was never seen before in the
+session, so an edit that is undone again is not progress. `Launch.churn` seconds of talk with no
+progress = spinning: the turn is stopped, as for a stuck one. A long silent step (training, a
+build) does not run the talk clock, so it is never taken for spinning.
 
 "Everything it started" is tracked as a family tree, not a process group: harnesses run their
 shells detached (dsh's bash sessions call setsid), so their work lives in other groups and
@@ -26,6 +54,7 @@ its parent dies and it is re-parented, and a recorded pid that now belongs to a 
 from __future__ import annotations
 
 import json
+import math
 import os
 import signal
 import subprocess
@@ -37,10 +66,14 @@ from typing import Callable
 
 PACKAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(PACKAGE, "mcp_server.py")
-DEFAULT_TIMEOUT_S = 900
+DEFAULT_TIMEOUT_S = 0  # no hard limit on a session: being stuck ends it, not being long
+DEFAULT_STALL_S = 900  # no sign of life for this long = stuck
+DEFAULT_CHURN_S = 1800  # this much talk with no progress = spinning
+PROGRESS_CHECK_S = 300  # how often progress is read, at most (it takes git commands)
+TALK_BUCKET_S = 30  # output anywhere in a bucket of this many seconds counts the whole bucket as talk
+CPU_STEP = 2.0  # CPU seconds the family must use since the last sign of life to count as one
 IDLE_S = 5  # for an agent that stays alive (ACP): this long with no output and no background work = idle
 MAX_NUDGES = 2
-BACKGROUND_WAIT_S = 600  # the longest wait for background work after one turn (within the session's timeout)
 POLL_S = 0.5
 
 
@@ -89,13 +122,18 @@ class Launch:
     writable: bool  # may the harness change files in cwd
     raw_path: str | None = None
     on_spawn: Callable[[int], None] | None = None  # called with the harness pid (= its process group)
-    timeout: float = DEFAULT_TIMEOUT_S  # for the whole session, every turn and wait included
+    timeout: float = DEFAULT_TIMEOUT_S  # hard limit for the whole session, every turn and wait; 0 = none
     env: dict | None = None  # the harness process's own environment; None inherits the scheduler's
     goal: Callable[[], bool] | None = None  # has the session done what it is for? read from the store
     nudge: str = ""  # fixed text that tells the agent to carry on; empty = never nudge
     max_nudges: int = MAX_NUDGES
     idle: float = IDLE_S
-    background_wait: float = BACKGROUND_WAIT_S
+    stall: float = DEFAULT_STALL_S  # no sign of life for this long = stuck; 0 = never judged stuck
+    progress: Callable[[], str] | None = None  # a value that changes when the work moves; None = not watched
+    churn: float = DEFAULT_CHURN_S  # this much talk with no progress = spinning; 0 = never judged spinning
+
+    def deadline(self, started: float) -> float:
+        return started + self.timeout if self.timeout > 0 else math.inf
 
     def reached(self) -> bool:
         if self.goal is None:
@@ -139,7 +177,7 @@ def popen(cmd: list[str], launch: Launch, **kw) -> subprocess.Popen:
     return proc
 
 
-def _drain(stream, sink: list[bytes]) -> None:
+def _drain(stream, sink: list[bytes], heard: Callable[[], None] | None = None) -> None:
     """Take whatever is there as soon as it is there: a blocking full-buffer read would lose all of
     it if some leftover process kept the pipe open past the harness's exit."""
     fd = stream.fileno()
@@ -149,6 +187,8 @@ def _drain(stream, sink: list[bytes]) -> None:
             if not chunk:
                 return
             sink.append(chunk)
+            if heard:
+                heard()
     except OSError:  # closed under us
         return
     finally:
@@ -158,21 +198,30 @@ def _drain(stream, sink: list[bytes]) -> None:
             pass
 
 
-def _table() -> dict[int, tuple[int, str, str, str, int]]:
-    """pid -> (ppid, state, start time, command, pgid) for every process."""
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,stat=,lstart=,command="], capture_output=True, text=True,
-                         env={**os.environ, "LC_ALL": "C"}).stdout
+def _table() -> dict[int, tuple[int, str, str, str, int, float]]:
+    """pid -> (ppid, state, start time, command, pgid, CPU seconds) for every process."""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,stat=,time=,lstart=,command="], capture_output=True,
+                         text=True, env={**os.environ, "LC_ALL": "C"}).stdout
     table = {}
     for line in out.splitlines():
-        parts = line.split(None, 9)  # pid ppid pgid stat + lstart (5 words) + command
-        if len(parts) < 9:
+        parts = line.split(None, 10)  # pid ppid pgid stat time + lstart (5 words) + command
+        if len(parts) < 10:
             continue
         try:
-            table[int(parts[0])] = (int(parts[1]), parts[3], " ".join(parts[4:9]), parts[9] if len(parts) > 9 else "",
-                                    int(parts[2]))
+            table[int(parts[0])] = (int(parts[1]), parts[3], " ".join(parts[5:10]),
+                                    parts[10] if len(parts) > 10 else "", int(parts[2]), cpu_seconds(parts[4]))
         except ValueError:
             continue
     return table
+
+
+def cpu_seconds(text: str) -> float:
+    """ps's cumulative CPU time: macOS writes MMM:SS.ss, Linux [DD-]HH:MM:SS."""
+    days, _, rest = text.rpartition("-")
+    total = 0.0
+    for part in rest.split(":"):
+        total = total * 60 + float(part)
+    return total + (int(days) * 86400 if days else 0)
 
 
 def _epoch(lstart: str) -> float:
@@ -189,11 +238,14 @@ class Family:
         self.root = root
         self.known: dict[int, str] = {}  # pid -> start time
         self.commands: dict[int, str] = {}
+        self.cpu: dict[int, float] = {}  # pid -> CPU seconds, the most seen (kept after it ends)
+        self.ended: set[int] = set()  # members seen to have ended
         self.poll()
 
-    def poll(self) -> dict[int, tuple[int, str, str, str, int]]:
+    def poll(self) -> dict[int, tuple[int, str, str, str, int, float]]:
         table = _table()
         alive = {pid for pid, start in self.known.items() if pid in table and table[pid][2] == start}
+        self.ended.update(pid for pid in self.known if pid not in alive)
         if self.root in table and self.root not in self.known:
             self.known[self.root] = table[self.root][2]
             alive.add(self.root)
@@ -206,7 +258,7 @@ class Family:
         grew = True
         while grew:  # children of anything we know, and their children
             grew = False
-            for pid, (ppid, _state, start, command, pgid) in table.items():
+            for pid, (ppid, _state, start, command, pgid, _cpu) in table.items():
                 if pid in self.known:
                     continue
                 in_group = group_ours and pgid == self.root and _epoch(start) >= _epoch(root_start) - 1
@@ -214,7 +266,19 @@ class Family:
                     self.known[pid], self.commands[pid] = start, command
                     alive.add(pid)
                     grew = True
+        for pid in alive:
+            self.cpu[pid] = max(self.cpu.get(pid, 0.0), table[pid][5])
         return table
+
+    def changes(self) -> int:
+        """Grows each time a process joins the family or one of its members ends."""
+        return len(self.known) + len(self.ended)
+
+    def work(self, exclude: set[int] = frozenset()) -> float:
+        """CPU seconds the family's members have used, without the harness itself, the ontology MCP
+        server and `exclude` (see the module doc: what idles still ticks)."""
+        return sum(cpu for pid, cpu in self.cpu.items()
+                   if pid != self.root and pid not in exclude and SERVER not in self.commands.get(pid, ""))
 
     def alive(self, exclude: set[int] = frozenset()) -> list[int]:
         """Live, non-zombie members, without `exclude` and without the ontology MCP server (it lives
@@ -235,21 +299,113 @@ class Family:
                     pass
 
 
-def wait_background(family: Family, launch: Launch, deadline: float, exclude: set[int] = frozenset()) -> bool:
-    """Wait while the agent's background work runs. Returns False if the time ran out first."""
+class Pulse:
+    """Signs of life, and of progress, of one session (see the module doc). Output reaches it from
+    the reader threads (`heard`); `check()`, called after the families were polled, looks at the
+    processes and, now and then, at progress."""
+
+    def __init__(self, stall: float, exclude: set[int] | None = None,
+                 progress: Callable[[], str] | None = None, churn: float = 0.0):
+        self.stall = stall
+        self.exclude = exclude if exclude is not None else set()  # shared with the caller: it may grow
+        self.families: list[Family] = []
+        self.last = time.time()  # the last sign of life
+        self._at = self.last  # when the baseline below was taken
+        self._seen = (0, 0.0)  # (family changes, CPU seconds) at the baseline
+        self.progress, self.churn = progress, churn
+        self.bucket = min(TALK_BUCKET_S, churn / 20) if churn > 0 else TALK_BUCKET_S
+        self.every = min(PROGRESS_CHECK_S, churn / 6) if churn > 0 else PROGRESS_CHECK_S
+        self._talk: set[int] = set()  # buckets with output since the last progress
+        self._markers: set[str] = set()  # every progress value seen in the session
+        self._read = 0.0  # when progress was last read
+        self.reason: str | None = None  # what the last check() found: "stuck", "spinning" or None
+
+    @classmethod
+    def of(cls, launch: "Launch", exclude: set[int] | None = None) -> "Pulse":
+        return cls(launch.stall, exclude, launch.progress, launch.churn)
+
+    def watch(self, family: Family) -> None:
+        self.families.append(family)
+
+    def beat(self) -> None:
+        """A sign of life that is not talk: a process started, a request sent."""
+        self.last = time.time()
+
+    def heard(self) -> None:
+        """The harness said something: a sign of life, and talk."""
+        now = time.time()
+        self.last = now
+        self._talk.add(int(now // self.bucket))
+
+    def talked(self) -> float:
+        return len(self._talk) * self.bucket
+
+    def _progressed(self) -> bool:
+        self._read = time.time()
+        try:
+            marker = self.progress()
+        except Exception:  # a busy store or a git hiccup: no evidence against the session, so none is held
+            return True
+        new = marker not in self._markers
+        self._markers.add(marker)
+        return new
+
+    def spinning(self) -> bool:
+        if self.progress is None or self.churn <= 0:
+            return False
+        over = self.talked() >= self.churn
+        if (over or time.time() - self._read >= self.every) and self._progressed():
+            self._talk.clear()
+            return False
+        return over
+
+    def check(self) -> str | None:
+        self.reason = "stuck" if self.stalled() else "spinning" if self.spinning() else None
+        return self.reason
+
+    def why(self, reason: str | None = None) -> str:
+        if (reason or self.reason) == "spinning":
+            return (f"spinning: {self.talked():g}s of output with no new change to the code or the store "
+                    f"(churn {self.churn:g}s)")
+        return self._why_stuck()
+
+    def stalled(self) -> bool:
+        now = time.time()
+        changes = sum(f.changes() for f in self.families)
+        cpu = sum(f.work(self.exclude) for f in self.families)
+        if changes != self._seen[0] or cpu - self._seen[1] >= CPU_STEP:
+            self.last = now
+        if self.last > self._at:  # CPU counts from the last sign of life, so idle ticks never add up to one
+            self._at, self._seen = now, (changes, cpu)
+        return self.stall > 0 and now - self.last >= self.stall
+
+    def _why_stuck(self) -> str:
+        return (f"stuck: no output, no process started or ended, and under {CPU_STEP:.0f}s of CPU "
+                f"for {self.stall:g}s")
+
+
+def wait_background(family: Family, launch: Launch, deadline: float, exclude: set[int] = frozenset(),
+                    pulse: Pulse | None = None) -> bool:
+    """Wait while the agent's background work runs. Returns False if the time ran out first, or the
+    work showed no sign of life for `launch.stall` (the caller tells which by the clock)."""
+    if pulse is None:
+        pulse = Pulse(launch.stall)
+        pulse.watch(family)
     while family.alive(exclude):
         if launch.reached():
             return True
-        if time.time() >= deadline:
+        if time.time() >= deadline or pulse.stalled():
             return False
         time.sleep(POLL_S)
     return True
 
 
-def run_once(cmd: list[str], launch: Launch, deadline: float, families: list[Family]) -> tuple[int, list[dict], str, bool]:
-    """Run one invocation of a one-shot harness until its process exits, or the session's time is up.
-    Returns (code, events, stderr, timed_out). The invocation's Family is appended to `families` the
-    moment it starts, so whoever catches an interrupt can kill it.
+def run_once(cmd: list[str], launch: Launch, deadline: float, families: list[Family],
+             pulse: Pulse | None = None) -> tuple[int, list[dict], str, bool]:
+    """Run one invocation of a one-shot harness until its process exits, or it is cut off: the
+    session's time is up, or it is stuck or spinning (`pulse.reason`). Returns (code, events, stderr, cut_off); the caller tells
+    which by the clock. The invocation's Family is appended to `families` the moment it starts, so
+    whoever catches an interrupt can kill it.
 
     The outcome is decided by the harness process exiting, not by its pipes closing: background
     work it started may hold them open. That work is left alone here; the caller decides.
@@ -257,10 +413,14 @@ def run_once(cmd: list[str], launch: Launch, deadline: float, families: list[Fam
     proc = popen(cmd, launch, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     family = Family(proc.pid)
     families.append(family)
+    if pulse is None:
+        pulse = Pulse.of(launch)
+    pulse.watch(family)
+    pulse.beat()  # starting an invocation is a sign of life
     out: list[bytes] = []
     err: list[bytes] = []
-    readers = [threading.Thread(target=_drain, args=(proc.stdout, out), daemon=True),
-               threading.Thread(target=_drain, args=(proc.stderr, err), daemon=True)]
+    readers = [threading.Thread(target=_drain, args=(proc.stdout, out, pulse.heard), daemon=True),
+               threading.Thread(target=_drain, args=(proc.stderr, err, pulse.heard), daemon=True)]
     for r in readers:
         r.start()
     timed_out = False
@@ -271,12 +431,12 @@ def run_once(cmd: list[str], launch: Launch, deadline: float, families: list[Fam
                 break
             except subprocess.TimeoutExpired:
                 family.poll()  # keep the family tree up to date while it can still be traced
-            if time.time() >= deadline:
+            if time.time() >= deadline or pulse.check():
                 timed_out = True
                 break
     finally:
         family.poll()
-        if proc.poll() is None:  # timed out or interrupted: the harness goes now
+        if proc.poll() is None:  # cut off or interrupted: the harness goes now
             family.kill()
             proc.wait()
         for r in readers:
@@ -309,29 +469,32 @@ def headless(launch: Launch, harness: str, first: list[str],
     is not reached and a nudge is still possible, wait for its background work and resume the same
     harness session with the nudge. `resume(session_id, text)` builds the resume command."""
     started = time.time()
-    deadline = started + launch.timeout
+    deadline = launch.deadline(started)
     total = Run(harness)
     families: list[Family] = []
+    pulse = Pulse.of(launch)
     cmd = first
     try:
         while True:
-            code, events, stderr, timed_out = run_once(cmd, launch, deadline, families)
-            total.absorb(parse(code, events, stderr, timed_out))
-            if timed_out:
+            code, events, stderr, cut_off = run_once(cmd, launch, deadline, families, pulse)
+            total.absorb(parse(code, events, stderr, cut_off))
+            if cut_off:
                 total.ok = False
-                total.note(f"timed out after {launch.timeout:.0f}s")
+                total.note(f"timed out after {launch.timeout:.0f}s" if time.time() >= deadline else pulse.why())
                 break
             if launch.reached():
                 break
             can_nudge = bool(resume and launch.nudge and total.session) and total.nudges < launch.max_nudges
             if not can_nudge:
                 break  # nothing could reach the goal now: no point waiting for background work
-            if not wait_background(families[-1], launch, min(deadline, time.time() + launch.background_wait)):
+            waiting = Pulse(launch.stall)  # for the background work alone: the harness has exited
+            waiting.watch(families[-1])
+            if not wait_background(families[-1], launch, deadline, pulse=waiting):
                 if time.time() >= deadline:
                     total.ok = False
                     total.note(f"timed out after {launch.timeout:.0f}s waiting for background work")
                     break
-                total.note("background work still running after the wait; nudging anyway")
+                total.note(f"background work still running but {waiting.why()}; nudging anyway")
             if launch.reached():
                 break
             total.nudges += 1

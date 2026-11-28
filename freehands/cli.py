@@ -9,7 +9,8 @@
     freehands run [R-1]                          drive the work until it is done or waits for a person
     freehands status [R-1]
     freehands log [R-1]                          every action taken on the store
-    freehands config KEY VALUE                   e.g. harness.reviewer codex, timeout 900
+    freehands config KEY VALUE                   e.g. harness.reviewer codex, stall 1800 (seconds with no sign of life
+                                                 = stuck), churn 3600 (seconds of talk with no progress = spinning)
     freehands web [--port 8765]                  the same in the browser; pick any project folder there
 
 The home directory (store, worktrees, raw harness logs) is --home, or $FREEHANDS_HOME, or

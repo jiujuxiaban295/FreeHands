@@ -7,7 +7,7 @@ Two halves:
   * end to end through the command line with the fake harness: an implementer that waits for its
     own background job and is nudged in the same session, one that never submits (exactly
     `nudges` resumes, then the stall rules), one that keeps working after it submitted (not cut
-    off), and background work that outlives the wait or the session's timeout (killed with it).
+    off), and background work that shows no sign of life or outlives a hard timeout (killed with it).
 
 Run:  python3 -m unittest tests.test_session_end_goals -v
 """
@@ -440,6 +440,44 @@ def long_background(agent) -> str:
     return "still waiting"
 
 
+def hangs_silently(agent) -> str:
+    """Reads its task, then hangs: no output, no process, no CPU, as a harness stuck on a call would."""
+    _log(agent)
+    agent.call("get_task")
+    time.sleep(120)
+    return "never"
+
+
+def trains_for_a_while(agent) -> str:
+    """A long step that prints nothing but keeps a child busy on the CPU, then submits."""
+    _log(agent)
+    agent.call("get_task")
+    subprocess.run([sys.executable, "-c", "import time\nend = time.time() + 7\nwhile time.time() < end: pass"])
+    return _submit_good(agent)
+
+
+def edits_back_and_forth(agent) -> str:
+    """Talks all the time and keeps rewriting the same file between two versions; never submits."""
+    _log(agent)
+    agent.call("get_task")
+    for i in range(1000):
+        print(f"trying again ({i})", flush=True)
+        agent.write("pager.py", scenarios.GOOD if i % 2 else "# not yet\n")
+        time.sleep(0.05)
+    return "gave up"
+
+
+def talks_while_it_writes(agent) -> str:
+    """Talks all the time, but the code grows with every line it says, then it submits."""
+    _log(agent)
+    agent.call("get_task")
+    for i in range(60):
+        print(f"writing part {i}", flush=True)
+        agent.write("notes.txt", "".join(f"part {k}\n" for k in range(i + 1)))
+        time.sleep(0.05)
+    return _submit_good(agent)
+
+
 # --- end to end ---------------------------------------------------------------------------------
 
 def _alive(pid: int) -> bool:
@@ -546,7 +584,7 @@ class WaitsForItsBackgroundJob(EndToEnd):
         impl = self.sessions()[0]
         self.assertEqual((impl["progressed"], impl["ok"]), (1, 1), impl["error"])
         self.assert_nudges(impl, 1)
-        self.assertNotIn("still running after the wait", impl["error"])
+        self.assertNotIn("nudging anyway", impl["error"])
         self.assert_resumed_in_the_same_session(self.invocations(), 1)
         self.assertEqual(self.raw_invocations(), [2])
         self.assertEqual(scenarios.GOOD.strip(), self.main_file("pager.py"))
@@ -619,8 +657,8 @@ class NotCutOffAfterTheGoal(EndToEnd):
 class BackgroundOutlivesTheWait(EndToEnd):
     IMPLEMENTER = "long_background"
 
-    def test_nudged_anyway_after_background_wait_and_the_job_dies_with_the_session(self):
-        self.config("background_wait", "1")
+    def test_nudged_anyway_when_background_work_shows_no_sign_of_life_and_the_job_dies_with_the_session(self):
+        self.config("stall", "2")
         self.config("nudges", "1")
         self.submit_and_approve()
         started = time.time()
@@ -630,7 +668,8 @@ class BackgroundOutlivesTheWait(EndToEnd):
         sessions = self.sessions()
         self.assertEqual(len(sessions), MAX_STALLS)
         for s in sessions:
-            self.assertIn("background work still running after the wait; nudging anyway", s["error"])
+            self.assertIn("background work still running but stuck", s["error"])
+            self.assertIn("nudging anyway", s["error"])
             self.assert_nudges(s, 1)
             self.assertEqual(s["progressed"], 0)
         for g in self.by_session():
@@ -642,7 +681,7 @@ class BackgroundOutlivesTheWait(EndToEnd):
 
     def test_session_timeout_while_waiting_fails_the_session_and_kills_the_job(self):
         self.config("timeout", "4")
-        self.config("background_wait", "30")
+        self.config("stall", "30")
         self.submit_and_approve()
         started = time.time()
         code, out = self.run_fh()
@@ -657,6 +696,68 @@ class BackgroundOutlivesTheWait(EndToEnd):
             self.assertGreaterEqual(s["seconds"], 3.5)
         for pid in self.bg_pids():
             self.assertFalse(_alive(pid), f"background job {pid} outlived its session")
+
+
+class StuckNotSlow(EndToEnd):
+    def test_a_silent_hang_is_stuck_twice_then_a_person_is_asked_with_no_hard_limit(self):
+        self.config("harness.implementer", f"fake:{ME}:hangs_silently")
+        self.config("timeout", "0")
+        self.config("stall", "2")
+        self.submit_and_approve()
+        started = time.time()
+        code, out = self.run_fh()
+        self.assertEqual(code, 3, out)
+        self.assertLess(time.time() - started, 40, "a 120 s hang was waited out")
+        sessions = self.sessions()
+        self.assertEqual(len(sessions), MAX_STALLS)
+        for s in sessions:
+            self.assertEqual((s["ok"], s["progressed"]), (0, 0))
+            self.assertIn("stuck", s["error"])
+            self.assertNotIn("timed out", s["error"])
+            self.assertNotIn("nudged", s["error"], "a stuck turn is cut off, not nudged")
+        self.assertIn(f"连续 {MAX_STALLS} 次尝试都没有任何进展", self.store().open_decision("R-1")["question"])
+
+    def test_a_long_silent_step_busy_on_cpu_outlives_stall_and_is_delivered(self):
+        self.config("harness.implementer", f"fake:{ME}:trains_for_a_while")
+        self.config("timeout", "0")
+        self.config("stall", "3")
+        self.submit_and_approve()
+        code, out = self.run_fh()
+        self.assertEqual(code, 0, out)
+        impl = self.sessions()[0]
+        self.assertEqual((impl["ok"], impl["progressed"]), (1, 1), impl["error"])
+        self.assertGreater(impl["seconds"], 6.5)
+        self.assertEqual(self.store().requirement("R-1")["status"], "delivered")
+
+
+class Spinning(EndToEnd):
+    def test_an_agent_that_talks_and_undoes_its_edits_is_spinning_twice_then_a_person_is_asked(self):
+        self.config("harness.implementer", f"fake:{ME}:edits_back_and_forth")
+        self.config("timeout", "0")
+        self.config("churn", "2")
+        self.submit_and_approve()
+        started = time.time()
+        code, out = self.run_fh()
+        self.assertEqual(code, 3, out)
+        self.assertLess(time.time() - started, 40)
+        sessions = self.sessions()
+        self.assertEqual(len(sessions), MAX_STALLS)
+        for s in sessions:
+            self.assertEqual((s["ok"], s["progressed"]), (0, 0))
+            self.assertIn("spinning", s["error"])
+        self.assertIn(f"连续 {MAX_STALLS} 次尝试都没有任何进展", self.store().open_decision("R-1")["question"])
+
+    def test_an_agent_that_talks_while_its_code_grows_is_left_alone_and_delivered(self):
+        self.config("harness.implementer", f"fake:{ME}:talks_while_it_writes")
+        self.config("timeout", "0")
+        self.config("churn", "1")
+        self.submit_and_approve()
+        code, out = self.run_fh()
+        self.assertEqual(code, 0, out)
+        impl = self.sessions()[0]
+        self.assertEqual((impl["ok"], impl["progressed"]), (1, 1), impl["error"])
+        self.assertNotIn("spinning", impl["error"] or "")
+        self.assertGreater(impl["seconds"], 2.5)
 
 
 if __name__ == "__main__":

@@ -159,7 +159,7 @@ class AcpSessionEnd(unittest.TestCase):
     def launch(self, **kw) -> Launch:
         params = dict(cwd=self.dir, prompt="go", mcp_env={}, role="implementer", purpose="implement",
                       writable=False, timeout=20, goal=lambda: os.path.exists(self.goal_path),
-                      nudge=prompts.CONTINUE, max_nudges=2, idle=0.5, background_wait=5)
+                      nudge=prompts.CONTINUE, max_nudges=2, idle=0.5, stall=5)
         params.update(kw)
         launch = Launch(**params)
         launch.on_spawn = self.spawned.append
@@ -250,7 +250,7 @@ class AcpSessionEnd(unittest.TestCase):
         run, elapsed = self.run_plan({
             "new": [["spawn", ["sleep", "30"], False]],
             "turns": [[["chunk", "one\n"], ["end"]], [["chunk", "two\n"], ["goal"], ["end"]]],
-        }, background_wait=12)
+        }, stall=12)
         self.assertTrue(run.ok, run.error)
         self.assertEqual(run.nudges, 1)
         self.assertNotIn("nudging anyway", run.error)
@@ -264,13 +264,13 @@ class AcpSessionEnd(unittest.TestCase):
             [["spawn", ["sleep", "30"], False], ["chunk", "started a server\n"], ["end"]],
             [["chunk", "still going\n"], ["end"]],
             [["chunk", "done\n"], ["goal"], ["end"]],
-        ]}, background_wait=3)
+        ]}, stall=3)
         self.assertTrue(run.ok, run.error)
         self.assertEqual(run.nudges, 2)
         self.assertIn("nudging anyway", run.error)
         got = self.prompts()
         self.assertEqual([p["text"] for p in got], ["go", prompts.CONTINUE, prompts.CONTINUE])
-        self.assertGreaterEqual(got[1]["t"] - got[0]["t"], 2.7, "waited about background_wait the first time")
+        self.assertGreaterEqual(got[1]["t"] - got[0]["t"], 2.7, "waited about `stall` the first time")
         self.assertLess(got[2]["t"] - got[1]["t"], 2.5, "not waited for again: it is a helper now")
         self.assertEqual(run.error.count("nudging anyway"), 1)
         self.assert_all_dead()
@@ -316,7 +316,7 @@ class AcpSessionEnd(unittest.TestCase):
     def test_a_settle_that_runs_into_the_session_timeout_fails(self):
         run, elapsed = self.run_plan({"turns": [
             [["spawn", ["sleep", "30"], False], ["chunk", "waiting on it\n"], ["end"]],
-        ]}, timeout=4, background_wait=30)
+        ]}, timeout=4, stall=30)
         self.assertFalse(run.ok)
         self.assertIn("timed out", run.error)
         self.assertEqual(run.nudges, 0)
@@ -344,6 +344,56 @@ class AcpSessionEnd(unittest.TestCase):
         self.assertIn("and checked again", run.text)
         self.assert_all_dead()
 
+    def test_a_silent_idle_turn_is_stuck_even_with_a_busy_helper(self):
+        burn = [sys.executable, "-c", "while True: pass"]  # a helper that never idles: not the agent's work
+        run, elapsed = self.run_plan({
+            "new": [["spawn", burn, False]],
+            "turns": [[["chunk", "thinking\n"], ["sleep", 30], ["goal"], ["end"]]],
+        }, stall=3, timeout=0)
+        self.assertFalse(run.ok)
+        self.assertIn("stuck", run.error)
+        self.assertLess(elapsed, 12)
+        self.assertEqual(run.nudges, 0)
+        self.assert_all_dead()
+
+    def test_a_turn_whose_job_is_busy_on_cpu_runs_well_past_stall(self):
+        burn = [sys.executable, "-c", "import time\nend = time.time() + 6\nwhile time.time() < end: pass"]
+        run, elapsed = self.run_plan({"turns": [
+            [["chunk", "training\n"], ["spawn", burn, False], ["sleep", 6.5], ["goal"], ["chunk", "done\n"], ["end"]],
+        ]}, stall=3, timeout=0)
+        self.assertTrue(run.ok, run.error)
+        self.assertGreater(elapsed, 6)
+        self.assertIn("done", run.text)
+        self.assert_all_dead()
+
+    def test_talk_with_no_progress_mid_turn_is_spinning(self):
+        chatter = [a for _ in range(300) for a in (["chunk", "."], ["sleep", 0.1])]
+        run, elapsed = self.run_plan({"turns": [chatter + [["goal"], ["end"]]]},
+                                     stall=30, timeout=0, progress=lambda: "the same", churn=2)
+        self.assertFalse(run.ok)
+        self.assertIn("spinning", run.error)
+        self.assertLess(elapsed, 10)
+        self.assert_all_dead()
+
+    def test_talking_on_by_itself_after_the_turn_with_no_progress_is_spinning(self):
+        chatter = [a for _ in range(300) for a in (["chunk", "."], ["sleep", 0.1])]
+        run, elapsed = self.run_plan({"turns": [[["chunk", "done?\n"], ["end"]] + chatter]},
+                                     stall=30, timeout=0, progress=lambda: "the same", churn=2, idle=2)
+        self.assertFalse(run.ok)
+        self.assertIn("spinning", run.error)
+        self.assertEqual(run.nudges, 0)
+        self.assertLess(elapsed, 10)
+        self.assert_all_dead()
+
+    def test_talk_that_makes_progress_is_not_spinning(self):
+        counter = iter(range(10 ** 6))
+        chatter = [a for _ in range(30) for a in (["chunk", "."], ["sleep", 0.1])]
+        run, elapsed = self.run_plan({"turns": [chatter + [["goal"], ["end"]]]},
+                                     stall=30, timeout=0, progress=lambda: str(next(counter)), churn=1)
+        self.assertTrue(run.ok, run.error)
+        self.assertGreater(elapsed, 2.5)
+        self.assert_all_dead()
+
     def test_an_interrupt_during_settle_kills_the_family_and_propagates(self):
         old = signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         timer = threading.Timer(1.5, lambda: os.kill(os.getpid(), signal.SIGTERM))
@@ -352,7 +402,7 @@ class AcpSessionEnd(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.run_plan({"turns": [
                     [["spawn", ["sleep", "30"], True], ["chunk", "waiting\n"], ["end"]],
-                ]}, background_wait=30)
+                ]}, stall=30)
         finally:
             timer.cancel()
             signal.signal(signal.SIGTERM, old)

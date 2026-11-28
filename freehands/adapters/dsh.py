@@ -56,7 +56,7 @@ def parse(code: int, events: list[dict], stderr: str, timed_out: bool) -> Run:
                 run.ok = False
                 run.error = "final reason: " + json.dumps(reason, ensure_ascii=False)[:300]
     if timed_out:
-        run.error = "timed out"
+        run.error = "cut off by FreeHands"
     elif code != 0:
         tail = stderr.strip()[-500:]
         run.error = " | ".join(x for x in (run.error, tail) if x) or f"exit code {code}"

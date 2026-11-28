@@ -20,7 +20,7 @@ import sys
 import time
 
 from . import adapters, gitops, prompts
-from .adapters.base import Launch, Run, kill_group
+from .adapters.base import DEFAULT_CHURN_S, DEFAULT_STALL_S, DEFAULT_TIMEOUT_S, Launch, Run, kill_group
 from .store import TERMINAL_REQUIREMENT, RuleError, Store, owns
 
 SYS = ("scheduler", "system")
@@ -320,6 +320,15 @@ class Scheduler:
             return False
         return reached
 
+    def progress(self, rid: str, cwd: str, writable: bool):
+        """What counts as the work moving, for the probe that tells a busy session from a spinning one:
+        the store's view of the requirement, and, for a session that may write, the code in its worktree."""
+        store = Store(self.paths.db)  # its own connection, as for the goal
+
+        def marker() -> str:
+            return store.fingerprint(rid) + ("|" + gitops.tree_state(cwd) if writable else "")
+        return marker
+
     def session(self, rid: str, tid: str | None, role: str, purpose: str, cwd: str, writable: bool = False) -> Run:
         spec = self.store.config(f"harness.{role}", adapters.DEFAULTS[role])
         agent = spec.split(":")[0]
@@ -340,10 +349,12 @@ class Scheduler:
         raw = os.path.join(self.paths.raw, f"{time.strftime('%Y%m%d-%H%M%S')}-{rid}-{purpose}-{agent}-{token[:8]}.jsonl")
         launch = Launch(cwd=cwd, prompt=prompts.BY_PURPOSE[purpose], mcp_env=mcp_env, role=role, purpose=purpose,
                         writable=writable, raw_path=raw, on_spawn=on_spawn,
-                        timeout=float(self.store.config("timeout", "900")),
+                        timeout=float(self.store.config("timeout", str(DEFAULT_TIMEOUT_S))),
+                        stall=float(self.store.config("stall", str(DEFAULT_STALL_S))),
+                        progress=self.progress(rid, cwd, writable),
+                        churn=float(self.store.config("churn", str(DEFAULT_CHURN_S))),
                         goal=self.goal(rid, tid, purpose), nudge=prompts.CONTINUE,
-                        max_nudges=int(self.store.config("nudges", "2")),
-                        background_wait=float(self.store.config("background_wait", "600")))
+                        max_nudges=int(self.store.config("nudges", "2")))
         try:
             run = adapters.run(spec, launch)
         except Exception as exc:  # the harness would not even start: a failed session, not a crash

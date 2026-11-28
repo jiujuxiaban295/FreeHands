@@ -54,7 +54,7 @@ def run(launch: Launch, scenario: str) -> Run:
             elif event.get("type") == "final":
                 part.text = event.get("text", "")
         if timed_out:
-            part.error = "timed out"
+            part.error = "cut off by FreeHands"
         elif code != 0:
             part.error = stderr[-1500:]
         return part

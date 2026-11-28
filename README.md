@@ -41,7 +41,9 @@ python3 -m freehands web                                    # 打开 http://127.
 
 ```bash
 python3 -m freehands config harness.implementer "acp:dsh acp"   # 让 dsh 也走 ACP
-python3 -m freehands config timeout 1200                         # 单个会话的超时秒数
+python3 -m freehands config stall 1800                           # 多久没有任何动静算卡住（默认 900 秒）
+python3 -m freehands config churn 3600                           # 一直有输出、但代码和状态都没变化多久算打转（默认 1800 秒）
+python3 -m freehands config timeout 0                            # 可选的总时限，默认 0：不设，长任务可以一直跑
 ```
 
 ## 代码结构
@@ -65,7 +67,7 @@ python3 -m freehands config timeout 1200                         # 单个会话�
 python3 -m unittest discover -s tests -t .
 ```
 
-467 个测试，约 4 分钟，全部用不调模型的假 harness（`freehands/adapters/fake.py` + `tests/scenarios.py`），不花 token。
+506 个测试，约 6 分钟，全部用不调模型的假 harness（`freehands/adapters/fake.py` + `tests/scenarios.py`），不花 token。
 
 | 文件 | 覆盖 |
 |---|---|
@@ -74,7 +76,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_flow.py` | 从需求到交付的全流程：重做计划、先问再拆、异议、轮次上限、合并受阻、多需求 |
 | `tests/test_recovery.py` | 在确定时刻强杀调度器后恢复 |
 | `tests/test_fixes.py` | 三轮对抗审查发现的问题的回归测试，含 ACP 审批策略 |
-| `tests/test_session_end_headless.py` | 会话按目标结束（命令行类 harness）：等后台任务、续接提醒、进程家谱、超时、中断 |
+| `tests/test_session_end_headless.py` | 会话按目标结束（命令行类 harness）：等后台任务、续接提醒、进程家谱、卡住和打转判定、工作区指纹、超时、中断 |
 | `tests/test_session_end_acp.py` | 会话按目标结束（ACP）：等 agent 安静、自己接着说、退出、常驻助手进程 |
 | `tests/test_session_end_goals.py` | 每种用途的目标判定，以及"先回复、等后台、再回复"的完整链路 |
 | `tests/test_web.py` | 网页版：对话还原、各状态下能做什么、只接受本页面和本机的请求 |
