@@ -7,7 +7,7 @@
 ## 环境
 
 - Python 3.12，只用标准库
-- 真实运行需要本机装有并登录 `codex`、`agy`（Antigravity CLI）和 DeepSeek Harness 桌面应用。dsh 命令行的路径可以用 `FREEHANDS_DSH` 指定
+- 真实运行需要本机装有并登录 `agy`（Antigravity CLI）和 DeepSeek Harness 桌面应用；`codex` 只在把某个角色换成 Codex 时才需要。dsh 命令行的路径可以用 `FREEHANDS_DSH` 指定
 - 测试只用不调模型的假 harness，不花 token
 
 ## 用法
@@ -35,13 +35,17 @@ python3 -m freehands web                                    # 打开 http://127.
 
 `run` 的退出码：0 表示全部交付或终止；3 表示有事等人（确认计划或回答待决事项，屏幕上会打印要执行的命令）；5 表示剩下的事只是在等某个账号的用量额度恢复（屏幕上会打印恢复时间；`run --wait` 会一直等到那时再接着做）；1 表示出错。
 
-检查各家 harness 是否还能按适配器的方式接上（会用你的账号发起真实调用）：`python3 -m freehands.probe codex dsh agy`。
+检查各家 harness 是否还能按适配器的方式接上（会用你的账号发起真实调用）：`python3 -m freehands.probe codex dsh agy`；按验收者的角色和模型检查 agy：`python3 -m freehands.probe --role reviewer --model gpt-6.1-terra --effort medium codex`。
 
 状态全部存在 `--home` 目录里（默认 `./.freehands`，也可以用 `FREEHANDS_HOME` 指定），包括存储、两个工作区和每个会话的原始日志。调度器随时可以被杀掉，重新运行 `run` 就会接着跑。
 
-每个角色用哪个 harness 是配置项，默认规划者 `agy`、实现者 `dsh`、验收者 `codex`：
+每个角色用哪个 harness 是配置项，默认规划者 `agy`、实现者 `dsh`、验收者 `codex`。验收者的模型固定写在配置里（`gpt-6.1-terra`，推理程度 `medium`），不跟着 Codex 自己的全局配置变。模型是 `model.<角色>`、推理程度是 `effort.<角色>`，都用 harness 自己的名字；`model` Codex 和 ACP 的 agent 都认，`effort` 目前只有 Codex 认（agy 的模型名里本来就带思考程度）。验收者不是 Codex 时，跑在 macOS 自带的沙箱（`sandbox-exec`）里：能跑测试，只能写它自己的临时目录，改不了被验收的代码：
 
 ```bash
+python3 -m freehands config model.reviewer gpt-6.1-terra          # 验收者的模型（新建的目录默认就是这个）
+python3 -m freehands config effort.reviewer medium                # 推理程度
+python3 -m freehands config harness.reviewer agy                  # 改用 agy 验收，再配上它的模型名：
+python3 -m freehands config model.reviewer claude-sonnet-5-5-medium
 python3 -m freehands config harness.implementer "acp:dsh acp"   # 让 dsh 也走 ACP
 python3 -m freehands config stall 1800                           # 多久没有任何动静算卡住（默认 900 秒）
 python3 -m freehands config churn 3600                           # 一直有输出、但代码和状态都没变化多久算打转（默认 1800 秒）

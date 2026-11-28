@@ -35,7 +35,8 @@ def sandbox(launch: Launch) -> list[str]:
 def _base(launch: Launch) -> list[str]:
     command, args = server_spec()
     toml_env = "{" + ",".join(f"{k}={toml(v)}" for k, v in launch.mcp_env.items()) + "}"
-    return ["codex", "exec", "--json", *sandbox(launch),
+    return ["codex", "exec", "--json", *sandbox(launch), *(["-m", launch.model] if launch.model else []),
+            *(["-c", f"model_reasoning_effort={toml(launch.effort)}"] if launch.effort else []),
             "--skip-git-repo-check", "-C", launch.cwd,
             "-c", f"mcp_servers.onto.command={toml(command)}",
             "-c", f"mcp_servers.onto.args={toml(args)}",

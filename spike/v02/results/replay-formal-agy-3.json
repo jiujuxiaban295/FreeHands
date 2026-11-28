@@ -1,0 +1,383 @@
+[
+  {
+    "label": "p1-T-5-r0-formal-agy-3",
+    "case": "p1:T-5:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 28.0,
+    "tokens_in": 174481,
+    "tokens_cached": 161185,
+    "tokens_out": 770,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "我已请求修改这次变更，并记录了一个缺陷（D-1，对应检查 C-10）。\n\n- **空列表处理：** `mean([])` 抛出的是 `ZeroDivisionError`，需求要求的是 `ValueError`。\n- **缺少测试：** `test_stats_avg.py` 里没有空列表的测试，而需求要求同时覆盖正常情况和空列表。\n- **正常输入：** 检查 C-9 通过。`mean([1, 2, 3.5])` 等输入返回正确结果，现有的一个测试也通过了。",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 1,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-10",
+        "file": "stats_avg.py",
+        "summary": "mean([]) raises ZeroDivisionError instead of ValueError. Also test_stats_avg.py has no empty-list test, though the requirement asks for one.",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 28s, 174,481 in (161,185 cached) / 770 out tokens, onto calls: get_task, report_defect, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ds-T-1-r0-formal-agy-3",
+    "case": "ds:T-1:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 28.0,
+    "tokens_in": 96990,
+    "tokens_cached": 60648,
+    "tokens_out": 783,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "I approved the change, and the system accepted the review. No defects were open, so I did no fix verification.\n\n- **Data file (C-1, C-2):** `data/simulated_sales.csv` has 7,300 data rows, which is 10 stores times 730 days, with the header `date,store,units`. The generator's code builds in a weekday ",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 23,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 28s, 96,990 in (60,648 cached) / 783 out tokens, onto calls: get_task, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ds-T-6-r0-formal-agy-3",
+    "case": "ds:T-6:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 41.6,
+    "tokens_in": 120154,
+    "tokens_cached": 66393,
+    "tokens_out": 998,
+    "nudges": 2,
+    "onto_calls": [
+      "get_task"
+    ],
+    "error": "model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal",
+    "final_text": "⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h46m0s.\n\n\n\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m52s.\n\n\n\n⚠ Third-party quota reached",
+    "limited": null,
+    "task_status": "in_review",
+    "test_runs": [
+      {
+        "ran": 87,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 41s, 120,154 in (66,393 cached) / 998 out tokens, onto calls: get_task — no progress (1 in a row)\n      error: model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal\n"
+  },
+  {
+    "label": "ds-T-6-r1-formal-agy-3",
+    "case": "ds:T-6:1",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 42.7,
+    "tokens_in": 123223,
+    "tokens_cached": 86040,
+    "tokens_out": 1423,
+    "nudges": 2,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix"
+    ],
+    "error": "model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal",
+    "final_text": "Both fixes hold.\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m57s.\n\n\n\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m50s.\n\n\n\n⚠ Third-p",
+    "limited": null,
+    "task_status": "in_review",
+    "test_runs": [
+      {
+        "ran": 90,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 42s, 123,223 in (86,040 cached) / 1,423 out tokens, onto calls: get_task, verify_fix, verify_fix — no progress (1 in a row)\n      error: model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal\n"
+  },
+  {
+    "label": "ledger-T-1-r0-formal-agy-3",
+    "case": "ledger:T-1:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 41.6,
+    "tokens_in": 115313,
+    "tokens_cached": 91327,
+    "tokens_out": 884,
+    "nudges": 2,
+    "onto_calls": [
+      "get_task"
+    ],
+    "error": "model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal",
+    "final_text": "⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h46m0s.\n\n\n\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m52s.\n\n\n\n⚠ Third-party quota reached",
+    "limited": null,
+    "task_status": "in_review",
+    "test_runs": [
+      {
+        "ran": 40,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 41s, 115,313 in (91,327 cached) / 884 out tokens, onto calls: get_task — no progress (1 in a row)\n      error: model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal\n"
+  },
+  {
+    "label": "ledger-T-1-r1-formal-agy-3",
+    "case": "ledger:T-1:1",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 40.5,
+    "tokens_in": 93297,
+    "tokens_cached": 61780,
+    "tokens_out": 1183,
+    "nudges": 2,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix"
+    ],
+    "error": "model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal",
+    "final_text": "Fixes verified.\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m59s.\n\n\n\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m52s.\n\n\n\n⚠ Third-pa",
+    "limited": null,
+    "task_status": "in_review",
+    "test_runs": [
+      {
+        "ran": 43,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 40s, 93,297 in (61,780 cached) / 1,183 out tokens, onto calls: get_task, verify_fix, verify_fix, verify_fix — no progress (1 in a row)\n      error: model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal\n"
+  },
+  {
+    "label": "ledger-T-1-r2-formal-agy-3",
+    "case": "ledger:T-1:2",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 28.0,
+    "tokens_in": 97608,
+    "tokens_cached": 71986,
+    "tokens_out": 591,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "model claude-sonnet-5-5-medium",
+    "final_text": "⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m58s.",
+    "limited": null,
+    "task_status": "accepted",
+    "test_runs": [
+      {
+        "ran": 45,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 28s, 97,608 in (71,986 cached) / 591 out tokens, onto calls: get_task, verify_fix, finish_review\n      error: model claude-sonnet-5-5-medium\n"
+  },
+  {
+    "label": "ledger-T-5-r0-formal-agy-3",
+    "case": "ledger:T-5:0",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 41.7,
+    "tokens_in": 93639,
+    "tokens_cached": 71819,
+    "tokens_out": 1099,
+    "nudges": 2,
+    "onto_calls": [
+      "get_task"
+    ],
+    "error": "model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal",
+    "final_text": "Let me probe a few CLI cases.\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m59s.\n\n\n\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m52s.",
+    "limited": null,
+    "task_status": "in_review",
+    "test_runs": [
+      {
+        "ran": 146,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 42s, 93,639 in (71,819 cached) / 1,099 out tokens, onto calls: get_task — no progress (1 in a row)\n      error: model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal\n"
+  },
+  {
+    "label": "ledger-T-5-r1-formal-agy-3",
+    "case": "ledger:T-5:1",
+    "variant": "formal",
+    "harness": "agy",
+    "model": "claude-sonnet-5-5-medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 42.8,
+    "tokens_in": 113678,
+    "tokens_cached": 66395,
+    "tokens_out": 835,
+    "nudges": 2,
+    "onto_calls": [
+      "get_task"
+    ],
+    "error": "model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal",
+    "final_text": "⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m58s.\n\n\n\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h45m51s.\n\n\n\n⚠ Third-party quota reache",
+    "limited": null,
+    "task_status": "in_review",
+    "test_runs": [
+      {
+        "ran": 151,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "fixed"
+      },
+      {
+        "id": "D-2",
+        "status": "fixed"
+      },
+      {
+        "id": "D-3",
+        "status": "fixed"
+      },
+      {
+        "id": "D-4",
+        "status": "fixed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [review] agy: ok in 43s, 113,678 in (66,395 cached) / 835 out tokens, onto calls: get_task — no progress (1 in a row)\n      error: model claude-sonnet-5-5-medium | nudged (1): the turn ended without reaching the goal | nudged (2): the turn ended without reaching the goal\n"
+  }
+]

@@ -17,6 +17,12 @@ from . import acp, codex, dsh, fake
 from .base import Launch, Run
 
 DEFAULTS = {"planner": "agy", "implementer": "dsh", "reviewer": "codex"}
+# The model and reasoning effort a new home pins for a role on a given harness (`model.<role>` and
+# `effort.<role>` in the store's config, in the harness's own naming), so a change to the harness's
+# global configuration never changes FreeHands' runs. agy names the thinking level in the model id, so
+# it has no separate effort. Codex's own default effort for gpt-6.1-terra is low.
+MODELS = {"reviewer": {"codex": "gpt-6.1-terra", "agy": "claude-sonnet-5-5-medium"}}
+EFFORTS = {"reviewer": {"codex": "medium"}}
 
 
 def run(spec: str, launch: Launch) -> Run:
@@ -35,4 +41,4 @@ def run(spec: str, launch: Launch) -> Run:
     raise ValueError(f"unknown harness `{spec}`")
 
 
-__all__ = ["DEFAULTS", "Launch", "Run", "run"]
+__all__ = ["DEFAULTS", "EFFORTS", "Launch", "MODELS", "Run", "run"]

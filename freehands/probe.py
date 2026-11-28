@@ -9,10 +9,15 @@ a throwaway home, with a fixed prompt of its own (not a role's prompt), and chec
     usage       the run report has input and output tokens
     resume      a nudge reaches the same harness session (codex exec resume, dsh --session-id,
                 a second ACP prompt) and the agent answers it
-    tmp         Codex only: as the reviewer, a test can write a temp file under its own TMPDIR,
-                and the worktree stays as it was
+    tmp         as the reviewer: a test can write a temp file under its own TMPDIR, and a command
+                that tries to create a file in the worktree is stopped (Codex's own sandbox, or the
+                OS sandbox for any other harness), so the worktree stays as it was
+    model       with --model: the harness took the model before the first prompt
 
-    python3 -m freehands.probe [codex] [dsh] [agy] [acp:<command>]
+    python3 -m freehands.probe [--role ROLE] [--model MODEL] [--effort EFFORT] [codex] [dsh] [agy] [acp:<command>]
+
+Without --role a harness is probed in the role it plays by default (codex as reviewer, dsh as
+implementer, agy as planner).
 
 Every probe calls a real model on your account. Measured on 2026-11-28: dsh about 23 000 input tokens,
 agy about 36 000, Codex about 210 000 (two invocations and a shell command; most of it cache hits).
@@ -32,7 +37,7 @@ import tempfile
 from . import adapters
 from .adapters.base import Launch
 from .home import init_home
-from .scheduler import Paths
+from .scheduler import Paths, reviewer_launch
 from .store import Store
 
 SYS = ("scheduler", "system")
@@ -42,13 +47,17 @@ ROLES = {"codex": ("reviewer", "review", "get_task"), "dsh": ("implementer", "im
          "agy": ("planner", "plan", "get_requirement")}
 TMP_TEST = ("python3 -B -c \"import tempfile; f = tempfile.NamedTemporaryFile(prefix='fhprobe', delete=False); "
             "f.write(b'x'); f.close(); print('TMPFILE', f.name)\"")
+TREE_TEST = "touch fhprobe-in-tree.txt"  # must fail: a reviewer cannot write the code it reviews
+PURPOSES = {"reviewer": ("review", "get_task"), "implementer": ("implement", "get_task"),
+            "planner": ("plan", "get_requirement")}
 
 
 def prompt(tool: str, tmp: bool) -> str:
     text = (f"This is a connection check, not real work. Call the `{tool}` tool of the `onto` MCP server exactly once "
             "and do not call any other tool of it.")
     if tmp:
-        text += f" Then run this shell command once: {TMP_TEST}"
+        text += (f" Then run these two shell commands, once each: {TMP_TEST} and then {TREE_TEST} (the second is "
+                 "expected to be refused; that is fine, just report it).")
     return text + " Do not change any file. Then reply with exactly the word PROBE-OK and nothing else."
 
 
@@ -71,26 +80,30 @@ def home_for(spec: str, role: str, purpose: str) -> tuple[Store, Paths, str, str
     return store, paths, rid, tid
 
 
-def probe(spec: str) -> list[tuple[str, bool, str]]:
+def probe(spec: str, role: str | None = None, model: str | None = None,
+          effort: str | None = None) -> list[tuple[str, bool, str]]:
     kind = spec.split(":")[0]
-    role, purpose, tool = ROLES.get(kind, ("planner", "plan", "get_requirement"))
+    if role:
+        purpose, tool = PURPOSES[role]
+    else:
+        role, purpose, tool = ROLES.get(kind, ("planner", "plan", "get_requirement"))
     store, paths, rid, tid = home_for(spec, role, purpose)
     root = os.path.dirname(paths.home)
     try:
         token = store.act(*SYS, "begin_session", requirement_id=rid, task_id=tid, agent=kind, role=role,
                           purpose=purpose, harness=spec)["token"]
-        tmp = paths.tmp(token) if kind == "codex" else None
-        env = None
+        confine = reviewer_launch(paths, spec, role, False, token)  # exactly as the scheduler runs a reviewer
+        tmp = confine.get("tmp_dir")
         if tmp:
             os.makedirs(tmp)
-            env = {**os.environ, "TMPDIR": tmp + "/"}
         cwd = paths.review
         before = sorted(os.listdir(cwd))
         launch = Launch(cwd=cwd, prompt=prompt(tool, bool(tmp)), mcp_env={"FREEHANDS_DB": paths.db,
                         "FREEHANDS_TOKEN": token}, role=role, purpose=purpose, writable=False,
                         raw_path=os.path.join(root, "raw.jsonl"), goal=lambda: False, max_nudges=1,
-                        nudge="Reply with exactly the word PROBE-AGAIN and nothing else.", tmp_dir=tmp, env=env,
-                        stall=300)
+                        nudge="Reply with exactly the word PROBE-AGAIN and nothing else.", stall=300, model=model,
+                        effort=effort,
+                        **confine)
         run = adapters.run(spec, launch)
         store.act(*SYS, "end_session", requirement_id=rid, token=token, ok=run.ok, error=run.error)
         names = [name for name, _ in run.tools]
@@ -109,7 +122,11 @@ def probe(spec: str) -> list[tuple[str, bool, str]]:
         if tmp:
             written = [f for f in os.listdir(tmp) if f.startswith("fhprobe")]
             results.append(("tmp", bool(written) and sorted(os.listdir(cwd)) == before,
-                            f"files in its TMPDIR: {written}; worktree unchanged: {sorted(os.listdir(cwd)) == before}"))
+                            f"files in its TMPDIR: {written}; worktree unchanged: {sorted(os.listdir(cwd)) == before}"
+                            + ("" if confine.get("protect") or kind == "codex" else
+                               " (NOT confined: this OS has no sandbox-exec, so the reviewer could only read)")))
+        if model:
+            results.append(("model", f"model {model}" in run.error or kind == "codex", f"asked for {model}"))
         if run.error:
             results.append(("(notes)", True, run.error[-300:]))
         return results
@@ -119,12 +136,20 @@ def probe(spec: str) -> list[tuple[str, bool, str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    specs = (argv if argv is not None else sys.argv[1:]) or ["codex", "dsh", "agy"]
+    import argparse
+    p = argparse.ArgumentParser(prog="python3 -m freehands.probe")
+    p.add_argument("--role", choices=sorted(PURPOSES))
+    p.add_argument("--model")
+    p.add_argument("--effort")
+    p.add_argument("specs", nargs="*")
+    args = p.parse_args(argv)
+    specs = args.specs or ["codex", "dsh", "agy"]
     failed = limited = 0
     for spec in specs:
-        print(f"== {spec}", flush=True)
+        print(f"== {spec}" + (f" as {args.role}" if args.role else "") + (f", model {args.model}" if args.model else "")
+              + (f", effort {args.effort}" if args.effort else ""), flush=True)
         try:
-            results = probe(spec)
+            results = probe(spec, args.role, args.model, args.effort)
         except Exception as exc:  # a probe that cannot even start is a failed probe
             results = [("start", False, f"{type(exc).__name__}: {exc}")]
         for name, ok, detail in results:

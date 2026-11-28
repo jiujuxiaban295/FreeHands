@@ -3,7 +3,13 @@ is passed in `session/new`, which is why agy is driven this way: its own MCP con
 global only.
 
 Permission requests come back here and are answered by policy, never by a person: ontology
-tools and the allowed kinds are approved once, everything else is rejected.
+tools and the allowed kinds are approved once, everything else is rejected. A session that may
+write gets edits and commands; a read-only session confined by the OS sandbox (a reviewer, which
+must run the tests) gets commands but never edits; any other read-only session only reads.
+
+`Launch.model` is set with `session/set_model` right after `session/new` (agy 1.5.18 names models
+like `claude-sonnet-5-5-medium`, the thinking level included). A model the agent does not offer
+fails the session: it never runs silently on another model.
 """
 
 from __future__ import annotations
@@ -17,9 +23,10 @@ import threading
 import time
 
 from ..tools import TOOLS
-from .base import POLL_S, Family, Launch, Pulse, Run, mark_limit, popen, server_spec
+from .base import POLL_S, Family, Launch, Pulse, Run, confined, limit_in_reply, mark_limit, popen, server_spec
 
 READ_KINDS = ("read", "search", "think", "fetch")
+CONFINED_KINDS = READ_KINDS + ("execute",)  # the sandbox, not the policy, keeps the files as they are
 WRITE_KINDS = READ_KINDS + ("edit", "execute", "move", "delete")
 NUDGE = ("The system did not allow this action, by policy: {what}. This is not an error and will not change. "
          "Finish your task without it, using only what you were allowed to do.")
@@ -46,7 +53,7 @@ def onto_tool(title: str) -> str | None:
 
 def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy") -> Run:
     agent_cmd = agent_cmd or ["agy", "acp"]
-    allow_kinds = WRITE_KINDS if launch.writable else READ_KINDS
+    allow_kinds = WRITE_KINDS if launch.writable else CONFINED_KINDS if confined(launch) else READ_KINDS
     raw_file = open(launch.raw_path, "w", encoding="utf-8") if launch.raw_path else None  # before the agent exists
     try:
         proc = popen(agent_cmd, launch, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -207,6 +214,12 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
             {"name": "onto", "command": command, "args": args,
              "env": [{"name": k, "value": v} for k, v in launch.mcp_env.items()]}]})
         run.session = session.get("sessionId")
+        if launch.model:
+            offered = [m.get("modelId") for m in (session.get("models") or {}).get("availableModels") or []]
+            if offered and launch.model not in offered:
+                raise RuntimeError(f"model {launch.model} is not offered; this agent offers: {', '.join(offered)}")
+            call("session/set_model", {"sessionId": run.session, "modelId": launch.model})
+            run.note(f"model {launch.model}")
         # Processes the agent runs for itself (helpers, its MCP clients) before any work begins are not
         # background work it waits for.
         helpers.update(family.alive())
@@ -216,13 +229,18 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
             add_usage(result)
             return result
 
-        turn_start, turn_rejected = len(chunks), len(rejected)
+        turn_start, turn_rejected, turn_calls = len(chunks), len(rejected), len(titles)
         result = prompt(launch.prompt)
         timed_out = False
         while True:
             # The turn ended. The agent may be waiting on background work, or about to go on by itself:
             # let it. Then, if the goal is still not reached, tell it to carry on, in the same session.
             outcome = settle()
+            kind, when = limit_in_reply("".join(chunks[turn_start:]), len(titles) - turn_calls)
+            if kind and not launch.reached():  # every turn would say the same: no nudge (design 8.6)
+                run.limited, run.resets_at, run.limit_text = kind, when, "".join(chunks[turn_start:]).strip()[:500]
+                run.note(f"the account's usage limit was hit ({kind}), said as the reply; not nudged")
+                break
             if outcome == "timeout":
                 timed_out = True
                 run.note(f"timed out after {launch.timeout:.0f}s waiting for the agent")
@@ -251,9 +269,10 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
             run.note(f"nudged ({run.nudges}): the turn ended without reaching the goal")
             if "".join(chunks).strip():
                 chunks.append("\n\n")  # keep the turns apart in the session's text
-            turn_start, turn_rejected = len(chunks), len(rejected)
+            turn_start, turn_rejected, turn_calls = len(chunks), len(rejected), len(titles)
             result = prompt(text)
-        run.ok = not timed_out and result.get("stopReason") == "end_turn" and (launch.reached() or not gone[0])
+        run.ok = not timed_out and not run.limited and result.get("stopReason") == "end_turn" and \
+            (launch.reached() or not gone[0])
     except Exception as exc:  # a failed session is a result to report, not a crash of the scheduler
         run.error = (run.error + " | " if run.error else "") + str(exc)[:300]
     finally:

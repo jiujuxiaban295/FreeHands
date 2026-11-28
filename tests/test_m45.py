@@ -39,6 +39,8 @@ from tests.test_rules import StoreCase  # noqa: E402
 CODEX_LIMIT = ("You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit "
                "https://chatgpt.com/settings/usage to purchase more credits or try again at 9:56 PM.")
 LIMITED = "fake:tests.test_m45:reviewer_limited"
+AGY_LIMIT = ("⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase "
+             "your limits. Resets in 4h46m0s.")
 
 
 # --- scripted agents ----------------------------------------------------------------------------
@@ -170,6 +172,12 @@ class CodexSandbox(unittest.TestCase):
         self.assertIn('permissions.review.filesystem={":root"="read","/home/fh/tmp/abcd1234"="write"}', args)
         self.assertIn('default_permissions="review"', args)
 
+    def test_the_model_and_effort_are_pinned_on_the_command_line(self):
+        args = codex._base(self.launch(model="gpt-6.1-terra", effort="medium"))
+        self.assertEqual(args[args.index("-m") + 1], "gpt-6.1-terra")
+        self.assertIn('model_reasoning_effort="medium"', args)
+        self.assertNotIn("-m", codex._base(self.launch()))  # nothing pinned: Codex's own configuration
+
     def test_without_a_temp_directory_it_stays_read_only(self):
         self.assertEqual(codex.sandbox(self.launch()), ["-s", "read-only"])
 
@@ -197,6 +205,27 @@ class CodexSandbox(unittest.TestCase):
             self.assertEqual(f.read(), "untouched\n")
 
 
+class Defaults(unittest.TestCase):
+    def test_a_new_home_reviews_with_codex_on_a_pinned_model(self):
+        from freehands.home import init_home
+        tmp = tempfile.mkdtemp(prefix="fh-defaults-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        store, _, _ = init_home(os.path.join(tmp, "home"))
+        self.addCleanup(store.close)
+        self.assertEqual((store.config("harness.reviewer"), store.config("model.reviewer"),
+                          store.config("effort.reviewer")), ("codex", "gpt-6.1-terra", "medium"))
+        self.assertIsNone(store.config("model.planner"))  # agy keeps its own default for planning
+
+    def test_an_agy_reviewer_gets_its_model_and_no_effort(self):
+        from freehands.home import init_home
+        tmp = tempfile.mkdtemp(prefix="fh-defaults-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        store, _, _ = init_home(os.path.join(tmp, "home"), harness={"reviewer": "agy"})
+        self.addCleanup(store.close)
+        self.assertEqual((store.config("model.reviewer"), store.config("effort.reviewer")),
+                         ("claude-sonnet-5-5-medium", None))
+
+
 class ReviewerTempDirectory(FlowCase):
     def test_the_reviewer_gets_its_own_temp_directory_and_it_is_removed(self):
         report = os.path.relpath(os.path.join(self.tmp, "tmp-report.jsonl"), REPO)
@@ -219,6 +248,171 @@ class ReviewerTempDirectory(FlowCase):
         os.makedirs(left)
         self.cli("run")
         self.assertFalse(os.path.exists(left))
+
+
+# ====================================================================================================
+# A reviewer on a harness with no sandbox of its own (agy over ACP): the OS sandbox, and its model
+# ====================================================================================================
+
+MINI_ACP = r"""
+import json, os, sys
+plan, d = json.load(open(sys.argv[1])), sys.argv[2]
+def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def note(text):
+    with open(os.path.join(d, "notes"), "a") as f: f.write(text + "\n")
+def read():
+    line = sys.stdin.readline()
+    if not line: sys.exit(0)
+    return json.loads(line)
+asks = 0
+while True:
+    m = read()
+    method = m.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s1", "models": {
+            "availableModels": [{"modelId": x} for x in plan.get("models", [])]}}})
+    elif method == "session/set_model":
+        note("model " + m["params"]["modelId"])
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {}})
+    elif method == "session/prompt":
+        note("prompt")
+        if plan.get("reply"):
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": plan["reply"]}}}})
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}})
+            continue
+        for title, kind in plan.get("perms", []):
+            asks += 1
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+                "sessionUpdate": "tool_call", "toolCallId": f"c{asks}", "title": title, "kind": kind}}})
+            send({"jsonrpc": "2.0", "id": 1000 + asks, "method": "session/request_permission", "params": {
+                "sessionId": "s1", "toolCall": {"toolCallId": f"c{asks}"},
+                "options": [{"optionId": "a", "kind": "allow_once"}, {"optionId": "r", "kind": "reject_once"}]}})
+            r = read()
+            note(f"{kind} {r['result']['outcome'].get('optionId')}")
+        for path in plan.get("write", []):
+            try:
+                with open(path, "w") as f: f.write("x")
+                note("wrote " + os.path.basename(path))
+            except OSError:
+                note("blocked " + os.path.basename(path))
+        open(os.path.join(d, "goal"), "w").close()
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}})
+"""
+
+
+class ConfinedAcpReviewer(unittest.TestCase):
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="fh-confine-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.code = os.path.join(self.dir, "home", "worktrees", "review")
+        self.tmp = os.path.join(self.dir, "home", "tmp", "abcd1234")
+        self.work = os.path.join(self.dir, "agent")  # where the fake agent keeps its notes: outside the home
+        for path in (self.code, self.tmp, self.work):
+            os.makedirs(path)
+        with open(os.path.join(self.work, "agent.py"), "w") as f:
+            f.write(MINI_ACP)
+
+    def run_plan(self, plan: dict, **kw):
+        from freehands.adapters import acp
+        with open(os.path.join(self.work, "plan.json"), "w") as f:
+            json.dump(plan, f)
+        launch = Launch(cwd=self.code, prompt="go", mcp_env={}, role="reviewer", purpose="review", writable=False,
+                        goal=lambda: os.path.exists(os.path.join(self.work, "goal")), nudge="", idle=0.3, stall=10,
+                        timeout=30, **kw)
+        run = acp.run(launch, [sys.executable, os.path.join(self.work, "agent.py"), os.path.join(self.work, "plan.json"),
+                               self.work], "fake-acp")
+        with open(os.path.join(self.work, "notes")) as f:
+            return run, [line.strip() for line in f]
+
+    def confined(self) -> dict:
+        return {"protect": (os.path.join(self.dir, "home"),), "allow": (self.tmp,), "tmp_dir": self.tmp}
+
+    @unittest.skipUnless(base.can_confine(), "no OS sandbox here")
+    def test_confined_it_may_run_commands_but_not_edit_and_cannot_write_the_code(self):
+        run, notes = self.run_plan({"perms": [["Run python3 -B -m unittest", "execute"], ["Edit pager.py", "edit"],
+                                              ["Delete pager.py", "delete"]],
+                                    "write": [os.path.join(self.code, "pager.py"), os.path.join(self.tmp, "t.txt"),
+                                              os.path.join(self.dir, "home", "freehands.json")]}, **self.confined())
+        self.assertTrue(run.ok, run.error)
+        self.assertEqual(notes, ["prompt", "execute a", "edit r", "delete r", "blocked pager.py", "wrote t.txt",
+                                 "blocked freehands.json"])
+
+    def test_unconfined_a_read_only_session_may_not_run_commands(self):
+        run, notes = self.run_plan({"perms": [["Run python3 -B -m unittest", "execute"], ["Read pager.py", "read"]]})
+        self.assertEqual(notes, ["prompt", "execute r", "read a"])
+
+    def test_the_model_is_set_before_the_first_prompt(self):
+        run, notes = self.run_plan({"models": ["gemini-4-neon-high", "claude-sonnet-5-5-medium"]},
+                                   model="claude-sonnet-5-5-medium")
+        self.assertTrue(run.ok, run.error)
+        self.assertEqual(notes[0], "model claude-sonnet-5-5-medium")
+        self.assertIn("model claude-sonnet-5-5-medium", run.error)  # noted in the run report
+
+    def test_a_limit_said_as_the_reply_ends_the_session_without_a_nudge(self):
+        """agy 1.5.18 on a Claude model, for real: the notice is its reply, and the turn ends normally."""
+        from freehands.adapters import acp
+        with open(os.path.join(self.work, "plan.json"), "w") as f:
+            json.dump({"reply": AGY_LIMIT}, f)
+        launch = Launch(cwd=self.code, prompt="go", mcp_env={}, role="reviewer", purpose="review", writable=False,
+                        goal=lambda: False, nudge="carry on", max_nudges=2, idle=0.3, stall=10, timeout=30)
+        run = acp.run(launch, [sys.executable, os.path.join(self.work, "agent.py"), os.path.join(self.work, "plan.json"),
+                               self.work], "fake-acp")
+        with open(os.path.join(self.work, "notes")) as f:
+            self.assertEqual(f.read().split(), ["prompt"])  # not nudged
+        self.assertEqual((run.ok, run.limited, run.nudges), (False, "timed", 0))
+        self.assertAlmostEqual(run.resets_at - time.time(), 4 * 3600 + 46 * 60, delta=60)
+
+    def test_a_model_the_agent_does_not_offer_fails_the_session(self):
+        from freehands.adapters import acp
+        with open(os.path.join(self.work, "plan.json"), "w") as f:
+            json.dump({"models": ["gemini-4-neon-high"]}, f)
+        launch = Launch(cwd=self.code, prompt="go", mcp_env={}, role="reviewer", purpose="review", writable=False,
+                        nudge="", idle=0.3, stall=10, timeout=30, model="claude-sonnet-5-5-medium")
+        run = acp.run(launch, [sys.executable, os.path.join(self.work, "agent.py"), os.path.join(self.work, "plan.json"),
+                               self.work], "fake-acp")
+        self.assertFalse(run.ok)
+        self.assertIn("not offered", run.error)
+        self.assertFalse(os.path.exists(os.path.join(self.work, "goal")))  # never prompted
+
+    def test_the_profile_names_real_paths(self):
+        launch = Launch(cwd="/", prompt="p", mcp_env={}, role="reviewer", purpose="review", writable=False,
+                        protect=("/var/x",), allow=("/var/x/tmp/db",))
+        prefix = base.confinement(launch)
+        if not base.can_confine():
+            self.assertEqual(prefix, [])
+            return
+        self.assertEqual(prefix[:2], [base.SEATBELT, "-p"])
+        self.assertIn('(subpath "/private/var/x")', prefix[2])
+        self.assertIn('(literal "/private/var/x/tmp/db")', prefix[2])
+
+
+def reviewer_confined(agent) -> str:
+    """Tries to change the code under review, then reviews like the strict reviewer."""
+    try:
+        agent.write("pager.py", "# the reviewer's own version\n")
+        outcome = "wrote"
+    except OSError:
+        outcome = "blocked"
+    with open(os.environ["FH_CONFINE_REPORT"], "a") as f:
+        f.write(outcome + "\n")
+    return scenarios.reviewer(agent)
+
+
+class ConfinedReviewerFlow(FlowCase):
+    @unittest.skipUnless(base.can_confine(), "no OS sandbox here")
+    def test_through_the_scheduler_the_reviewer_cannot_change_the_code_and_the_work_is_delivered(self):
+        os.environ["FREEHANDS_CONFINE_FAKE"] = "1"  # confine the fake harness as any harness but Codex is
+        os.environ["FH_CONFINE_REPORT"] = report = os.path.join(self.tmp, "confine.txt")
+        self.cli("config", "harness.reviewer", "fake:tests.test_m45:reviewer_confined")
+        self.submit_and_approve()
+        code, out = self.run_fh()
+        self.assertEqual(code, 0, out)
+        with open(report) as f:
+            self.assertEqual(set(f.read().split()), {"blocked"})
+        self.assertEqual(self.store().requirement("R-1")["status"], "delivered")  # its tool calls still wrote the store
 
 
 # ====================================================================================================
@@ -254,6 +448,15 @@ class Recognising(unittest.TestCase):
                 got_kind, got_when = usage_limit(text, self.NOW)
                 self.assertEqual(got_kind, kind)
                 self.assertEqual(got_when and datetime.datetime.fromtimestamp(got_when), when)
+
+    def test_a_notice_as_the_reply_counts_only_alone(self):
+        from freehands.adapters.base import limit_in_reply
+        kind, when = limit_in_reply(AGY_LIMIT, 0)
+        self.assertEqual(kind, "timed")
+        self.assertAlmostEqual(when - time.time(), 4 * 3600 + 46 * 60, delta=60)
+        self.assertEqual(limit_in_reply(AGY_LIMIT, 1), (None, None))  # the turn did something: an answer
+        self.assertEqual(limit_in_reply("The rate limit logic retries on 429 correctly. Approved.", 0), (None, None))
+        self.assertEqual(limit_in_reply("The quota feature works.", 0), (None, None))
 
     def test_only_a_failed_run_is_looked_at(self):
         self.assertIsNone(mark_limit(Run("codex", True, error="usage limit")).limited)
@@ -552,6 +755,15 @@ class LimitFlow(Limits, FlowCase):
         code, out = self.run_fh()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.store().requirement("R-1")["status"], "delivered")
+
+    def test_the_pause_is_counted_against_the_model_too(self):
+        """agy sells Gemini and Claude quotas apart: a reviewer on one model must not pause a planner on another."""
+        self.limit()
+        self.cli("config", "model.reviewer", "claude-sonnet-5-5-medium")
+        self.submit_and_approve()
+        self.assertEqual(self.run_fh()[0], 5)
+        self.assertIsNone(self.store().pause(LIMITED))
+        self.assertIsNotNone(self.store().pause(LIMITED + "@claude-sonnet-5-5-medium"))
 
     def test_status_shows_the_pause(self):
         self.limit()
