@@ -16,25 +16,13 @@ const REQ_STATUS = {
 // A task inside a requirement: what the person is told FreeHands is doing now.
 const TASK_STATUS = {
   todo: ["待开始", "muted"], in_progress: ["正在写代码", "active"], in_review: ["正在检查", "active"],
-  rework: ["正在修改", "active"], accepted: ["检查通过，正在合并", "active"], merged: ["正在写交付报告", "active"],
+  rework: ["正在写代码", "active"], accepted: ["正在合并", "active"], merged: ["正在写交付说明", "active"],
   escalated: ["等你回答", "waiting"], aborted: ["已终止", "danger"], developed: ["写好了", "done"],
   void: ["已作废", "muted"],
 };
-// A part of a plan, in the top progress bar and its chips.
-const PART_STATUS = {
-  todo: ["待开始", "muted"], in_progress: ["写代码中", "active"], in_review: ["检查中", "active"],
-  rework: ["修改中", "active"], accepted: ["已通过，待合并", "active"], merged: ["已完成", "done"],
-  escalated: ["等你回答", "waiting"], aborted: ["已终止", "danger"], developed: ["已写好", "done"],
-  void: ["已作废", "muted"],
-};
-const INTEGRATION_STATUS = {
-  todo: ["待开始", "muted"], in_progress: ["整体检查中", "active"], in_review: ["整体检查中", "active"],
-  rework: ["整体修改中", "active"], accepted: ["整体检查通过", "active"], merged: ["已合并", "done"],
-  escalated: ["等你回答", "waiting"], aborted: ["已终止", "danger"], developed: ["整体已写好", "done"],
-  void: ["已作废", "muted"],
-};
 // The work log names a task by its own state, not by what the requirement as a whole is doing.
-const LOG_TASK_STATUS = { ...TASK_STATUS, merged: ["已合并", "done"], developed: ["已写好", "done"] };
+const LOG_TASK_STATUS = { ...TASK_STATUS, rework: ["正在修改", "active"], merged: ["已合并", "done"],
+  developed: ["已写好", "done"] };
 
 const state = {
   project: null,         // the open project folder's id
@@ -43,14 +31,11 @@ const state = {
   list: [],
   detail: null,
   listKey: "", detailKey: "", composerKey: "", drawerKey: "",
-  edits: freshEdits(),   // the person's changes to the plan before approving it
   error: "",
   showLog: false,        // the work log drawer: which agent did what, beside the conversation
 };
 
 const THEME_KEY = "freehands-theme";
-
-function freshEdits(task = null) { return { task, drop: new Set(), edit: {}, add: [], addTo: {} }; }
 
 // --- tiny DOM helper -------------------------------------------------------------------------
 
@@ -123,7 +108,7 @@ async function refresh() {
     if (state.selected) {
       const detail = await get(api(`/requirements/${state.selected}${state.showLog ? "?log=1" : ""}`));
       state.detail = detail;
-      const dkey = JSON.stringify([detail.items, detail.progress, detail.requirement, state.list]);
+      const dkey = JSON.stringify([detail.items, detail.requirement, state.list]);
       if (dkey !== state.detailKey) { state.detailKey = dkey; renderThread(); }
       if (state.showLog) {
         const drawerKey = JSON.stringify([detail.log, detail.requirement.id]);
@@ -134,7 +119,6 @@ async function refresh() {
       else if (detail.composer.mode === "working") updateWorking();
     } else {
       state.detail = null;
-      renderProgress();
     }
   } catch (e) {
     document.getElementById("rail-foot").textContent = `连不上 FreeHands：${e.message}`;
@@ -146,10 +130,8 @@ function select(rid) {
   state.selected = rid;
   state.detail = null;
   state.detailKey = state.composerKey = state.listKey = state.drawerKey = "";
-  state.edits = freshEdits();
   state.error = "";
   if (!rid) {
-    document.getElementById("progress-bar").hidden = true;
     renderList({ requirements: state.list });
     renderEmpty();
     renderComposer();
@@ -176,8 +158,7 @@ function renderList(list) {
     return h("button", { type: "button", class: "req-link", "aria-current": r.id === state.selected ? "true" : null,
       onclick: () => select(r.id) },
       h("span", { class: "excerpt", text: r.text.replace(/\s+/g, " ") }),
-      h("span", { class: "state" }, badge(label, tone, tone === "active"),
-        t && t.parts ? h("span", { class: "count-chip", text: `${t.parts_done}/${t.parts}` }) : null));
+      h("span", { class: "state" }, badge(label, tone, tone === "active")));
   }));
   const foot = document.getElementById("rail-foot");
   foot.classList.toggle("error", Boolean(list.error));
@@ -190,14 +171,13 @@ function renderEmpty() {
   document.getElementById("head").replaceChildren(h("h1", { text: "新需求" }));
   document.getElementById("items").replaceChildren(h("li", { class: "empty" },
     h("h2", { text: "说说要做什么" }),
-    h("p", { text: "你写的需求会原样存下来，不经过任何模型转述。FreeHands 会先把它拆成一份计划和一组要求，拿给你确认，确认之后才动手。" }),
-    h("p", { text: "之后写代码、检查、修改都由它自己完成。遇到需要你拿主意的事，它会停下来问你。" })));
+    h("p", { text: "你写的需求会原样存下来，不经过任何模型转述。FreeHands 会先用几句话告诉你打算怎么做，你点头之后才动手。" }),
+    h("p", { text: "之后它自己干活，做完给你一份交付说明。遇到需要你拿主意的事，才会停下来问你。" })));
 }
 
 function renderThread() {
   const req = state.detail.requirement;
   const items = state.detail.items;
-  const lastTask = [...items].reverse().find((i) => i.kind === "plan");
   const summary = state.list.find((r) => r.id === req.id);
   const t = summary && summary.task;
   const asked = items.some((i) => i.kind === "decision" && i.status === "open");
@@ -205,8 +185,6 @@ function renderThread() {
     ? (req.status === "awaiting_approval" ? ["等你确认计划", "waiting"] : ["等你回答", "waiting"])
     : req.status === "approved" && t ? statusOf(TASK_STATUS, t.status) : statusOf(REQ_STATUS, req.status);
   const facts = [badge(nowLabel, nowTone, nowTone === "active")];
-  if (t && t.parts) facts.push(h("span", { class: "count-chip", text: `${t.parts_done}/${t.parts}` }));
-  if (t && t.round) facts.push(h("span", { text: `已经修改了 ${t.round} 轮` }));
   const toggle = h("button", { type: "button", class: `btn-quiet log-toggle${state.showLog ? " active" : ""}`,
     "aria-expanded": state.showLog ? "true" : "false", "aria-controls": "drawer",
     onclick: () => setDrawerOpen(!state.showLog) }, "工作记录");
@@ -220,7 +198,7 @@ function renderThread() {
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   let prev = null;
   const nodes = items.map((item) => {
-    const node = renderTalk(item, item === lastTask);
+    const node = renderTalk(item);
     // A run of messages from the same voice reads as one turn: only the first shows who it is.
     if (node.classList.contains("turn") && prev && prev.who === item.who && prev.agent === item.agent
         && prev.turn && item.ts - prev.ts < 600) node.classList.add("cont");
@@ -229,51 +207,7 @@ function renderThread() {
   });
   document.getElementById("items").replaceChildren(...fold(items, nodes));
   if (atBottom) scroller.scrollTop = scroller.scrollHeight;
-  renderProgress();
   if (state.showLog) renderDrawer();
-}
-
-// --- the multi-part progress bar --------------------------------------------------------------
-
-function renderProgress() {
-  const bar = document.getElementById("progress-bar");
-  if (!bar) return;
-  const p = state.detail && state.detail.progress;
-  if (!state.selected || !p) { bar.hidden = true; bar.replaceChildren(); return; }
-  bar.hidden = false;
-  const parts = p.parts || [];
-  const segments = parts.map((part) => {
-    const [label] = statusOf(PART_STATUS, part.status);
-    return h("span", { class: `progress-seg seg-${part.status}`, title: `${part.title}：${label}` });
-  });
-  const integration = p.integration;
-  if (integration) {
-    const [label] = statusOf(INTEGRATION_STATUS, integration.status);
-    segments.push(h("span", { class: `progress-seg seg-${integration.status}`, title: `整体检查：${label}` }));
-  }
-  const [integrationLabel, integrationTone] = integration
-    ? statusOf(INTEGRATION_STATUS, integration.status) : ["", "muted"];
-  const head = h("div", { class: "progress-head" },
-    h("span", { class: "progress-label", text: "多部分进度" }),
-    h("span", { class: "progress-count", text: `已完成 ${p.done} / ${p.total} 部分` }),
-    integration ? badge(`整体检查：${integrationLabel}`, integrationTone, integrationTone === "active") : null);
-  const chips = parts.map((part) => {
-    const [label, tone] = statusOf(PART_STATUS, part.status);
-    const hint = [
-      part.after && part.after.length ? `等「${part.after.join("」「")}」做好后开始` : "",
-      part.review_first ? "先单独检查" : "",
-    ].filter(Boolean).join("；");
-    return h("span", { class: "part-chip", title: hint || null },
-      h("span", { class: "part-title", text: part.title }),
-      badge(label, tone, tone === "active"));
-  });
-  if (integration) {
-    chips.push(h("span", { class: "part-chip integration" },
-      h("span", { class: "part-title", text: "整体检查" }),
-      badge(integrationLabel, integrationTone, integrationTone === "active")));
-  }
-  bar.replaceChildren(head, h("div", { class: "progress-track" }, segments),
-    h("div", { class: "progress-parts" }, chips));
 }
 
 // --- the work log drawer -----------------------------------------------------------------------
@@ -318,7 +252,7 @@ function renderDrawer() {
   const scroller = document.getElementById("drawer-scroller");
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   const list = document.getElementById("drawer-items");
-  list.replaceChildren(...(items.length ? items.map((item) => renderItem(item, false))
+  list.replaceChildren(...(items.length ? items.map((item) => renderItem(item))
     : [h("li", { class: "drawer-empty", text: "还没有记录。" })]));
   document.getElementById("drawer-meta").textContent = `${items.length} 条记录`;
   state.drawerKey = JSON.stringify([items, state.detail.requirement.id]);
@@ -326,10 +260,9 @@ function renderDrawer() {
 }
 
 
-// A long run of progress lines (many rounds of fixing) folds into one line, so the plan, the questions
-// and the latest state stay easy to find. Only plain progress folds; questions, rulings and the
-// person's own words never do.
-const FOLDABLE = new Set(["progress", "ruling"]);
+// A long run of notices (an account's limit hit again and again) folds into one line, so the plan,
+// the questions and the report stay easy to find. The person's own words and questions never fold.
+const FOLDABLE = new Set(["notice"]);
 const KEEP_VISIBLE = 4;
 function fold(items, nodes) {
   const out = [];
@@ -371,7 +304,7 @@ function sys(item, cls, ...content) {
   return h("li", { class: `sys ${cls || ""}` }, h("div", {}, ...content));
 }
 
-function renderItem(item, isCurrentPlan) {
+function renderItem(item) {
   switch (item.kind) {
     case "requirement":
       return slip(item, "需求，原样存档", h("p", { class: "verbatim", text: item.text }));
@@ -393,7 +326,7 @@ function renderItem(item, isCurrentPlan) {
     case "plan": {
       const [label, tone] = statusOf(LOG_TASK_STATUS, item.task_status);
       return turn(item, h("div", { class: "log-meta" }, badge(label, tone, tone === "active")),
-        h("p", { text: "拆好了计划，确认后才会开工。" }), renderPlan(item, isCurrentPlan));
+        h("p", { text: "拆好了计划，确认后才会开工。" }), renderPlan(item));
     }
     case "say":
       return turn(item, h("p", {}, h("span", { class: "verb", text: item.verb }), item.text ? "：" : ""),
@@ -471,46 +404,15 @@ function updateWorking() {
   }
 }
 
-function renderPlan(item, editable) {
-  const canEdit = editable && state.detail.composer.mode === "approve" && state.detail.composer.task === item.task;
-  if (canEdit && state.edits.task !== item.task) state.edits = freshEdits(item.task);
-  const e = state.edits;
-  const checks = item.checks.filter((c) => c.status === "active" || !canEdit ? true : false);
-  const rows = checks.map((c) => {
-    const dropped = canEdit && e.drop.has(c.id);
-    const editing = canEdit && c.id in e.edit;
-    return h("li", { class: `check${dropped || c.status === "dropped" ? " dropped" : ""}` },
-      id(c.id),
-      editing ? h("input", { type: "text", value: e.edit[c.id], "aria-label": `改写 ${c.id}`,
-        oninput: (ev) => { e.edit[c.id] = ev.target.value; } })
-        : h("span", { class: "ctext" }, c.text, c.source === "human" ? h("span", { class: "src", text: "  你写的" }) : null),
-      canEdit ? h("span", { class: "check-tools" },
-        h("button", { type: "button", class: "mini", onclick: () => { dropped ? e.drop.delete(c.id) : e.drop.add(c.id); delete e.edit[c.id]; rerenderPlan(); } },
-          dropped ? "恢复" : "删掉"),
-        !dropped ? h("button", { type: "button", class: "mini", onclick: () => { editing ? delete e.edit[c.id] : (e.edit[c.id] = c.text); rerenderPlan(); } },
-          editing ? "不改了" : "改写") : null) : h("span"));
-  });
-  const added = canEdit ? e.add.map((t, i) => h("li", { class: "check" }, h("span", { class: "id", text: "新" }),
-    h("span", { class: "ctext" }, t, h("span", { class: "src", text: "  你写的" })),
-    h("span", { class: "check-tools" }, h("button", { type: "button", class: "mini", onclick: () => { e.add.splice(i, 1); rerenderPlan(); } }, "去掉")))) : [];
-  let addInput;
+function renderPlan(item) {  // the work log's copy of a part: title, files, spec, checks, read-only
+  const rows = item.checks.map((c) => h("li", { class: `check${c.status === "dropped" ? " dropped" : ""}` },
+    id(c.id), h("span", { class: "ctext" }, c.text, c.source === "human" ? h("span", { class: "src", text: "  你写的" }) : null)));
   return h("div", { class: "plan", "data-plan": item.task },
     h("h3", {}, id(item.task), " ", item.title),
     h("ul", { class: "files", "aria-label": "这个任务负责的文件" }, item.files.map((f) => h("li", { text: f }))),
     h("details", {}, h("summary", { text: "任务说明" }), h("p", { class: "spec", text: item.spec })),
-    h("ol", { class: "checks", "aria-label": "检查项" }, rows, added),
-    canEdit ? h("div", { class: "add-check" },
-      addInput = h("input", { type: "text", placeholder: "追加一条检查项，会原样存档", "aria-label": "追加检查项",
-        onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addCheck(addInput); } } }),
-      h("button", { type: "button", class: "mini", onclick: () => addCheck(addInput) }, "追加")) : null);
+    h("ol", { class: "checks", "aria-label": "检查项" }, rows));
 }
-function addCheck(input) {
-  const t = input.value.trim();
-  if (!t) return;
-  state.edits.add.push(t);
-  rerenderPlan();
-}
-function rerenderPlan() { state.detailKey = ""; renderThread(); renderComposer(); }
 
 // --- the conversation: the person and FreeHands, nothing else -----------------------------------
 
@@ -574,7 +476,7 @@ function fh(item, ...content) {  // FreeHands speaking
       ...content));
 }
 
-function renderTalk(item, isCurrentPlan) {
+function renderTalk(item) {
   switch (item.kind) {
     case "requirement":
       return slip(item, "你的需求，原样存档", h("p", { class: "verbatim", text: item.text }));
@@ -582,12 +484,11 @@ function renderTalk(item, isCurrentPlan) {
       return slip(item, "要求重做计划，理由原样存档", h("p", { class: "verbatim", text: item.text }));
     case "approval": {
       const changes = [
-        ...item.drop.map((c) => h("li", { text: `删掉：「${item.texts[c] || c}」` })),
-        ...Object.values(item.edit).map((t) => h("li", { text: `改成：「${t}」` })),
-        ...item.add.map((t) => h("li", { text: `加上：「${t}」` })),
-        ...Object.values(item.add_to || {}).flat().map((t) => h("li", { text: `加上：「${t}」` })),
+        ...item.add.map((t) => h("li", { text: `另外要求：「${t}」` })),
+        ...item.drop.map((t) => h("li", { text: `不要：「${t}」` })),
+        ...item.edit.map((t) => h("li", { text: `改成：「${t}」` })),
       ];
-      return slip(item, "确认计划", h("p", { class: "verbatim", text: changes.length ? "确认，并改了这些检查项：" : "确认，开工。" }),
+      return slip(item, "确认计划", h("p", { class: "verbatim", text: "确认，开工。" }),
         changes.length ? h("ul", { class: "extra" }, changes) : null);
     }
     case "answer":
@@ -596,20 +497,12 @@ function renderTalk(item, isCurrentPlan) {
         item.check ? h("p", { class: "extra", text: `另外加一条要求：「${item.check}」` }) : null);
     case "plan":
       if (item.voided)  // sent back: kept for the record, out of the way
-        return fh(item, h("details", { class: "aside" }, h("summary", { text: "上一版计划（你要求重做，已作废）" }),
-          item.summary ? md(item.summary) : null, renderPersonPlan(item, false)));
-      return fh(item, h("p", { text: "我把你的需求拆成了下面的计划，你确认之后才会开工。" }),
-        item.summary ? md(item.summary) : null,
-        item.parts ? renderParts(item, isCurrentPlan) : renderPersonPlan(item, isCurrentPlan));
-    case "progress":
-      return fh(item, h("p", { text: item.text }),
-        item.points && item.points.length ? h("ul", { class: "points" }, item.points.map((p) => h("li", { text: p }))) : null,
-        item.reason ? h("details", { class: "aside" }, h("summary", { text: "我的理由" }), md(item.reason)) : null);
-    case "ruling":
-      return fh(item, h("p", { text: item.keep ? "我裁定：这一条在你的需求范围内，要继续修。" : "我裁定：这一条超出了你的需求，不用修了。" }),
-        item.point ? h("p", { class: "point", text: `「${item.point.replace(/[。.]$/, "")}」` }) : null,
-        item.quote ? h("p", { class: "aside-line", text: `依据你的原话：「${item.quote}」` }) : null,
-        item.reason ? h("details", { class: "aside" }, h("summary", { text: "我的理由" }), md(item.reason)) : null);
+        return fh(item, h("details", { class: "aside" }, h("summary", { text: "上一版打算（你要求重做，已作废）" }),
+          item.summary ? md(item.summary) : null));
+      return fh(item, h("p", { text: "我打算这样做，你点头之后才开工：" }),
+        h("div", { class: "plan" }, item.summary ? md(item.summary) : h("p", { text: "（规划者没有写说明）" })));
+    case "notice":
+      return fh(item, h("p", { text: item.text }));
     case "decision":
       return fh(item, h("div", { class: `question${item.status === "open" ? "" : " answered"}` },
         h("p", { class: "question-state" },
@@ -625,80 +518,6 @@ function renderTalk(item, isCurrentPlan) {
     default:
       return fh(item, h("p", { text: item.text || "" }));
   }
-}
-
-function renderPersonPlan(item, editable) {
-  const canEdit = editable && state.detail.composer.mode === "approve" && state.detail.composer.task === item.task;
-  if (canEdit && state.edits.task !== item.task) state.edits = freshEdits(item.task);
-  const e = state.edits;
-  const shown = item.checks.filter((c) => c.status === "active");
-  const rows = shown.map((c) => {
-    const dropped = canEdit && e.drop.has(c.id);
-    const editing = canEdit && c.id in e.edit;
-    return h("li", { class: `check${dropped ? " dropped" : ""}` },
-      editing ? h("input", { type: "text", value: e.edit[c.id], "aria-label": "改写这条检查项",
-        oninput: (ev) => { e.edit[c.id] = ev.target.value; } })
-        : h("span", { class: "ctext" }, c.text, c.source === "human" ? h("span", { class: "src", text: "  你写的" }) : null),
-      canEdit ? h("span", { class: "check-tools" },
-        h("button", { type: "button", class: "mini", onclick: () => { dropped ? e.drop.delete(c.id) : e.drop.add(c.id); delete e.edit[c.id]; rerenderPlan(); } },
-          dropped ? "恢复" : "删掉"),
-        !dropped ? h("button", { type: "button", class: "mini", onclick: () => { editing ? delete e.edit[c.id] : (e.edit[c.id] = c.text); rerenderPlan(); } },
-          editing ? "不改了" : "改写") : null) : h("span"));
-  });
-  const added = canEdit ? e.add.map((t, i) => h("li", { class: "check" },
-    h("span", { class: "ctext" }, t, h("span", { class: "src", text: "  你写的" })),
-    h("span", { class: "check-tools" }, h("button", { type: "button", class: "mini", onclick: () => { e.add.splice(i, 1); rerenderPlan(); } }, "去掉")))) : [];
-  let addInput;
-  return h("div", { class: "plan" },
-    h("p", { class: "plan-label", text: canEdit ? "完成之后会逐条检查这些要求，你可以删改或补充：" : "会逐条检查这些要求：" }),
-    h("ol", { class: "checks person" }, rows, added),
-    canEdit ? h("div", { class: "add-check" },
-      addInput = h("input", { type: "text", placeholder: "再加一条要求，会原样存档", "aria-label": "再加一条要求",
-        onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addCheck(addInput); } } }),
-      h("button", { type: "button", class: "mini", onclick: () => addCheck(addInput) }, "加上")) : null,
-    h("details", { class: "aside" }, h("summary", { text: "给写代码一方的详细说明" }),
-      h("ul", { class: "files", "aria-label": "会改动的文件" }, item.files.map((f) => h("li", { text: f }))),
-      md(item.spec)));
-}
-
-// A plan of several parts (v0.2): each part with its own checks, in plain words, no ids.
-function renderParts(item, editable) {
-  const canEdit = editable && state.detail.composer.mode === "approve" && state.detail.composer.task === item.task;
-  if (canEdit && state.edits.task !== item.task) state.edits = freshEdits(item.task);
-  const e = state.edits;
-  const titles = Object.fromEntries(item.parts.map((p) => [p.task, p.title]));
-  return h("div", { class: "plan parts" }, item.parts.map((p, n) => {
-    const rows = p.checks.filter((c) => c.status === "active").map((c) => {
-      const dropped = canEdit && e.drop.has(c.id);
-      const editing = canEdit && c.id in e.edit;
-      return h("li", { class: `check${dropped ? " dropped" : ""}` },
-        editing ? h("input", { type: "text", value: e.edit[c.id], "aria-label": "改写这条检查项",
-          oninput: (ev) => { e.edit[c.id] = ev.target.value; } })
-          : h("span", { class: "ctext" }, c.text, c.source === "human" ? h("span", { class: "src", text: "  你写的" }) : null),
-        canEdit ? h("span", { class: "check-tools" },
-          h("button", { type: "button", class: "mini", onclick: () => { dropped ? e.drop.delete(c.id) : e.drop.add(c.id); delete e.edit[c.id]; rerenderPlan(); } },
-            dropped ? "恢复" : "删掉"),
-          !dropped ? h("button", { type: "button", class: "mini", onclick: () => { editing ? delete e.edit[c.id] : (e.edit[c.id] = c.text); rerenderPlan(); } },
-            editing ? "不改了" : "改写") : null) : h("span"));
-    });
-    const added = canEdit ? (e.addTo[p.task] || []).map((t, i) => h("li", { class: "check" },
-      h("span", { class: "ctext" }, t, h("span", { class: "src", text: "  你写的" })),
-      h("span", { class: "check-tools" }, h("button", { type: "button", class: "mini", onclick: () => { e.addTo[p.task].splice(i, 1); rerenderPlan(); } }, "去掉")))) : [];
-    let addInput;
-    const addOne = () => { const t = addInput.value.trim(); if (!t) return; (e.addTo[p.task] = e.addTo[p.task] || []).push(t); rerenderPlan(); };
-    return h("section", { class: "part" },
-      h("h4", { text: `第 ${n + 1} 部分：${p.title}` }),
-      p.after.length ? h("p", { class: "aside-line", text: `等「${p.after.join("」「")}」做好之后开始` }) : null,
-      p.review_first ? h("p", { class: "aside-line", text: "做好后先单独检查，通过了后面的部分才开始" }) : null,
-      h("ol", { class: "checks person" }, rows, added),
-      canEdit ? h("div", { class: "add-check" },
-        addInput = h("input", { type: "text", placeholder: "给这一部分再加一条要求，会原样存档", "aria-label": `给「${p.title}」再加一条要求`,
-          onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addOne(); } } }),
-        h("button", { type: "button", class: "mini", onclick: addOne }, "加上")) : null,
-      h("details", { class: "aside" }, h("summary", { text: "给写代码一方的详细说明" }),
-        h("ul", { class: "files", "aria-label": "会改动的文件" }, p.files.map((f) => h("li", { text: f }))),
-        md(p.spec)));
-  }));
 }
 
 // --- the composer: what the person's words will become -----------------------------------------
@@ -725,23 +544,20 @@ function renderComposer() {
       select(r.result.requirement_id);
     });
   } else if (c.mode === "approve") {
-    const ta = area("如果整个拆法不对，写下为什么，FreeHands 会照着重拆。", "重做计划的理由");
-    const e = state.edits;
-    const n = e.drop.size + Object.keys(e.edit).length + e.add.length
-      + Object.values(e.addTo || {}).reduce((s, l) => s + l.length, 0);
+    const ta = area("有要补充或不同意的，写在这里（可以不写）", "补充的话");
     content = inner(
-      h("p", { class: "files-as" }, "要求可以在上面的计划里直接删改，", h("b", { text: n ? `已改 ${n} 处` : "还没改" }),
-        "。要整个重做的话，下面写的理由会原样存为", h("b", { text: "重做计划的理由" })),
+      h("p", { class: "files-as" }, "点", h("b", { text: "确认，开工" }), "时，这里写的话会原样存为一条要求；点",
+        h("b", { text: "重做计划" }), "时，会原样存为重做的理由"),
       ta,
       h("div", { class: "row" },
         h("button", { type: "button", class: "btn", onclick: act(async () => {
           await post(api(`/requirements/${state.selected}/replan`), { note: ta.value }); ta.value = ""; }) }, "重做计划"),
         h("span", { class: "spacer" }),
-        h("button", { type: "submit", class: "btn primary" }, "确认计划，开工")));
+        h("button", { type: "submit", class: "btn primary" }, "确认，开工")));
     form.onsubmit = act(async () => {
-      const edit = Object.fromEntries(Object.entries(e.edit).filter(([k, v]) => v.trim()));
-      await post(api(`/requirements/${state.selected}/approve`), { add: e.add, drop: [...e.drop], edit, add_to: e.addTo || {} });
-      state.edits = freshEdits();
+      const text = ta.value.trim();
+      await post(api(`/requirements/${state.selected}/approve`), { add: text ? [text] : [] });
+      ta.value = "";
     });
   } else if (c.mode === "answer") {
     const ta = area("可以补一句话（可选）", "附言");
@@ -890,7 +706,6 @@ async function pickFolder(from) {
 
 function renderNoProject() {
   closeDrawer();
-  document.getElementById("progress-bar").hidden = true;
   document.getElementById("head").replaceChildren(h("h1", { text: "FreeHands" }));
   const recent = state.projects.filter((p) => p.exists);
   document.getElementById("items").replaceChildren(h("li", { class: "empty" },

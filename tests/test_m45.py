@@ -781,10 +781,10 @@ class LimitPage(Limits, FlowCase):
         self.run_fh()
         store = self.store()
         until = store.pause(LIMITED)["until"]
-        lines = [i["text"] for i in timeline.conversation(store, "R-1") if i["kind"] == "progress"]
+        lines = [i["text"] for i in timeline.conversation(store, "R-1") if i["kind"] == "notice"]
         expected = f"检查代码用的额度用完了，预计 {time.strftime('%H:%M', time.localtime(until))} 恢复"
         self.assertIn(expected + "。", lines)
-        lines = [i["text"] for i in timeline.conversation(store, "R-1", auto=until) if i["kind"] == "progress"]
+        lines = [i["text"] for i in timeline.conversation(store, "R-1", auto=until) if i["kind"] == "notice"]
         self.assertIn(expected + "，到时会自动继续。", lines)
         self.assertFalse(any("fake" in t or "codex" in t for t in lines))
 

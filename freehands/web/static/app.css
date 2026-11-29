@@ -186,24 +186,18 @@ button { background: none; }
 }
 .req-link .excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .req-link .state { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
-.count-chip {
-  font-family: var(--mono); font-size: 0.7rem; color: var(--text-secondary);
-  padding: 0.02rem 0.38rem; border-radius: 4px;
-  background: var(--bg-surface-2);
-}
 .rail-foot { margin: 0; font-size: 0.75rem; color: var(--text-muted); padding: 0 0.15rem; }
 .rail-foot.error { color: var(--danger); }
 
 .thread {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "head" "progress" "talk" "composer";
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "head" "talk" "composer";
   min-height: 0; height: 100vh; background: var(--bg-canvas);
 }
-/* Each region keeps its own row even when #progress-bar is hidden, so the conversation scroller
-   always gets the flexible row and the composer always stays on the last row. */
+/* Each region keeps its own named row, so the conversation scroller always gets the flexible row
+   and the composer always stays on the last row. */
 .thread-head { grid-area: head; }
-.progress-bar { grid-area: progress; }
 .scroller { grid-area: talk; }
 .composer { grid-area: composer; }
 .thread-head {
@@ -322,9 +316,6 @@ button { background: none; }
   margin: 0; font-family: var(--serif);
   font-size: 0.98rem; font-weight: 600; letter-spacing: 0.01em;
 }
-.plan.parts { padding: 0.3rem 1.55rem; }
-.part { padding: 1.05rem 0; border-top: 1px solid var(--border-subtle); }
-.part:first-child { border-top: 0; }
 .plan details { margin-top: 0.55rem; }
 .plan summary { cursor: pointer; color: var(--text-secondary); font-size: 0.78rem; }
 .plan .spec { white-space: pre-wrap; font-size: 0.78rem; margin: 0.45rem 0 0; color: var(--text-secondary); }
@@ -347,28 +338,6 @@ button { background: none; }
   border: 1px solid var(--border-subtle); border-radius: 4px;
   background: var(--bg-surface-2); color: var(--text-primary);
 }
-.check-tools { display: flex; gap: 0.25rem; }
-.mini {
-  border: 1px solid transparent; background: var(--bg-surface-2);
-  border-radius: 4px; padding: 0.08rem 0.5rem; font-size: 0.72rem;
-  color: var(--text-secondary); cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-.mini:hover { background: var(--bg-surface-3); color: var(--text-primary); }
-.add-check { display: flex; gap: 0.5rem; margin-top: 0.7rem; }
-.add-check input {
-  flex: 1; padding: 0.4rem 0.55rem; border: 1px solid var(--border-subtle); border-radius: 4px;
-  background: var(--bg-surface-2); color: var(--text-primary);
-}
-.checks.person { list-style: decimal; padding-left: 1.6rem; }
-.checks.person .check {
-  display: list-item; border-top: 0;
-  padding: 0.55rem 0; border-bottom: 1px solid var(--border-subtle);
-}
-.checks.person .check:last-child { border-bottom: 0; }
-.checks.person .check > * { vertical-align: top; }
-.checks.person .check-tools { float: right; margin-left: 0.5rem; }
-.checks.person .check input[type="text"] { width: calc(100% - 7rem); }
 
 /* the reviewer cites the check a defect breaks */
 .defect {
@@ -464,34 +433,6 @@ blockquote.quote .quoted::after { content: close-quote; }
 .tone-active.live::before { animation: pulse-dot 1.6s ease-in-out infinite; }
 @keyframes pulse-dot { 50% { opacity: 0.3; transform: scale(0.72); } }
 
-/* --- multi-part progress: docked below the conversation head ------------------------------- */
-
-.progress-bar {
-  display: flex; flex-direction: column; gap: 0.45rem;
-  padding: 0.65rem 2.25rem 0.75rem;
-  background: var(--bg-rail);
-  border-bottom: 1px solid var(--border-subtle);
-}
-.progress-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
-.progress-label { font-size: 0.78rem; font-weight: 600; color: var(--text-primary); letter-spacing: 0.02em; }
-.progress-count { font-family: var(--mono); font-size: 0.72rem; color: var(--text-secondary); }
-.progress-track { display: flex; gap: 3px; height: 4px; }
-.progress-seg { flex: 1; border-radius: 2px; background: var(--muted-border); min-width: 6px; }
-.seg-merged, .seg-developed, .seg-accepted { background: var(--success); }
-.seg-in_progress, .seg-in_review, .seg-rework { background: var(--accent); }
-.seg-escalated { background: var(--warning); }
-.seg-aborted { background: var(--danger); }
-.seg-todo, .seg-void { background: var(--muted-border); }
-.progress-parts { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-.part-chip {
-  display: inline-flex; align-items: center; gap: 0.4rem;
-  padding: 0.14rem 0.5rem; border-radius: 4px;
-  background: var(--bg-surface); border: 0;
-  font-size: 0.75rem; color: var(--text-secondary); min-width: 0;
-}
-.part-chip .part-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16rem; }
-.part-chip.integration { color: var(--accent); }
-
 /* --- the work log: a right-hand drawer, never a replacement for the conversation ----------- */
 
 .drawer {
@@ -518,7 +459,6 @@ blockquote.quote .quoted::after { content: close-quote; }
 .drawer-items .glyph { width: 1.6rem; height: 1.6rem; font-size: 0.66rem; }
 .drawer-items .turn.freehands .glyph .mark { width: 18px; height: 18px; }
 .drawer-items .plan { padding: 0.85rem 0.95rem; }
-.drawer-items .checks.person { padding-left: 1.2rem; }
 .drawer-items .report { padding: 0.8rem 0.95rem; }
 .drawer-backdrop[hidden] { display: none !important; }
 
@@ -676,8 +616,8 @@ dialog#picker::backdrop { background: rgba(0, 0, 0, 0.52); }
   .list { flex-direction: row; overflow-x: auto; overflow-y: hidden; width: 100%; max-width: 100%; }
   .req-link { width: auto; min-width: 11rem; }
   .rail-foot { display: none; }
-  .thread { height: auto; min-height: 0; grid-template-rows: auto auto minmax(0, 1fr) auto; }
-  .thread-head, .scroller, .composer, .progress-bar { padding-left: 0.9rem; padding-right: 0.9rem; }
+  .thread { height: auto; min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .thread-head, .scroller, .composer { padding-left: 0.9rem; padding-right: 0.9rem; }
   .thread-head { padding-top: 0.9rem; }
   .scroller { padding-top: 1.25rem; padding-bottom: 1.75rem; }
   .turn, .sys { grid-template-columns: 1.6rem minmax(0, 1fr); }
@@ -685,7 +625,6 @@ dialog#picker::backdrop { background: rgba(0, 0, 0, 0.52); }
   .turn.freehands .glyph .mark { width: 18px; height: 18px; }
   #drawer { width: min(100vw, 26rem); }
   .slip { max-width: 100%; }
-  .part-chip .part-title { max-width: 10rem; }
   .plan { padding: 1rem 1.05rem; }
   .report { padding: 1.1rem 1.15rem; }
   .project-menu { left: 0; right: 0; }
