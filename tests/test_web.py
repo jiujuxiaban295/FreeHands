@@ -6,6 +6,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -393,6 +394,16 @@ class WorkbenchAssets(WebCase):
             self.assertIn(marker, body)
         self.assertNotIn("http://", body)
         self.assertNotIn("https://", body)
+
+    def test_the_conversation_and_composer_keep_their_rows_without_a_progress_bar(self):
+        """The progress bar is hidden for drafts and single-task requirements; the scroller must
+        still take the flexible row and the composer must stay on the last row."""
+        status, body = self.request("GET", "/static/app.css")
+        self.assertEqual(status, 200)
+        self.assertRegex(body, r'grid-template-areas:\s*"head"\s*"progress"\s*"talk"\s*"composer"')
+        for selector, area in ((".thread-head", "head"), (".progress-bar", "progress"),
+                               (".scroller", "talk"), (".composer", "composer")):
+            self.assertRegex(body, rf"{re.escape(selector)}\s*\{{[^}}]*grid-area:\s*{area};")
 
     def test_the_script_wires_theme_progress_and_a_drawer(self):
         status, body = self.request("GET", "/static/app.js")
