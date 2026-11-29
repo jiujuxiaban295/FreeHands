@@ -7,10 +7,12 @@ import gc
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -435,6 +437,136 @@ class AcpPermissions(unittest.TestCase):
         time.sleep(0.2)
         with self.assertRaises(ProcessLookupError):
             os.killpg(pids[0], 0)
+
+
+class OldStoreOpenedConcurrently(unittest.TestCase):
+    """2026-11-29: a project made by v0.1, opened on the web page, failed with "duplicate column name:
+    harness": the scheduler thread and a request both found the column missing and both added it."""
+
+    OLD = (("decisions", "harness"), ("sessions", "harness"), ("sessions", "reaped"), ("tasks", "kind"))
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="fh-upgrade-")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def old_store(self, name: str) -> str:
+        path = os.path.join(self.dir, name)
+        Store(path).close()
+        db = sqlite3.connect(path)
+        for table, column in self.OLD:
+            db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        db.commit()
+        db.close()
+        return path
+
+    def test_threads_opening_an_old_store_at_once_all_succeed(self):
+        for trial in range(10):
+            path = self.old_store(f"old-{trial}.db")
+            start, errors = threading.Barrier(8), []
+
+            def open_store():
+                start.wait()
+                try:
+                    Store(path).close()
+                except Exception as e:  # noqa: BLE001 - the test reports whatever was raised
+                    errors.append(f"{type(e).__name__}: {e}")
+
+            threads = [threading.Thread(target=open_store) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [], f"trial {trial}")
+            s = Store(path)
+            try:
+                for table, column in self.OLD:
+                    self.assertIn(column, {r["name"] for r in s.db.execute(f"PRAGMA table_info({table})")})
+            finally:
+                s.close()
+
+    def test_an_up_to_date_store_opens_without_the_write_lock(self):
+        path = os.path.join(self.dir, "new.db")
+        Store(path).close()
+        holder = sqlite3.connect(path, isolation_level=None)
+        holder.execute("BEGIN IMMEDIATE")  # another writer holds the lock
+        try:
+            started = time.time()
+            Store(path).close()
+            self.assertLess(time.time() - started, 2)
+        finally:
+            holder.execute("ROLLBACK")
+            holder.close()
+
+
+class SchedulerFailureOnThePage(unittest.TestCase):
+    """2026-11-29: after one failed scheduler run the page kept showing its error until the person
+    happened to act, though the cause was gone. The runner now tries again by itself."""
+
+    def setUp(self):
+        from freehands import cli
+        self.dir = tempfile.mkdtemp(prefix="fh-runner-")
+        self.home = os.path.join(self.dir, "home")
+        fake = {r: f"fake:tests.scenarios:{r}" for r in ("planner", "implementer", "reviewer")}
+        self.assertEqual(cli.main(["--home", self.home, "init", "--planner", fake["planner"],
+                                   "--implementer", fake["implementer"], "--reviewer", fake["reviewer"]]), 0)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_a_failed_run_is_retried_and_its_error_cleared(self):
+        from freehands.scheduler import Paths
+        from freehands.web import server
+        real, calls = server.Store, []
+
+        def flaky(path):
+            calls.append(path)
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("duplicate column name: harness")
+            return real(path)
+
+        server.Store = flaky
+        runner = server.Runner(Paths(self.home))
+        runner.RETRY_FIRST = 0.05
+        try:
+            runner.kick()
+            end = time.time() + 30
+            while (len(calls) < 2 or runner.running or runner.error) and time.time() < end:
+                time.sleep(0.05)
+            self.assertGreaterEqual(len(calls), 2, "the runner did not try again")
+            self.assertEqual(runner.error, "")
+            self.assertEqual(runner.failures, 0)
+            self.assertIn("OperationalError: duplicate column name: harness", runner.out.tail())
+        finally:
+            runner.close()
+            server.Store = real
+
+    def test_retries_back_off_and_stop_on_close(self):
+        from freehands.scheduler import Paths
+        from freehands.web import server
+        real = server.Store
+
+        def broken(path):
+            raise sqlite3.OperationalError("disk I/O error")
+
+        server.Store = broken
+        runner = server.Runner(Paths(self.home))
+        runner.RETRY_FIRST, runner.RETRY_MAX = 0.05, 0.2
+        try:
+            runner.kick()
+            end = time.time() + 10
+            while runner.failures < 4 and time.time() < end:
+                time.sleep(0.05)
+            self.assertGreaterEqual(runner.failures, 4)
+            self.assertEqual(runner.error, "OperationalError: disk I/O error")
+            self.assertLessEqual(runner.retry.interval, 0.2)
+        finally:
+            runner.close()
+            server.Store = real
+        count = runner.failures
+        time.sleep(0.5)
+        self.assertEqual(runner.failures, count, "a closed runner kept retrying")
 
 
 if __name__ == "__main__":

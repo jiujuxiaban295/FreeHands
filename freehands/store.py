@@ -263,15 +263,37 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
-        for table, column, kind in (("tasks", "summary", "TEXT"), ("decisions", "detail", "TEXT"),  # older stores
-                                    ("decisions", "kind", "TEXT"), ("decisions", "harness", "TEXT"),
-                                    ("sessions", "harness", "TEXT"), ("sessions", "limited", "TEXT"),
-                                    ("sessions", "limited_until", "REAL"), ("sessions", "reaped", "INTEGER"),
-                                    ("requirements", "summary", "TEXT"), ("tasks", "kind", "TEXT"),
-                                    ("tasks", "name", "TEXT"), ("tasks", "depends_on", "TEXT"),
-                                    ("tasks", "review_first", "INTEGER NOT NULL DEFAULT 0")):
-            if column not in {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}:
+        self._upgrade()
+
+    UPGRADES = (("tasks", "summary", "TEXT"), ("decisions", "detail", "TEXT"),  # columns older stores lack
+                ("decisions", "kind", "TEXT"), ("decisions", "harness", "TEXT"),
+                ("sessions", "harness", "TEXT"), ("sessions", "limited", "TEXT"),
+                ("sessions", "limited_until", "REAL"), ("sessions", "reaped", "INTEGER"),
+                ("requirements", "summary", "TEXT"), ("tasks", "kind", "TEXT"),
+                ("tasks", "name", "TEXT"), ("tasks", "depends_on", "TEXT"),
+                ("tasks", "review_first", "INTEGER NOT NULL DEFAULT 0"))
+
+    def _missing_columns(self) -> list[tuple[str, str, str]]:
+        have: dict[str, set[str]] = {}
+        for table, _, _ in self.UPGRADES:
+            if table not in have:
+                have[table] = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
+        return [(t, c, k) for t, c, k in self.UPGRADES if c not in have[t]]
+
+    def _upgrade(self) -> None:
+        """Add the columns an older store lacks. The web page opens a store from several threads at
+        once (the scheduler and each request), so the check and the ALTER run under the write lock:
+        whoever comes second waits, looks again, and finds nothing left to add."""
+        if not self._missing_columns():  # the usual case: no write lock for a store that is up to date
+            return
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            for table, column, kind in self._missing_columns():
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
 
     def close(self) -> None:
         self.db.close()

@@ -81,6 +81,10 @@ class Runner:
         self.timer: threading.Timer | None = None
         self.scheduler: Scheduler | None = None  # the one running now, so a shutdown can stop it
         self.resume_at: float | None = None  # when the scheduler starts again by itself, after a usage limit
+        self.failures = 0  # runs in a row that raised; the next try waits longer each time
+        self.retry: threading.Timer | None = None
+
+    RETRY_FIRST, RETRY_MAX = 5.0, 300.0
 
     @property
     def running(self) -> bool:
@@ -99,6 +103,7 @@ class Runner:
 
     def _loop(self) -> None:
         while True:
+            store = None
             try:
                 store = Store(self.paths.db)
                 paths = Paths(self.paths.home)
@@ -107,18 +112,27 @@ class Runner:
                 if self.closing:
                     return
                 self.last_code = self.scheduler.run()
+                with self.lock:
+                    self.failures = 0
+                    if self.retry:
+                        self.retry.cancel()
+                        self.retry = None
                 self.error = "另一个调度器正在这个目录上运行（比如命令行里的 freehands run）。" \
                     if self.last_code == BUSY else ""
                 # Work that only waits for an account's usage limit goes on by itself when it comes back, even
                 # while something else waits for the person (design 8.6). Never after Ctrl-C or SIGTERM.
                 self._resume_later(store.next_resume() if self.last_code in (WAITING, QUOTA) else None)
-                store.close()
             except Exception as failure:  # shown on the page; the server keeps serving
                 if not self.closing:
                     self.error = f"{type(failure).__name__}: {failure}"
                     self.out.write(self.error)
+                    # Try again by itself: a failure can pass (a busy database, an upgrade raced by another
+                    # thread), and the page would otherwise show it until the person happened to act.
+                    self._retry_later()
             finally:
                 self.scheduler = None
+                if store is not None:
+                    store.close()
             with self.lock:
                 if not self.again or self.closing:
                     return
@@ -130,6 +144,8 @@ class Runner:
         self.closing = True
         if self.timer:
             self.timer.cancel()
+        if self.retry:
+            self.retry.cancel()
         if self.scheduler:
             self.scheduler.stop.set()
         if self.thread:
@@ -145,6 +161,18 @@ class Runner:
                 self.timer = threading.Timer(max(1.0, self.resume_at - time.time() + 1), self.kick)
                 self.timer.daemon = True
                 self.timer.start()
+
+    def _retry_later(self) -> None:
+        if not self.autorun:
+            return
+        with self.lock:
+            self.failures += 1
+            if self.retry:
+                self.retry.cancel()
+            delay = min(self.RETRY_MAX, self.RETRY_FIRST * 2 ** (self.failures - 1))
+            self.retry = threading.Timer(delay, self.kick)
+            self.retry.daemon = True
+            self.retry.start()
 
 
 class Projects:
