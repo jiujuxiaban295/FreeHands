@@ -1,0 +1,205 @@
+import * as React from "react"
+
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import type { ComposerState } from "@/lib/types"
+
+// Where the person writes. Each mode says, before they type, what their words will be stored as:
+// nothing they write is ever rephrased by a model.
+
+export interface ComposerActions {
+  submit: (text: string) => Promise<void>
+  approve: (add: string) => Promise<void>
+  replan: (note: string) => Promise<void>
+  answer: (decision: string, choice: number, note: string, check: string) => Promise<void>
+  run: () => Promise<void>
+  startNew: () => void
+}
+
+interface Props {
+  state: ComposerState
+  draft: string
+  onDraft: (text: string) => void
+  actions: ComposerActions
+}
+
+const B = ({ children }: { children: React.ReactNode }) => <b className="font-semibold text-foreground">{children}</b>
+
+export function Composer({ state, draft, onDraft, actions }: Props) {
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const [choice, setChoice] = React.useState(0)
+  const [check, setCheck] = React.useState("")
+  const [adding, setAdding] = React.useState(false)
+
+  // a different question starts from its first option, with no extra requirement
+  React.useEffect(() => {
+    setChoice(0)
+    setCheck("")
+    setAdding(false)
+    setError(null)
+  }, [state.mode, state.decision])
+
+  const act = async (fn: () => Promise<void>, clears = true) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await fn()
+      if (clears) onDraft("")
+    } catch (e) {
+      // the draft stays, so nothing the person typed is lost
+      setError("没有存进去：" + (e instanceof Error ? e.message : String(e)))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const area = (label: string, placeholder: string, rows: number) => (
+    <textarea
+      aria-label={label}
+      rows={rows}
+      placeholder={placeholder}
+      value={draft}
+      onChange={(e) => onDraft(e.target.value)}
+      className="max-h-[40vh] min-h-9 w-full resize-y bg-transparent p-1 text-[15px] leading-[1.7] outline-none placeholder:text-muted-foreground"
+    />
+  )
+  const card = (children: React.ReactNode, onSubmit: () => void) => (
+    <form
+      autoComplete="off"
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSubmit()
+      }}
+      className="flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-sm"
+    >
+      {children}
+      {error && (
+        <p role="alert" className="px-1 text-xs text-bad">
+          {error}
+        </p>
+      )}
+    </form>
+  )
+  const caption = (children: React.ReactNode) => <p className="px-1 text-xs text-muted-foreground">{children}</p>
+  const line = (text: string, button?: React.ReactNode) => (
+    <div className="flex min-h-9 items-center gap-2 pb-1">
+      <p className={"text-[13px] text-muted-foreground" + (button ? "" : " w-full text-center")}>{text}</p>
+      {button && <span className="flex-1" />}
+      {button}
+      {error && (
+        <p role="alert" className="text-xs text-bad">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+
+  if (state.mode === "new") {
+    return card(
+      <>
+        {caption(
+          <>
+            你写的这段话会原样存为<B>一条新需求</B>
+          </>
+        )}
+        {area("新需求", "比如：给 pager.py 加一个按游标分页的函数，参数不合法时报错。", 3)}
+        <div className="flex items-center gap-2">
+          <span className="flex-1" />
+          <Button type="submit" disabled={busy}>
+            提交需求
+          </Button>
+        </div>
+      </>,
+      () => act(() => actions.submit(draft))
+    )
+  }
+
+  if (state.mode === "approve") {
+    return card(
+      <>
+        {caption(
+          <>
+            点<B>确认，开工</B>时，这里写的话会原样存为一条要求；点<B>重做计划</B>时，会原样存为重做的理由
+          </>
+        )}
+        {area("补充的话", "有要补充或不同意的，写在这里（可以不写）", 2)}
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => act(() => actions.replan(draft))}>
+            重做计划
+          </Button>
+          <span className="flex-1" />
+          <Button type="submit" disabled={busy}>
+            确认，开工
+          </Button>
+        </div>
+      </>,
+      () => act(() => actions.approve(draft.trim()))
+    )
+  }
+
+  if (state.mode === "answer") {
+    const options = state.options || []
+    return card(
+      <>
+        {caption(
+          <>
+            选一个回答。想补充的话写在下面，会原样存为<B>你的附言</B>，后面干活的一方都能看到
+          </>
+        )}
+        <RadioGroup aria-label="选项" value={String(choice)} onValueChange={(v) => setChoice(Number(v))} className="gap-1.5">
+          {options.map((option, i) => (
+            <label
+              key={i}
+              className="flex cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2 has-[[data-state=checked]]:border-wait-bd has-[[data-state=checked]]:bg-wait-bg"
+            >
+              <RadioGroupItem value={String(i)} className="text-wait data-[state=checked]:border-wait" />
+              {option}
+            </label>
+          ))}
+        </RadioGroup>
+        {area("附言", "可以补一句话（可选）", 1)}
+        {adding && (
+          <Input
+            autoFocus
+            aria-label="再加一条要求"
+            placeholder="再加一条要求，原样存档，之后会按它检查"
+            value={check}
+            onChange={(e) => setCheck(e.target.value)}
+          />
+        )}
+        <div className="flex items-center gap-2">
+          {state.can_add_check && !adding && (
+            <Button type="button" variant="outline" onClick={() => setAdding(true)}>
+              再加一条要求
+            </Button>
+          )}
+          <span className="flex-1" />
+          <Button type="submit" disabled={busy}>
+            回答
+          </Button>
+        </div>
+      </>,
+      () => act(() => actions.answer(state.decision || "", choice, draft, check))
+    )
+  }
+
+  if (state.mode === "working") return line("FreeHands 在干活。需要你确认或回答的时候，会停下来等你。")
+
+  if (state.mode === "idle") {
+    return line(
+      "现在没有在跑。",
+      <Button disabled={busy} onClick={() => act(() => actions.run(), false)}>
+        继续运行
+      </Button>
+    )
+  }
+
+  return line(
+    state.status === "delivered" ? "这个需求已交付。" : "这个需求已终止。",
+    <Button variant="outline" onClick={actions.startNew}>
+      写新需求
+    </Button>
+  )
+}
