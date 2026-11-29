@@ -561,9 +561,15 @@ function md(text) {
   return h("div", { class: "md" }, out);
 }
 
+function logoMark() {  // the closed-loop emblem, cloned from the page so it follows the theme
+  const clone = document.getElementById("brand-mark").cloneNode(true);
+  clone.removeAttribute("id");  // every copy gets its own element, never a duplicate id
+  return clone;
+}
+
 function fh(item, ...content) {  // FreeHands speaking
   return h("li", { class: `turn freehands${item.kind === "working" ? " working" : ""}` },
-    h("span", { class: "glyph", "aria-hidden": "true" }, h("span", { class: "mark" })),
+    h("span", { class: "glyph", "aria-hidden": "true" }, logoMark()),
     h("div", { class: "body" }, h("div", { class: "who" }, h("b", { text: "FreeHands" }), h("span", { text: when(item.ts) })),
       ...content));
 }
