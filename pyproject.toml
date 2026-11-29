@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "freehands"
+version = "0.1.0"
+description = "Coding agents that coordinate through a shared, rule-guarded store instead of relayed prose"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.scripts]
+freehands = "freehands.cli:main"
+
+[tool.setuptools]
+packages = ["freehands", "freehands.adapters", "freehands.web"]
+
+[tool.setuptools.package-data]
+"freehands.web" = ["static/*", "static/**/*"]  # the built page, with its nested folders

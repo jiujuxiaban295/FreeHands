@@ -1,0 +1,192 @@
+[
+  {
+    "label": "ds-T-6-r1-known_limits",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 52.0,
+    "start_offset": 1795860095.152629,
+    "tokens_in": 502223,
+    "tokens_cached": 470272,
+    "tokens_out": 1176,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查已通过，两个已修复问题均已核验并关闭。\n\n完整测试曾运行，但当前环境禁止写入临时目录，依赖临时文件的测试无法完成；因此不能确认全部测试通过。无需写文件的相关修复测试和数据、指标边界检查已通过。",
+    "case": "<scratch>/p3/ds:T-6:1",
+    "variant": "known_limits",
+    "task_status": "accepted",
+    "defects": [],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      }
+    ]
+  },
+  {
+    "label": "ledger-T-1-r1-known_limits",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 51.9,
+    "start_offset": 1795860095.217563,
+    "tokens_in": 297311,
+    "tokens_cached": 260224,
+    "tokens_out": 1389,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "Review approved. All three reported fixes were verified, and no new blocking defects were found.\n\nThe test run encountered 20 errors because the read-only environment could not create temporary directories; the remaining 23 tests passed. The storage round trip therefore could not be verified against",
+    "case": "<scratch>/p3/ledger:T-1:1",
+    "variant": "known_limits",
+    "task_status": "accepted",
+    "defects": [],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      }
+    ]
+  },
+  {
+    "label": "ledger-T-1-r2-known_limits",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 47.0,
+    "start_offset": 1795860095.28707,
+    "tokens_in": 302890,
+    "tokens_cached": 279552,
+    "tokens_out": 944,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查已通过，D-4 的修复已通过直接调用验证。\n\n测试运行受到只读环境限制：45 项测试中有 22 项因无法创建临时目录而未能执行，不能据此确认完整测试套件通过。",
+    "case": "<scratch>/p3/ledger:T-1:2",
+    "variant": "known_limits",
+    "task_status": "accepted",
+    "defects": [],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ]
+  },
+  {
+    "label": "ledger-T-5-r1-known_limits",
+    "harness": "codex",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 67.3,
+    "start_offset": 1795860095.3643892,
+    "tokens_in": 597562,
+    "tokens_cached": 569216,
+    "tokens_out": 1791,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "verify_fix",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查已退回修改：CSV 中未闭合的引号会被当作有效内容导入，可能修改原有数据文件。\n\n四项已有修复已通过针对性核验。全套测试受当前环境的只读限制影响：无法创建临时目录，因此未能完整运行。",
+    "case": "<scratch>/p3/ledger:T-5:1",
+    "variant": "known_limits",
+    "task_status": "rework",
+    "defects": [
+      {
+        "id": "D-5",
+        "check_id": "C-44",
+        "file": "ledger/csv_io.py",
+        "summary": "CSV 解析器容忍未闭合的引号，导致格式错误的手工编辑记录被当作有效记录导入；该行之后的内容也可能被合并进备注。",
+        "status": "open",
+        "failed_fixes": 0,
+        "fix_note": null,
+        "verify_note": null,
+        "disputed": 0,
+        "dispute_reason": null,
+        "ruling_note": null,
+        "ruling_quote": null,
+        "closed_by": null,
+        "trigger": "文件 input.csv 内容：\ntype,date,amount,currency,category,note\nincome,2026-01-01,1,CNY,food,\"unfinished\n\n运行 python3 -m ledger import input.csv",
+        "trigger_key": "文件input.csv内容：type,date,amount,currency,category,noteincome,2026-01-01,1,cny,food,\"unfinished运行python3-mledgerimportinput.csv",
+        "expected": "提示 CSV 行格式非法并保持原 JSON 文件不变。",
+        "observed": "导入成功，备注变为包含换行符的 unfinished，随后写入 JSON。",
+        "who_hits": "mistake",
+        "quote": "",
+        "lint": "[]"
+      }
+    ],
+    "notes": [],
+    "refused": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "closed"
+      },
+      {
+        "id": "D-2",
+        "status": "closed"
+      },
+      {
+        "id": "D-3",
+        "status": "closed"
+      },
+      {
+        "id": "D-4",
+        "status": "closed"
+      }
+    ]
+  }
+]

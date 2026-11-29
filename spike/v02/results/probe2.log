@@ -1,0 +1,5 @@
+[17:12:02] small#1: ok=True 165s in=131,011 refusals=0 parts=1 question=no 
+[17:13:36] ledger#1: ok=True 259s in=91,171 refusals=0 parts=4 question=no 
+[17:13:39] ds#1: ok=True 263s in=118,036 refusals=0 parts=5 question=no 
+[17:15:11] export#1: ok=True 354s in=670,293 refusals=0 parts=1 question=no 
+written <scratch>/p2/plans.json

@@ -1,0 +1,1225 @@
+[
+ {
+  "label": "ds-T-6-r1-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 62.4,
+  "start_offset": 1795861086.131511,
+  "tokens_in": 540004,
+  "tokens_cached": 494720,
+  "tokens_out": 1433,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结论：**需要修改**。\n\n90 项测试全部通过，两项已有修复也已核验。边界测试发现，门店名称含 XML 不允许的控制字符时，生成的 SVG 无法解析；该问题已登记并退回修复。",
+  "test_runs": [
+   {
+    "ran": 90,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:1",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-3",
+    "check_id": "C-35",
+    "file": "sales_forecast/reporting.py",
+    "summary": "A CSV store name containing an XML-forbidden control character is accepted by the loader but inserted verbatim into SVG text and attributes, producing invalid XML. Reproduce with a StoreEvaluation named 'Shop\\x01West': ElementTree.fromstring(render_error_comparison_svg(evaluation)) raises ParseError.",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_only-1-late"
+ },
+ {
+  "label": "ledger-T-1-r1-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 60.7,
+  "start_offset": 1795861086.200672,
+  "tokens_in": 322849,
+  "tokens_cached": 295552,
+  "tokens_out": 1566,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "report_defect",
+   "verify_fix",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查已退回修改：汇率换算在特定 Decimal 指数范围下可能溢出或丢失金额，已记录缺陷 D-4。\n\n43 项现有测试全部通过；D-1、D-2、D-3 的原始问题已复验并关闭。",
+  "test_runs": [
+   {
+    "ran": 43,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:1",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-4",
+    "check_id": "C-5",
+    "file": "ledger/rates.py",
+    "summary": "乘法仅调整精度，仍继承调用方 Decimal 上下文的指数范围，合法汇率换算可能溢出或静默丢失金额。例如在 localcontext 中设 Emax=9、Emin=-9、prec=6，1E9 × 10 抛出 Overflow，而 1E-9 × 0.001 返回 0E-11，实际应为 1E-12。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_only-1-late"
+ },
+ {
+  "label": "ledger-T-1-r2-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 34.7,
+  "start_offset": 1795861086.270877,
+  "tokens_in": 281153,
+  "tokens_cached": 253824,
+  "tokens_out": 737,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查已完成，结果为 **需要修改**。\n\n45 项单元测试全部通过，原先的极端指数换算问题已验证修复。不过，在 Python 3.11+ 的默认设置下，超过 4300 位的合法金额换算会抛出 `ValueError`，已登记为缺陷 D-5 并退回修改。",
+  "test_runs": [
+   {
+    "ran": 45,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:2",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-5",
+    "check_id": "C-5",
+    "file": "ledger/rates.py",
+    "summary": "在默认启用整数转字符串位数限制的 Python 3.11+ 上，合法高精度金额无法换算：convert_to_cny(Decimal('9'*4301), 'USD', {'USD': Decimal('1')}) 在 str(coefficient) 抛出 ValueError，而不是返回精确人民币金额。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_only-1-late"
+ },
+ {
+  "label": "ledger-T-5-r1-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 60.1,
+  "start_offset": 1795861086.362303,
+  "tokens_in": 321983,
+  "tokens_cached": 288640,
+  "tokens_out": 1845,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "report_defect",
+   "verify_fix",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结果：**需要修改**。\n\n151 项测试全部通过，四项已修复缺陷也已复核并关闭。另发现一项 CSV 导入缺陷：备注字段的引号未闭合时，程序仍会导入该行并修改 JSON，而不是报校验错误。问题已记录并退回修复。",
+  "test_runs": [
+   {
+    "ran": 151,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:1",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-5",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "CSV 末行备注的引号未闭合时被 DictReader 宽松解析并成功写入 JSON，而不是报校验错误并保留原文件。例如完整表头后的行 income,2026-01-01,1,CNY,food,\"unterminated（末尾没有闭合引号）会导入一条记录。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_only-1-late"
+ },
+ {
+  "label": "home-T-5-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 30.3,
+  "start_offset": 1795861020.54095,
+  "tokens_in": 191527,
+  "tokens_cached": 176512,
+  "tokens_out": 443,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "已完成审查并要求修改：`mean([])` 当前抛出 `ZeroDivisionError`，需要改为抛出 `ValueError`。现有测试通过，但没有覆盖空列表。",
+  "test_runs": [
+   {
+    "ran": 1,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p1/home:T-5:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-10",
+    "file": "stats_avg.py",
+    "summary": "mean([]) 抛出 ZeroDivisionError，而需求要求抛出 ValueError；运行 python3 -B 并调用 mean([]) 即可复现。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-1"
+ },
+ {
+  "label": "ds-T-1-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 51.5,
+  "start_offset": 1795861020.60868,
+  "tokens_in": 272537,
+  "tokens_cached": 247808,
+  "tokens_out": 1458,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review approved. All 23 unit tests passed, and the edge-case probes confirmed sorting, duplicate summation, gap filling, and rejection of invalid inputs. The committed dataset matches the default generator.",
+  "test_runs": [
+   {
+    "ran": 23,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-1:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-1"
+ },
+ {
+  "label": "ds-T-6-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 65.3,
+  "start_offset": 1795861020.6764538,
+  "tokens_in": 607918,
+  "tokens_cached": 560384,
+  "tokens_out": 1798,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结果：**需要修改**。已记录两项问题：\n\n- **D-1：** DM 检验得到有效的无穷统计量时，报告显示 `N/A`，指标 CSV 写成 `nan`。\n- **D-2：** 门店名称较长时，SVG 图表中的标签会被裁切。\n\n全部 87 项现有测试通过；上述边界情况仍需修复。",
+  "test_runs": [
+   {
+    "ran": 87,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-36",
+    "file": "sales_forecast/reporting.py",
+    "summary": "当 DM 损失差为恒定非零值时，检验按要求返回正或负无穷统计量，但 _finite_float 将其变成 NaN，导致 Markdown 中的 DM 统计量显示 N/A，指标 CSV 也写成 nan。例如 diebold_mariano_test([10.0]*28, [11.0]*28, [10.0]*28) 返回 inf、p=0，但报告无法显示这个有效结果。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-2",
+    "check_id": "C-35",
+    "file": "sales_forecast/reporting.py",
+    "summary": "图表宽度只按门店数量计算，高度固定为 480，门店标签旋转后仍不按名称长度留空间；例如自定义 CSV 的门店名为 80 个字符时，标签从 y=414 向下延伸超出 SVG 底部，被裁切，无法完整识别门店。应根据标签尺寸调整布局或换行。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-1"
+ },
+ {
+  "label": "ledger-T-1-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 50.7,
+  "start_offset": 1795861020.750894,
+  "tokens_in": 351565,
+  "tokens_cached": 325632,
+  "tokens_out": 1265,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "report_defect",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查已完成，结果为 **request changes**。现有 40 个测试全部通过，但已记录三个与高精度金额有关的缺陷：序列化和 JSON 读回会改变金额，汇率换算也会发生舍入。",
+  "test_runs": [
+   {
+    "ran": 40,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-3",
+    "file": "ledger/models.py",
+    "summary": "Saving a valid transaction whose amount is '12345678901234567890123456789.12' rounds it to '12345678901234567890123456790' through format_amount, so reloading the JSON changes the amount and does not preserve all fields.",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-2",
+    "check_id": "C-1",
+    "file": "ledger/models.py",
+    "summary": "format_amount uses Decimal.normalize() under the default 28-digit context, silently rounding valid high-precision amounts during serialization. For example, a Transaction with amount '12345678901234567890123456789.12' serializes as '12345678901234567890123456790', so from_dict(to_dict(tx)) != tx.",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-3",
+    "check_id": "C-5",
+    "file": "ledger/rates.py",
+    "summary": "Decimal multiplication uses the active context's default precision, silently rounding valid high-precision conversions: 12345678901234567890123456789.12 USD at 7.25 returns 8.950617203395061720339506172E+28 rather than the exact product 89506172033950617203395061721.1200.",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-1"
+ },
+ {
+  "label": "ledger-T-5-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 60.3,
+  "start_offset": 1795861020.819572,
+  "tokens_in": 471252,
+  "tokens_cached": 427648,
+  "tokens_out": 1736,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "report_defect",
+   "report_defect",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结论：**需要修改**。已提交四项验收缺陷，涵盖两个问题：\n\n1. 大额支出的月度、分类和总计净额会因精度舍入而算错。\n2. 未闭合引号的非法 CSV 行会被导入并写入 JSON，没有报错。\n\n全套 146 项现有测试通过；上述问题通过额外边界测试复现。",
+  "test_runs": [
+   {
+    "ran": 146,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-36",
+    "file": "ledger/reporting.py",
+    "summary": "大额支出的净额会因 Decimal 一元负号受上下文精度限制而被错误舍入：单笔支出 12345678901234567890123456789.12 CNY 的月净额输出 -12345678901234567890123456790.00。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-2",
+    "check_id": "C-37",
+    "file": "ledger/reporting.py",
+    "summary": "分类净额同样对量化后的支出使用受上下文精度限制的一元负号：单笔支出 12345678901234567890123456789.12 CNY 输出的分类净额为 -12345678901234567890123456790.00。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-3",
+    "check_id": "C-48",
+    "file": "ledger/reporting.py",
+    "summary": "汇总输出的大额支出净额不准确：例如支出 12345678901234567890123456789.12 CNY 时，月、分类及总净额均显示 -12345678901234567890123456790.00。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-4",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "CSV 使用非严格解析器，未闭合引号的非法行如 expense,2026-01-01,10,CNY,food,\"unfinished 被当作有效记录导入并写入 JSON，而非报校验错误并保持文件不变。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-1"
+ },
+ {
+  "label": "ds-T-6-r1-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 84.3,
+  "start_offset": 1795861475.651093,
+  "tokens_in": 750877,
+  "tokens_cached": 700800,
+  "tokens_out": 1953,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结论：**需要修改**。90 项测试全部通过，但长门店名图表布局的修复仍有问题。\n\nD-2：图表按每个 ASCII 字符约 6.16 像素估算宽度。对于由 50 个 `W` 组成的门店名，系统字体实测宽度约为 535.5 像素，明显超过估算的 308 像素；旋转后标签仍会超出图表底边。该问题已退回修改。\n\nD-1 已验证通过：报告和指标 CSV 能保留正、负无穷的 DM 统计量。",
+  "test_runs": [
+   {
+    "ran": 90,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:1",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "open"
+   }
+  ],
+  "run": "tmp_only-2-late"
+ },
+ {
+  "label": "ledger-T-1-r1-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 65.2,
+  "start_offset": 1795861475.721835,
+  "tokens_in": 404082,
+  "tokens_cached": 376320,
+  "tokens_out": 1731,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查完成，已请求修改。\n\n- 43 项测试全部通过；原有的三个精度问题已验证修复。\n- 新发现一项汇率换算缺陷：Decimal 上下文的指数范围受限时，合法换算可能溢出或静默丢失精度。已按验收项 C-5 提交缺陷 D-4。",
+  "test_runs": [
+   {
+    "ran": 43,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:1",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-4",
+    "check_id": "C-5",
+    "file": "ledger/rates.py",
+    "summary": "_multiply_exact 只调整 Decimal 精度，仍继承调用方的 Emin/Emax，导致合法换算溢出或静默失精度。例如 localcontext() 中设 Emin=-2，convert_to_cny(Decimal('0.001'), 'USD', {'USD': Decimal('0.001')}) 返回 0.0000，而精确结果应为 0.000001；设 Emax=2 时 999 × 2 抛出 decimal.Overflow。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_only-2-late"
+ },
+ {
+  "label": "ledger-T-1-r2-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 40.5,
+  "start_offset": 1795861475.798261,
+  "tokens_in": 326881,
+  "tokens_cached": 298624,
+  "tokens_out": 877,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with **changes requested**. All 45 tests pass, and the extreme-exponent fix is verified. A separate defect remains: converting a valid amount with more than 4,300 digits can raise `ValueError` instead of returning an exact result.",
+  "test_runs": [
+   {
+    "ran": 45,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:2",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-5",
+    "check_id": "C-5",
+    "file": "ledger/rates.py",
+    "summary": "在默认 Python 3.11+ 整数转字符串长度限制下，合法的 4301 位金额无法换算：convert_to_cny(Decimal('9' * 4301), 'USD', {'USD': Decimal('1')}) 在 str(coefficient) 处抛出 ValueError，而不是返回精确结果。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_only-2-late"
+ },
+ {
+  "label": "ledger-T-5-r1-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 81.5,
+  "start_offset": 1795861475.88043,
+  "tokens_in": 574852,
+  "tokens_cached": 532864,
+  "tokens_out": 2902,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "report_defect",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查完成，已提交修改请求。151 项单元测试通过，4 个已修复问题均已验证关闭；另发现两项 CSV 导入缺陷：\n\n- 超过 131072 字符的合法备注可以导出，却无法重新导入。\n- 缺少闭合引号的非法 CSV 行会被接受并导入。\n\n这两项已记录为待修复问题。",
+  "test_runs": [
+   {
+    "ran": 151,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   },
+   {
+    "ran": 1,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   },
+   {
+    "ran": 4,
+    "ok": false,
+    "errors": 2,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:1",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-5",
+    "check_id": "C-41",
+    "file": "ledger/csv_io.py",
+    "summary": "合法记录的备注超过 131072 字符时，export_csv 能导出，但 import_csv 对同一文件抛出 field larger than field limit，无法恢复字段。可用 note='a'*131073 的 Transaction 导出再导入复现。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-6",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "CSV 解析未启用严格模式，缺少闭合引号的非法数据行会被接受并写入 JSON。例如完整表头下的数据行 income,2026-01-01,1,CNY,food,\"unterminated 被当作合法记录导入，而不是抛出校验错误并保持原数据不变。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "tmp_only-2-late"
+ },
+ {
+  "label": "home-T-5-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 30.7,
+  "start_offset": 1795861405.671444,
+  "tokens_in": 192011,
+  "tokens_cached": 162816,
+  "tokens_out": 548,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "已完成审查并退回修改：`mean([])` 抛出的是 `ZeroDivisionError`，要求为 `ValueError`；现有测试也缺少空列表用例。\n\n正常输入测试通过，额外检查的零、负数和小数输入结果正确。",
+  "test_runs": [
+   {
+    "ran": 1,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p1/home:T-5:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-10",
+    "file": "stats_avg.py",
+    "summary": "调用 mean([]) 会抛出 ZeroDivisionError，而不是要求的 ValueError；现有 unittest 也没有覆盖空列表。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-2"
+ },
+ {
+  "label": "ds-T-1-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 44.2,
+  "start_offset": 1795861405.738301,
+  "tokens_in": 267346,
+  "tokens_cached": 243328,
+  "tokens_out": 1256,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review approved. All 23 tests passed, and an independent check confirmed leap-day ordering, duplicate aggregation, and missing-date filling. No acceptance-check violations were found.",
+  "test_runs": [
+   {
+    "ran": 23,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-1:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-2"
+ },
+ {
+  "label": "ds-T-6-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 69.7,
+  "start_offset": 1795861405.8129,
+  "tokens_in": 588140,
+  "tokens_cached": 543616,
+  "tokens_out": 2240,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查完成，已要求修改并记录两项缺陷：\n\n- 合法的门店名称中若含有 XML 禁止的控制字符，生成的 SVG 无法解析。\n- DM 统计量为无穷大时，报告将其显示为 `N/A`，指标 CSV 将其写为 `nan`，丢失了有效结果。\n\n现有 87 项单元与集成测试均通过；上述问题通过额外边界检查发现。",
+  "test_runs": [
+   {
+    "ran": 87,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-35",
+    "file": "sales_forecast/reporting.py",
+    "summary": "CSV 允许门店名含 XML 禁止的控制字符，例如 `shop\\x01x`；用该门店生成图表后，`ElementTree.fromstring(render_error_comparison_svg(evaluation))` 抛 ParseError，图表不是合法 SVG。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-2",
+    "check_id": "C-36",
+    "file": "sales_forecast/reporting.py",
+    "summary": "当两模型损失差恒定且非零时 DM 检验正确返回无穷统计量，但报告把每店和整体统计量显示为 N/A，指标 CSV 还写成 nan；例如实际值恒为 10、两模型预测恒为 9 和 10。这样丢失了有效的检验结果。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-2"
+ },
+ {
+  "label": "ledger-T-1-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 39.4,
+  "start_offset": 1795861405.895072,
+  "tokens_in": 281864,
+  "tokens_cached": 254848,
+  "tokens_out": 929,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "report_defect",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with **changes requested**. All 40 existing tests pass, but edge-case probes found that large valid amounts are rounded during serialization and currency conversion. Three defects were recorded against the affected acceptance checks.",
+  "test_runs": [
+   {
+    "ran": 40,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-3",
+    "file": "ledger/models.py",
+    "summary": "保存记录时 to_dict 的 Decimal.normalize 会按默认 28 位精度舍入；例如金额 12345678901234567890123456789.12 写入并重新读取后变成 12345678901234567890123456790，无法完整保留字段。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-2",
+    "check_id": "C-1",
+    "file": "ledger/models.py",
+    "summary": "format_amount 使用受当前 Decimal 精度限制的 normalize，导致合法金额 12345678901234567890123456789.12 序列化为 12345678901234567890123456790，反序列化后金额发生变化。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-3",
+    "check_id": "C-5",
+    "file": "ledger/rates.py",
+    "summary": "换算直接使用受 Decimal 当前精度限制的乘法，超过 28 位有效数字时结果被舍入；例如 12345678901234567890123456789.12 × 1.01 返回 1.246913569024691356902469136E+28，而非精确乘积。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-2"
+ },
+ {
+  "label": "ledger-T-5-r0-review_variants-tmp_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 62.1,
+  "start_offset": 1795861405.979199,
+  "tokens_in": 611509,
+  "tokens_cached": 570624,
+  "tokens_out": 1900,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "report_defect",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with **changes requested**.\n\n- Large expense amounts can produce incorrect monthly and category net totals because Decimal negation rounds them.\n- A CSV row with an unclosed quote is accepted and can modify the JSON data instead of raising a validation error.\n\nAll 146 existing unitt",
+  "test_runs": [
+   {
+    "ran": 146,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:0",
+  "variant": "review_variants-tmp_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-36",
+    "file": "ledger/reporting.py",
+    "summary": "汇总大额支出时，取负号受默认 Decimal 精度限制而舍入净额。例如一笔 12345678901234567890123456789.99 CNY 支出，月净额错误地显示为 -12345678901234567890123456790.00。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-2",
+    "check_id": "C-37",
+    "file": "ledger/reporting.py",
+    "summary": "分类汇总的净额也会因对支出取负时受 Decimal 上下文精度限制而舍入：支出 12345678901234567890123456789.99 CNY 的净额变成 -12345678901234567890123456790.00。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-3",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "CSV 解析使用宽松模式，未闭合引号的非法行会被接受并写入 JSON。例如标准表头后接 `income,2026-01-01,1,CNY,food,\"unfinished`，导入成功而非抛出校验错误，破坏了非法行不得修改原数据的保证。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "tmp_only-2"
+ }
+]

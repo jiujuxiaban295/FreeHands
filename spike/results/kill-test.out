@@ -1,0 +1,30 @@
+killed process group 42917 with SIGKILL, 17s into the rework session
+scheduler process 42917 started (seeded)
+step 1: task T-1 is `in_review`
+  [review] codex: ok in 36s, 191,926 in / 791 out tokens, onto calls: get_task, report_defect, report_defect, report_defect, finish_review
+step 2: task T-1 is `rework`
+  [rework] dsh: ok in 16s, 65,844 in / 1,707 out tokens, onto calls: get_task, mark_fixed, mark_fixed, mark_fixed, submit_change
+step 3: task T-1 is `in_review`
+--- processes left over:
+(end of list)
+--- state after the kill:
+task status: in_review | submitted but uncommitted: False
+  defect {'id': 'D-1', 'status': 'fixed'}
+  defect {'id': 'D-2', 'status': 'fixed'}
+  defect {'id': 'D-3', 'status': 'fixed'}
+uncommitted changes in the implementer's worktree:
+
+########## resume with a new scheduler process
+resume exit code: 0
+scheduler process 43546 started (resume)
+resuming T-1: found it `in_review` in the store
+step 1: task T-1 is `in_review`
+  [review] codex: ok in 43s, 196,488 in / 935 out tokens, onto calls: get_task, report_defect, verify_fix, verify_fix, verify_fix, finish_review
+step 2: task T-1 is `rework`
+  [rework] dsh: ok in 14s, 75,370 in / 1,231 out tokens, onto calls: get_task, mark_fixed, submit_change
+step 3: task T-1 is `in_review`
+  [review] codex: ok in 31s, 165,981 in / 529 out tokens, onto calls: get_task, verify_fix, finish_review
+step 4: task T-1 is `accepted`
+step 5: task T-1 is `merged`
+  final status: merged | review rounds: 3 | defects filed: 4 | refused actions: 0 | decisions raised for a human: 0
+  tests on main after merge: pass (OK)

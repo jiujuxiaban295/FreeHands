@@ -1,0 +1,74 @@
+scheduler process 87677 started
+step 1: R-1 `draft`
+  [R-1 plan] agy: ok in 229s, 216,998 in (166,140 cached) / 16,162 out tokens, onto calls: get_requirement, create_plan
+step 2: R-1 `awaiting_approval`, T-1 `todo`
+  WAITING FOR A PERSON — the plan for R-1 needs approval:
+    本计划将在仓库中用 Python 实现分页函数 paginate(items, page, size)，支持从 1 开始按页取数并在参数不合法时报错。
+    
+    ## 部分划分
+    
+    整个需求体量小且紧密耦合，作为一个部分完成，无需等待其他部分：
+    
+    - 实现分页函数 paginate：负责编写分页函数本体与对应的单元测试，覆盖正常分页、边界情况及非法参数报错。
+    
+    ## 我作出的未说明决定
+    
+    - 实现语言与位置：仓库中目前只有忽略 Python 缓存文件的配置，我据此决定用 Python 实现，并在仓库根目录新建分页模块文件。
+    - 返回结果形式：需求未指定返回结构，我选择直接返回当前页元素组成的新列表，不附带总条数或总页数这类附加字段。
+    - 页码越界与尾页不足：需求未说明数据为空或 page 超出总页数时的处理，我选择返回空列表而不报错；最后一页剩余元素少于 size 时，返回剩余全部元素。
+    - 非法参数的判定与报错分类：需求只要求参数不合法时报错，我选择将 page 或 size 小于 1 报为数值错误，将 page 或 size 非整数（含布尔值）以及 items 非合法有序序列报为类型错误。
+    
+    ## 超出原需求字面的内容
+    
+    以下行为、输出和验收检查超出原需求字面，如不需要可以删去：
+    
+    - 返回纯列表且不修改原列表：限定输出为新列表且不改动传入的原数据，并为此设置验收检查。
+    - 接受元组与整数范围输入并拒绝字符串和字节序列：除列表外额外支持元组和整数范围，同时把字符串和字节序列视为非法输入报错，并设置对应验收检查。
+    - 空数据与页码越界返回空列表：明确不把空数据或超出总页数当作参数错误，而是返回空列表，并写入验收检查。
+    - 布尔值按非整数报错：明确将布尔值当作非法类型报错，并写入验收检查。
+    - 单元测试文件与测试通过检查：额外新增单元测试文件，并将运行全部单元测试通过列为验收检查。
+    
+    T-1: 实现分页函数 paginate  [files: paginate.py, test_paginate.py]
+      在仓库根目录实现 Python 分页函数 `paginate(items, page, size)` 及其标准库单元测试。
+      
+      ### 文件与接口
+      1. `paginate.py`
+         - 导出函数签名：`def paginate(items, page, size) -> list:`
+         - 参数校验顺序与规则：
+           - `items`：必须满足 `isinstance(items, collections.abc.Sequence) and not isinstance(items, (str, bytes, bytearray))`；否则抛出 `TypeError` 并附带清晰错误信息。
+           - `page`：必须满足 `isinstance(page, int) and not isinstance(page, bool)`，否则抛出 `TypeError`；若 `page < 1`，抛出 `ValueError`。
+           - `size`：必须满足 `isinstance(size, int) and not isinstance(size, bool)`，否则抛出 `TypeError`；若 `size < 1`，抛出 `ValueError`。
+         - 分页规则：
+           - 页码从 1 开始：`start = (page - 1) * size`，`end = start + size`。
+           - 返回 `list(items[start:end])`，始终返回新的 `list`，不得修改调用方传入的 `items`。
+           - 当最后一页剩余元素少于 `size` 时，返回剩余全部元素。
+           - 当 `items` 为空或 `start >= len(items)`（即 `page` 超出总页数）时，返回 `[]`。
+      
+      2. `test_paginate.py`
+         - 仅使用 Python 标准库 `unittest` 编写测试类，从 `paginate` 导入 `paginate`，确保在仓库根目录运行 `python3 -m unittest test_paginate.py` 无需第三方依赖即可全部通过。
+         - 测试用例需覆盖：
+           - 正常列表分页（首页、中间页、恰好整除的尾页）及原列表未被修改、返回值为新 `list`。
+           - 尾页不足 `size`、以及 `size > len(items)` 的情况。
+           - `items` 为空列表、`page` 超出总页数时返回 `[]`。
+           - `items` 为 `tuple` 与 `range` 时返回对应的 `list`。
+           - `page` 为 `0`、负数时抛出 `ValueError`；`size` 为 `0`、负数时抛出 `ValueError`。
+           - `page` 或 `size` 为 `True`、`False`、`float`（如 `1.0`、`1.5`）、`str`（如 `"1"`）、`None` 时抛出 `TypeError`。
+           - `items` 为 `None`、`int`、`dict`、`set`、`str`、`bytes`、`bytearray` 时抛出 `TypeError`。
+      C-1 (planner): 传入非空列表与合法的 page、size 时，按从 1 开始的页码返回对应页元素的列表，且不修改原列表（例如 paginate([1, 2, 3, 4, 5], 2, 2) 返回 [3, 4]）。
+      C-2 (planner): 请求最后一页且剩余元素少于 size 时，返回剩余全部元素组成的列表（例如 paginate([1, 2, 3, 4, 5], 3, 2) 返回 [5]）。
+      C-3 (planner): items 为空列表或 page 超出总页数时，返回空列表 [] 而不报错（例如 paginate([1, 2], 3, 2) 返回 []）。
+      C-4 (planner): items 为元组或 range 时，按相同分页规则返回对应页元素的列表（例如 paginate((10, 20, 30), 2, 2) 返回 [30]）。
+      C-5 (planner): page 为小于 1 的整数时，抛出 ValueError。
+      C-6 (planner): size 为小于 1 的整数时，抛出 ValueError。
+      C-7 (planner): page 或 size 不是整数，或是布尔值 True/False 时，抛出 TypeError（例如传入 True 或 1.5）。
+      C-8 (planner): items 不是除 str、bytes、bytearray 之外的 Sequence 时，抛出 TypeError（例如传入 None、123 或 "abc"）。
+      C-9 (planner): 在仓库根目录执行 python3 -m unittest test_paginate.py 时，所有单元测试全部通过。
+  approve with: freehands approve R-1 [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]
+  or send back: freehands replan R-1 --note WHY
+
+=== status ===
+R-1 `awaiting_approval`: 我需要一个分页函数 paginate(items, page, size)，页码从 1 开始，参数不合法时要报错。
+  T-1 `todo` round 0/4: 实现分页函数 paginate
+  sessions: 1 | tokens in 216,998 (166,140 cached) / out 16,162 | questions to a person: 0
+refused actions: 0
+exit 3

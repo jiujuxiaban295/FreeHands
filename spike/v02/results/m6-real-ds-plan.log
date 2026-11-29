@@ -1,0 +1,328 @@
+scheduler process 87673 started
+step 1: R-1 `draft`
+  [R-1 plan] agy: ok in 332s, 177,407 in (112,591 cached) / 33,720 out tokens, onto calls: get_requirement, create_plan
+      error: nudged (1): the turn ended without reaching the goal
+step 2: R-1 `awaiting_approval`, T-6 `todo`
+  WAITING FOR A PERSON — the plan for R-1 needs approval:
+    本项目将用 Python 构建一个轻量级门店日度销量预测与回测工具，先生成包含周季节性和趋势的模拟数据，再完成两种预测方法、28 天滚动回测、Diebold-Mariano 显著性检验、Markdown 报告与误差对比图生成，并打包成 zip 交付包。每个模块都配有独立单元测试，整体不引入任何第三方运行依赖。
+    
+    ## 拆分的模块与顺序
+    
+    - **项目骨架与共享数据结构**（最先完成并先行评审）：定义各模块共用的门店日度序列、预测结果、回测明细、误差指标与显著性检验结果结构，搭建包骨架。
+    - **模拟数据生成与日度时间序列整理**（等待项目骨架完成后并行开发）：生成包含 date、store、units 三列的模拟销量数据文件，并实现读取数据、校验格式与按门店整理成连续日度时间序列的功能。
+    - **季节性朴素法与趋势星期回归模型**（等待项目骨架完成后并行开发）：实现季节性朴素法和带星期哑变量与线性趋势的线性回归两种未来 14 天预测方法。
+    - **滚动回测、误差指标与 Diebold-Mariano 检验**（等待项目骨架完成后并行开发）：实现最后 28 天滚动回测、每家门店的 MAPE 与 RMSE 计算，以及两种方法误差差异的 Diebold-Mariano 显著性检验。
+    - **误差对比图、Markdown 报告与 zip 交付包**（等待项目骨架完成后并行开发）：绘制两种方法的门店误差对比图，生成包含指标表与图片引用的 Markdown 报告，并将交付文件打包为 zip。
+    - **端到端流程串联与命令行入口**（等待前面全部模块完成后开发）：串联数据读取或生成、双模型预测、滚动回测、显著性检验、报告出图与打包流程，提供一键运行的命令行入口与端到端测试。
+    
+    ## 未说明之处的实现决策
+    
+    - **零第三方依赖**：我们选择仅使用 Python 标准库实现全部建模、检验、绘图、打包与单元测试，避免额外安装依赖。
+    - **模拟数据规模与特征**：我们选择生成 10 家门店、连续 730 天的模拟数据，每家门店具有不同的基准销量、正向线性趋势、按星期几波动的季节效应和随机噪声，并使用固定随机种子保证结果可复现。
+    - **缺失与异常数据处理**：读取销量数据时，若同一门店起止日期间有日期缺失，我们默认用 0 填补以形成连续日度序列，也支持配置为直接报错；若缺少必需列、数值非法或出现重复的门店与日期记录则直接报错。
+    - **预测模型细节**：季节性朴素法在预测未来 14 天时，循环使用历史最后 7 天中对应星期几的销量；回归模型以周日为基准，使用截距、线性时间趋势与其余 6 个星期哑变量做普通最小二乘拟合，并直接输出回归预测值。
+    - **滚动回测窗口划分**：我们将最后 28 天按 14 天预测期切分为两个不重叠的 14 天滚动窗口（分别在第 702 天后和第 716 天后滚动预测 14 天），使最后 28 天中的每一天恰好获得一次样本外预测；MAPE 以百分比表示并跳过真实销量为 0 的记录。
+    - **Diebold-Mariano 检验口径**：我们采用平方误差差值作为损失差，使用带巴特利特权重的异方差自相关稳健方差估计（默认最大滞后阶数为样本量立方根取整），在显著性水平 0.05 下执行双侧正态检验。
+    - **误差对比图格式**：我们选择直接输出矢量图格式的分组柱状图，在一张图中同时展示各门店的 RMSE 与 MAPE 对比，无需额外绘图库。
+    
+    ## 超出原话的附加内容
+    
+    - 除每家门店各自的 Diebold-Mariano 检验外，额外汇总全部门店的样本外误差给出一个整体检验结果。
+    - 在 Markdown 报告中除每家门店指标表与误差对比图外，额外加入各门店未来 14 天预测汇总表。
+    - 直接在仓库中提交一份默认参数生成的模拟数据文件，并提供命令行入口以支持调整输入路径、输出目录、是否重新生成模拟数据、预测天数、回测天数、滚动步长、显著性水平和随机种子。
+    - 测试与验收范围包含输入校验、边界异常拦截（如历史天数不足、日期重复、全零销量计算 MAPE）以及相同随机种子生成结果的逐字节一致性检查。
+    
+    T-1: 项目骨架与共享数据结构  [files: sales_forecast/__init__.py, sales_forecast/types.py, tests/__init__.py, tests/test_types.py]  [reviewed before the parts after it start]
+      Create the minimal Python package skeleton and shared immutable data types imported by all downstream parts. Use Python 3 standard library only (zero third-party dependencies).
+      
+      Files to create:
+      1. `sales_forecast/types.py`:
+         Define constants:
+         - `MODEL_SEASONAL_NAIVE = "seasonal_naive"`
+         - `MODEL_REGRESSION = "regression"`
+      
+         Define frozen dataclasses (using `dataclasses.dataclass(frozen=True)` and `datetime.date`):
+         - `StoreSeries`:
+           - `store: str`
+           - `dates: tuple[date, ...]`
+           - `units: tuple[float, ...]`
+           - `__post_init__` validates: `store.strip() != ""`, `len(dates) > 0`, `len(dates) == len(units)`, every `u` in `units` is finite (`math.isfinite(u)`), and dates are strictly consecutive daily dates (`dates[i] - dates[i - 1] == timedelta(days=1)` for all `i >= 1`). Raises `ValueError` on any violation.
+         - `ForecastResult`:
+           - `store: str`
+           - `model: str`
+           - `dates: tuple[date, ...]`
+           - `predictions: tuple[float, ...]`
+           - `__post_init__` validates: `store.strip() != ""`, `model.strip() != ""`, `len(dates) > 0`, `len(dates) == len(predictions)`, every prediction is finite, and dates are strictly consecutive daily dates. Raises `ValueError` on any violation.
+         - `Forecaster`:
+           - `typing.Protocol` with `__call__(self, series: StoreSeries, horizon: int = 14) -> ForecastResult: ...`
+         - `BacktestPrediction`:
+           - `origin_date: date` (last observed date in the training window before the forecast starts)
+           - `target_date: date` (forecasted date)
+           - `horizon_step: int` (1-based step ahead, >= 1)
+           - `actual: float`
+           - `predicted: float`
+           - `__post_init__` validates `horizon_step >= 1`, `target_date > origin_date`, and finite `actual` and `predicted`. Raises `ValueError` on violation.
+         - `StoreMetrics`:
+           - `store: str`
+           - `model: str`
+           - `mape: float` (percentage points, e.g. `5.25` represents `5.25%`)
+           - `rmse: float`
+           - `n_predictions: int`
+           - `__post_init__` validates non-empty `store` and `model`, `n_predictions >= 1`, finite non-negative `mape` and `rmse`. Raises `ValueError` on violation.
+         - `StoreBacktestResult`:
+           - `store: str`
+           - `predictions_by_model: dict[str, tuple[BacktestPrediction, ...]]` (keys are model name strings such as `MODEL_SEASONAL_NAIVE` and `MODEL_REGRESSION`)
+           - `metrics_by_model: dict[str, StoreMetrics]` (keys match `predictions_by_model`)
+           - `__post_init__` validates non-empty `store`, non-empty `predictions_by_model`, and `set(predictions_by_model.keys()) == set(metrics_by_model.keys())`. Raises `ValueError` on violation.
+         - `DMTestResult`:
+           - `store: str` (store name, or `"ALL"` for pooled overall test)
+           - `model_a: str`
+           - `model_b: str`
+           - `statistic: float`
+           - `p_value: float`
+           - `significant: bool`
+           - `alpha: float`
+           - `mean_loss_diff: float` (mean of `loss(e_a) - loss(e_b)`; positive means `model_a` has larger loss than `model_b`)
+           - `n_obs: int`
+           - `__post_init__` validates non-empty `store`, `model_a`, `model_b`, `n_obs >= 2`, `0.0 < alpha < 1.0`, `0.0 <= p_value <= 1.0`, and finite `mean_loss_diff` (`statistic` may be `+-inf` in degenerate zero-variance non-zero-mean cases, must not be NaN). Raises `ValueError` on violation.
+      
+      2. `sales_forecast/__init__.py`:
+         Re-export ONLY the symbols from `sales_forecast.types` (via `__all__`). Do NOT import downstream modules (`data`, `models`, `evaluation`, `reporting`, `pipeline`) so parallel parts never conflict or fail to import.
+      
+      3. `tests/__init__.py`:
+         Empty package marker so `unittest` discovery works cleanly.
+      
+      4. `tests/test_types.py`:
+         `unittest.TestCase` tests covering valid construction and every validation error path for `StoreSeries`, `ForecastResult`, `BacktestPrediction`, `StoreMetrics`, `StoreBacktestResult`, and `DMTestResult`.
+      C-1 (planner): 运行 `python3 -m unittest tests/test_types.py` 全部通过且退出码为 0。
+      C-2 (planner): 构造 `StoreSeries` 时若 `dates` 与 `units` 长度不等、日期不是逐日递增连续序列或门店名为空，则抛出 `ValueError`。
+      C-3 (planner): 导入 `sales_forecast` 与 `sales_forecast.types` 仅依赖 Python 标准库，不引入任何第三方包。
+    T-2: 模拟数据生成与日度时间序列整理  [files: sales_forecast/data.py, data/simulated_sales.csv, tests/test_data.py]  [after: T-1]
+      Implement simulated daily sales data generation and CSV loading into per-store daily `StoreSeries`, and generate the default repository dataset `data/simulated_sales.csv`. Use Python standard library only (`csv`, `datetime`, `math`, `pathlib`, `random`).
+      
+      Import `StoreSeries` from `sales_forecast.types`.
+      
+      Public interface in `sales_forecast/data.py`:
+      1. `generate_simulated_sales(output_path: Path | str, *, n_stores: int = 10, n_days: int = 730, start_date: date = date(2024, 1, 1), seed: int = 42) -> Path`
+         - Validates `n_stores >= 1` and `n_days >= 14` (raises `ValueError` otherwise).
+         - Uses a local `random.Random(seed)` instance (never mutates global random state) so results are strictly deterministic for a given seed.
+         - Store identifiers: `f"store_{i:02d}"` for `i` in `1..n_stores` (`store_01` .. `store_10`).
+         - For each store `i`, generates daily sales over `t = 0 .. n_days - 1` (`start_date + timedelta(days=t)`):
+           - Distinct store baseline (e.g. `80.0 + 15.0 * i`), positive linear trend slope (e.g. `0.06 + 0.015 * (i % 5)` units/day so every store has clear positive trend across 2 years), strong weekly seasonality by `weekday()` (e.g. midweek dip and weekend lift of roughly +/-15 to +/-30 units, scaled slightly per store so weekly pattern is unmistakable), and Gaussian noise (`rng.gauss(0.0, noise_std)` with moderate `noise_std`, e.g. `4.0 + 0.6 * (i % 4)`), floored at `1.0` so all units are strictly positive, rounded to 2 decimal places.
+         - CSV format: UTF-8, newline `""` (`\n`), exact header `date,store,units`. Rows ordered by store then date ascending. Date formatted as ISO `YYYY-MM-DD`, units formatted to 2 decimals (`f"{val:.2f}"`).
+         - Creates parent directories if needed and returns `Path(output_path)`.
+      
+      2. `load_store_series(csv_path: Path | str, *, fill_missing: float | None = 0.0) -> dict[str, StoreSeries]`
+         - Reads UTF-8 CSV from `csv_path` (raises `FileNotFoundError` if absent).
+         - Validates required header columns `{"date", "store", "units"}` are present (raises `ValueError` if missing).
+         - Parses each row: `date.fromisoformat(row["date"].strip())`, `store = row["store"].strip()` (must be non-empty), `units = float(row["units"])` (must be finite and `>= 0.0`). Raises `ValueError` on any invalid row or if CSV has zero data rows.
+         - Rejects duplicate `(store, date)` pairs with `ValueError`.
+         - Groups by `store` (returned dict sorted alphabetically by store name). For each store, spans consecutive calendar days from `min_date` to `max_date`:
+           - If a date in that range is missing and `fill_missing is not None`: fills with `float(fill_missing)` (must be finite and `>= 0.0`, else `ValueError`).
+           - If a date in that range is missing and `fill_missing is None`: raises `ValueError`.
+         - Returns `dict[str, StoreSeries]`.
+      
+      Repository dataset to commit:
+      - Run `generate_simulated_sales(Path("data/simulated_sales.csv"))` with default arguments (`n_stores=10, n_days=730, start_date=date(2024, 1, 1), seed=42`) and commit `data/simulated_sales.csv`.
+      
+      Tests in `tests/test_data.py` (`unittest.TestCase`):
+      - Verify `data/simulated_sales.csv` exists, loads cleanly via `load_store_series`, has 10 stores and 730 consecutive days per store, all units >= 0, positive trend (second-year mean > first-year mean for each store), and non-zero weekly seasonality (max weekday mean > min weekday mean for each store).
+      - Verify deterministic byte-identical regeneration for identical seed (writing to temporary files).
+      - Verify `load_store_series` handles unsorted rows, fills missing dates with `fill_missing=0.0`, raises `ValueError` on missing dates when `fill_missing=None`, and raises `ValueError` on missing columns, duplicate `(store, date)`, negative/non-numeric units, or empty data.
+      C-4 (planner): 运行 `python3 -m unittest tests/test_data.py` 全部通过且退出码为 0。
+      C-5 (planner): 仓库中的 `data/simulated_sales.csv` 包含 `date`、`store`、`units` 三列，覆盖 10 家门店与连续 730 天，且全部销量值为非负数值。
+      C-6 (planner): 模拟数据中每家门店后 365 天平均销量高于前 365 天，且周内最高均值星期与最低均值星期的平均销量差值大于 0。
+      C-7 (planner): 使用相同随机种子重复调用模拟数据生成函数时，两次写出的 CSV 文件内容逐字节一致。
+      C-8 (planner): 读取销量 CSV 后按门店返回日期严格逐日递增的 `StoreSeries`，遇到缺失必需列或重复的门店日期组合时抛出 `ValueError`。
+    T-3: 季节性朴素法与趋势星期回归模型  [files: sales_forecast/models.py, tests/test_models.py]  [after: T-1]
+      Implement the two forecasting models using Python standard library only (`datetime`, `math`), conforming to the `Forecaster` protocol from `sales_forecast.types`.
+      
+      Import `ForecastResult`, `Forecaster`, `MODEL_REGRESSION`, `MODEL_SEASONAL_NAIVE`, `StoreSeries` from `sales_forecast.types`.
+      
+      Public interface in `sales_forecast/models.py`:
+      1. `seasonal_naive_forecast(series: StoreSeries, horizon: int = 14) -> ForecastResult`
+         - Validates `horizon >= 1` and `len(series.units) >= 7` (raises `ValueError` otherwise).
+         - Let `n = len(series.units)` and `last_date = series.dates[-1]`.
+         - For `h` in `1..horizon`:
+           - `target_date = last_date + timedelta(days=h)`
+           - `pred = series.units[n - 7 + ((h - 1) % 7)]` (uses the value from the same weekday in the most recent observed week, repeating weekly for `h > 7`).
+         - Returns `ForecastResult(store=series.store, model=MODEL_SEASONAL_NAIVE, dates=tuple(dates), predictions=tuple(preds))`.
+      
+      2. `regression_forecast(series: StoreSeries, horizon: int = 14) -> ForecastResult`
+         - Validates `horizon >= 1` and `len(series.units) >= 8` (raises `ValueError` otherwise).
+         - Let `n = len(series.units)` and `scale = float(max(n - 1, 1))`.
+         - Feature vector of length 8 for time index `t` and date `d`:
+           - `[1.0, t / scale, ind(wd==0), ind(wd==1), ind(wd==2), ind(wd==3), ind(wd==4), ind(wd==5)]`
+           where `wd = d.weekday()` (`0=Mon .. 5=Sat`; Sunday `6` is the reference category with all 6 indicators `0.0`).
+         - Fits OLS coefficients `beta` by forming normal equations `A = X^T X` (8x8) and `b = X^T y` (length 8) and solving `A * beta = b` using Gaussian elimination with partial pivoting. Raises `ValueError` if a pivot has `abs(pivot) < 1e-12` (singular/rank-deficient matrix).
+         - For `h` in `1..horizon`:
+           - `target_date = series.dates[-1] + timedelta(days=h)`
+           - `t_future = n - 1 + h`
+           - `pred = sum(coef * feat for coef, feat in zip(beta, features(t_future, target_date)))` (exact OLS prediction without clipping).
+         - Returns `ForecastResult(store=series.store, model=MODEL_REGRESSION, dates=tuple(dates), predictions=tuple(preds))`.
+      
+      3. `get_default_forecasters() -> dict[str, Forecaster]`
+         - Returns `{MODEL_SEASONAL_NAIVE: seasonal_naive_forecast, MODEL_REGRESSION: regression_forecast}`.
+      
+      Tests in `tests/test_models.py` (`unittest.TestCase`):
+      - Verify `seasonal_naive_forecast` reproduces last week's values for `h=1..7` and repeats them for `h=8..14`, with consecutive future dates matching weekdays.
+      - Verify `regression_forecast` recovers exact future 14-day values (max abs error < 1e-6) on noiseless synthetic data with linear trend + 7 distinct weekday effects.
+      - Verify `regression_forecast` outperforms `seasonal_naive_forecast` on a noisy series with strong trend + weekly seasonality.
+      - Verify `ValueError` for invalid `horizon < 1`, `len < 7` for seasonal naive, and `len < 8` for regression.
+      - Verify `get_default_forecasters()` returns both expected keys and callables.
+      C-9 (planner): 运行 `python3 -m unittest tests/test_models.py` 全部通过且退出码为 0。
+      C-10 (planner): 季节性朴素法预测未来 14 天时，第 1 至第 7 天与第 8 至第 14 天的预测值分别等于历史最后 7 天中对应星期几的销量值。
+      C-11 (planner): 带星期哑变量和线性趋势的回归模型在无噪声的线性趋势加星期效应序列上，对未来 14 天的预测值与真实值的最大绝对误差小于 1e-6。
+      C-12 (planner): 历史数据不足（季节性朴素法少于 7 天或回归模型少于 8 天）或预测天数小于 1 时，对应预测函数抛出 `ValueError`。
+    T-4: 滚动回测、误差指标与 Diebold-Mariano 检验  [files: sales_forecast/evaluation.py, tests/test_evaluation.py]  [after: T-1]
+      Implement accuracy metrics (MAPE and RMSE), rolling backtest over the last 28 days, and the Diebold-Mariano test using Python standard library only (`collections.abc`, `math`).
+      
+      Import `BacktestPrediction`, `DMTestResult`, `Forecaster`, `MODEL_REGRESSION`, `MODEL_SEASONAL_NAIVE`, `StoreBacktestResult`, `StoreMetrics`, `StoreSeries` from `sales_forecast.types`.
+      
+      Public interface in `sales_forecast/evaluation.py`:
+      1. `compute_rmse(actuals: Sequence[float], predictions: Sequence[float]) -> float`
+         - Validates `len(actuals) > 0` and `len(actuals) == len(predictions)` (raises `ValueError` otherwise).
+         - Returns `math.sqrt(sum((a - p) ** 2 for a, p in zip(actuals, predictions)) / len(actuals))`.
+      
+      2. `compute_mape(actuals: Sequence[float], predictions: Sequence[float]) -> float`
+         - Validates `len(actuals) > 0` and `len(actuals) == len(predictions)` (raises `ValueError` otherwise).
+         - Filters to pairs where `a != 0.0`; if no such pairs exist, raises `ValueError`.
+         - Returns `(sum(abs(a - p) / abs(a) for a, p in non_zero_pairs) / len(non_zero_pairs)) * 100.0` (percentage points, e.g. `5.0` means `5.0%`).
+      
+      3. `rolling_backtest(series: StoreSeries, forecasters: Mapping[str, Forecaster], *, test_days: int = 28, horizon: int = 14, step: int = 14) -> StoreBacktestResult`
+         - Validates `len(forecasters) > 0`, `test_days >= 1`, `horizon >= 1`, `step >= 1`, `test_days >= horizon`, and `len(series.units) > test_days` (raises `ValueError` otherwise).
+         - Computes rolling origin indices: `start_origin = len(series.units) - test_days`, then `origin_idx` = `start_origin`, `start_origin + step`, ... while `origin_idx + horizon <= len(series.units)`. (With default `test_days=28, horizon=14, step=14`, yields 2 non-overlapping 14-day windows covering all 28 tail days exactly once.)
+         - For each `origin_idx`, builds `train_series = StoreSeries(store=series.store, dates=series.dates[:origin_idx], units=series.units[:origin_idx])`.
+         - For each `(model_name, forecaster)` in `forecasters.items()`, calls `fc = forecaster(train_series, horizon)`, validates `len(fc.predictions) == horizon` and `fc.dates == series.dates[origin_idx : origin_idx + horizon]`, and appends `BacktestPrediction(origin_date=train_series.dates[-1], target_date=target_d, horizon_step=step_idx, actual=actual_val, predicted=pred_val)` for `step_idx` in `1..horizon`.
+         - For each `model_name`, computes `StoreMetrics(store=series.store, model=model_name, mape=compute_mape(actuals, preds), rmse=compute_rmse(actuals, preds), n_predictions=len(preds))`.
+         - Returns `StoreBacktestResult(store=series.store, predictions_by_model=..., metrics_by_model=...)`.
+      
+      4. `diebold_mariano_test(errors_a: Sequence[float], errors_b: Sequence[float], *, store: str = "ALL", model_a: str = MODEL_SEASONAL_NAIVE, model_b: str = MODEL_REGRESSION, loss: str = "se", max_lag: int | None = None, alpha: float = 0.05) -> DMTestResult`
+         - Validates `len(errors_a) == len(errors_b)`, `len(errors_a) >= 2`, `loss in {"se", "ae"}`, `0.0 < alpha < 1.0`, and `max_lag is None or max_lag >= 0` (raises `ValueError` otherwise).
+         - Computes loss differential `d[t] = L(errors_a[t]) - L(errors_b[t])`, where `L(e) = e * e` for `"se"` and `abs(e)` for `"ae"`.
+         - `n = len(d)`, `d_bar = sum(d) / n`.
+         - Lag truncation: `lag = min(int(n ** (1.0 / 3.0)) if max_lag is None else max_lag, n - 1)`.
+         - Sample autocovariances `gamma_k = sum((d[t] - d_bar) * (d[t - k] - d_bar) for t in range(k, n)) / n` for `k = 0..lag`.
+         - Bartlett-weighted (Newey-West) long-run variance: `lrv = gamma_0 + 2.0 * sum((1.0 - k / (lag + 1.0)) * gamma_k for k in range(1, lag + 1))`.
+         - Degenerate handling:
+           - If all `abs(x) <= 1e-15` for `x` in `d`: `statistic = 0.0`, `p_value = 1.0`, `significant = False`.
+           - Else if `lrv <= 1e-15`: `statistic = math.copysign(math.inf, d_bar)`, `p_value = 0.0`, `significant = True`.
+           - Else: `se = math.sqrt(lrv / n)`, `statistic = d_bar / se`, `p_value = math.erfc(abs(statistic) / math.sqrt(2.0))`, `significant = p_value < alpha`.
+         - Returns `DMTestResult(store=store, model_a=model_a, model_b=model_b, statistic=statistic, p_value=p_value, significant=significant, alpha=alpha, mean_loss_diff=d_bar, n_obs=n)`.
+      
+      5. `evaluate_backtest_dm(backtest: StoreBacktestResult, *, model_a: str = MODEL_SEASONAL_NAIVE, model_b: str = MODEL_REGRESSION, loss: str = "se", max_lag: int | None = None, alpha: float = 0.05) -> DMTestResult`
+         - Validates `model_a` and `model_b` exist in `backtest.predictions_by_model` and have matching `(origin_date, target_date)` sequence (raises `ValueError` otherwise).
+         - Computes `errors_a = [p.actual - p.predicted for p in preds_a]` and `errors_b = [p.actual - p.predicted for p in preds_b]`.
+         - Calls and returns `diebold_mariano_test(errors_a, errors_b, store=backtest.store, model_a=model_a, model_b=model_b, loss=loss, max_lag=max_lag, alpha=alpha)`.
+      
+      Tests in `tests/test_evaluation.py` (`unittest.TestCase`):
+      - Use lightweight stub forecasters (do NOT import `sales_forecast.models`).
+      - Verify `compute_rmse` and `compute_mape` against hand-calculated values, zero-actual skipping in MAPE, and `ValueError` on all-zero actuals / length mismatch / empty inputs.
+      - Verify `rolling_backtest` with default `test_days=28, horizon=14, step=14` produces 2 windows, 28 predictions covering every tail day once, strictly expanding training data (no leakage of future observations), and accurate `StoreMetrics`.
+      - Verify `diebold_mariano_test` on identical errors (`stat=0, p=1, significant=False`), clearly separated errors (`stat > 0, p < 0.05, significant=True`, and reversed order yields opposite sign), `loss="ae"` vs `loss="se"`, and `evaluate_backtest_dm` alignment and error checks.
+      C-13 (planner): 运行 `python3 -m unittest tests/test_evaluation.py` 全部通过且退出码为 0。
+      C-14 (planner): 以 28 天回测期、14 天预测期和 14 天步长运行滚动回测时，每家门店在最后 28 天产生两个不重叠的 14 天窗口共 28 条样本外预测，并产出正确的 MAPE（百分比形式，跳过真实值为 0 的点）与 RMSE。
+      C-15 (planner): Diebold-Mariano 检验在两组误差完全相同时返回统计量 0 与 p 值 1（不显著），在两组平方误差存在稳定非零差异时返回方向与损失差一致的统计量及小于 0.05 的双侧 p 值（显著）。
+      C-16 (planner): 计算 MAPE 时若所有真实值均为 0，或滚动回测训练期长度为 0、误差序列长度小于 2 时，对应函数抛出 `ValueError`。
+    T-5: 误差对比图、Markdown 报告与 zip 交付包  [files: sales_forecast/reporting.py, tests/test_reporting.py]  [after: T-1]
+      Implement pure-Python SVG error comparison chart generation, Markdown report rendering, and zip delivery bundle packaging using Python standard library only (`collections.abc`, `html`, `math`, `pathlib`, `zipfile`).
+      
+      Import `DMTestResult`, `ForecastResult`, `MODEL_REGRESSION`, `MODEL_SEASONAL_NAIVE`, `StoreBacktestResult` from `sales_forecast.types`.
+      
+      Public interface in `sales_forecast/reporting.py`:
+      1. `generate_error_comparison_chart(backtests: Mapping[str, StoreBacktestResult], output_path: Path | str, *, model_a: str = MODEL_SEASONAL_NAIVE, model_b: str = MODEL_REGRESSION) -> Path`
+         - Validates `backtests` is non-empty and every store's `metrics_by_model` contains both `model_a` and `model_b` (raises `ValueError` otherwise).
+         - Sorts stores alphabetically by store name.
+         - Generates a clean, well-proportioned, valid XML `<svg xmlns="http://www.w3.org/2000/svg" width="..." height="..." viewBox="...">` file with:
+           - Overall chart title (`两种预测方法各门店误差对比`) and color-coded legend for both models (e.g. `季节性朴素法 (seasonal_naive)` and `趋势星期回归 (regression)`).
+           - Two clearly separated horizontal or vertical panels (e.g. top panel: `RMSE` comparison; bottom panel: `MAPE (%)` comparison), each with horizontal gridlines, Y-axis tick labels, X-axis store names (XML-escaped via `html.escape`), paired grouped `<rect>` bars per store, and numeric value labels above bars.
+         - Creates parent directories if needed, writes UTF-8 SVG, and returns `Path(output_path)`.
+      
+      2. `generate_markdown_report(backtests: Mapping[str, StoreBacktestResult], dm_results: Mapping[str, DMTestResult], forecasts: Mapping[str, Mapping[str, ForecastResult]], chart_filename: str, output_path: Path | str, *, overall_dm: DMTestResult | None = None, model_a: str = MODEL_SEASONAL_NAIVE, model_b: str = MODEL_REGRESSION) -> Path`
+         - Validates `backtests` is non-empty and every store in `backtests` has an entry in `dm_results` and `forecasts` with both `model_a` and `model_b` (raises `ValueError` otherwise).
+         - Writes a UTF-8 Markdown report containing:
+           - Title (`# 门店销量预测与回测评估报告`) and brief overview (store count, backtest prediction count per store, overall Diebold-Mariano result if `overall_dm` is provided).
+           - Section `## 各门店回测指标与 Diebold-Mariano 检验`: Markdown table with columns:
+             `| 门店 | 季节性朴素法 MAPE (%) | 季节性朴素法 RMSE | 趋势星期回归 MAPE (%) | 趋势星期回归 RMSE | DM 统计量 | p 值 | 是否显著 |`
+             One row per store (sorted alphabetically), formatted cleanly (e.g. MAPE/RMSE to 2 decimal places, DM stat to 3 decimal places, p-value to 4 decimal places, significance as `是` / `否`), plus a summary average row (`均值` / `整体`).
+           - Section `## 两种方法误差对比图`: embeds `![两种方法误差对比图]({chart_filename})`.
+           - Section `## 未来 14 天预测汇总`: Markdown table listing each store, forecast date range (`YYYY-MM-DD ~ YYYY-MM-DD`), and 14-day total & daily-average predicted units for both models.
+         - Creates parent directories if needed and returns `Path(output_path)`.
+      
+      3. `package_delivery_zip(files: Sequence[Path | str], zip_path: Path | str) -> Path`
+         - Validates `files` is non-empty (raises `ValueError`), every path exists as a file (raises `FileNotFoundError`), and basenames are unique (raises `ValueError` on duplicate basenames).
+         - Creates parent directories of `zip_path` if needed.
+         - Writes a `zipfile.ZIP_DEFLATED` archive storing each file under its basename (`Path(f).name`) and returns `Path(zip_path)`.
+      
+      Tests in `tests/test_reporting.py` (`unittest.TestCase`):
+      - Construct sample `StoreBacktestResult`, `DMTestResult`, and `ForecastResult` fixtures directly from `sales_forecast.types`.
+      - Verify `generate_error_comparison_chart` outputs valid XML parseable by `xml.etree.ElementTree`, root tag ends with `svg`, contains all store names, legend labels for both models, and expected bar `<rect>` elements.
+      - Verify `generate_markdown_report` outputs Markdown containing all store names, formatted MAPE/RMSE/DM/p-value entries, forecast summary, overall DM summary when passed, and `![两种方法误差对比图](error_comparison.svg)`.
+      - Verify `package_delivery_zip` bundles report + chart into a readable zip archive with matching basenames and exact byte content, and raises appropriate errors for missing files or duplicate basenames.
+      C-17 (planner): 运行 `python3 -m unittest tests/test_reporting.py` 全部通过且退出码为 0。
+      C-18 (planner): 生成的误差对比图可被标准库 XML 解析器解析且根节点为 `svg`，图中包含全部门店名称、两种方法的图例文字及对应的柱形图矩形元素。
+      C-19 (planner): 生成的 Markdown 报告包含每家门店的 MAPE、RMSE、Diebold-Mariano 统计量、p 值与显著性表格、未来 14 天预测汇总表，以及指向误差对比图的 Markdown 图片语法引用。
+      C-20 (planner): 打包生成的 zip 文件可被标准库 `zipfile` 读取，且压缩包内恰好包含传入的 Markdown 报告与误差对比图文件且内容完整。
+    T-6: 端到端流程串联与命令行入口  [files: sales_forecast/pipeline.py, sales_forecast/__main__.py, tests/test_pipeline.py]  [after: T-1, T-2, T-3, T-4, T-5]
+      Wire together data loading/generation, forecasting, rolling backtest, Diebold-Mariano testing, chart & Markdown report generation, and zip packaging into an end-to-end runner and CLI entry point. Use Python standard library only (`argparse`, `pathlib`, `sys`).
+      
+      Imports from previous parts:
+      - `sales_forecast.types`: `DMTestResult`, `ForecastResult`, `MODEL_REGRESSION`, `MODEL_SEASONAL_NAIVE`, `StoreBacktestResult`
+      - `sales_forecast.data`: `generate_simulated_sales`, `load_store_series`
+      - `sales_forecast.models`: `get_default_forecasters`
+      - `sales_forecast.evaluation`: `diebold_mariano_test`, `evaluate_backtest_dm`, `rolling_backtest`
+      - `sales_forecast.reporting`: `generate_error_comparison_chart`, `generate_markdown_report`, `package_delivery_zip`
+      
+      Public interface in `sales_forecast/pipeline.py`:
+      1. `run_pipeline(*, input_csv: Path | str = Path("data/simulated_sales.csv"), output_dir: Path | str = Path("output"), generate_data: bool = False, horizon: int = 14, test_days: int = 28, step: int = 14, alpha: float = 0.05, seed: int = 42) -> dict[str, Path]`
+         - Converts `input_csv = Path(input_csv)` and `output_dir = Path(output_dir)`.
+         - If `generate_data` is `True` or `not input_csv.exists()`: calls `generate_simulated_sales(input_csv, seed=seed)`.
+         - Loads `series_by_store = load_store_series(input_csv)`.
+         - Gets `forecasters = get_default_forecasters()`.
+         - For each store (in sorted store-name order):
+           - Computes future forecasts: `forecasts[store] = {name: fn(series, horizon) for name, fn in forecasters.items()}`.
+           - Computes rolling backtest: `backtests[store] = rolling_backtest(series, forecasters, test_days=test_days, horizon=horizon, step=step)`.
+           - Computes per-store DM test: `dm_results[store] = evaluate_backtest_dm(backtests[store], model_a=MODEL_SEASONAL_NAIVE, model_b=MODEL_REGRESSION, alpha=alpha)`.
+         - Pools paired backtest errors `(actual - predicted)` across all stores (in sorted store order) for `MODEL_SEASONAL_NAIVE` vs `MODEL_REGRESSION` and computes `overall_dm = diebold_mariano_test(pooled_a, pooled_b, store="ALL", model_a=MODEL_SEASONAL_NAIVE, model_b=MODEL_REGRESSION, alpha=alpha)`.
+         - Creates `output_dir` if needed and writes:
+           - `chart_path = generate_error_comparison_chart(backtests, output_dir / "error_comparison.svg")`
+           - `report_path = generate_markdown_report(backtests, dm_results, forecasts, chart_path.name, output_dir / "report.md", overall_dm=overall_dm)`
+           - `zip_path = package_delivery_zip([report_path, chart_path], output_dir / "delivery_bundle.zip")`
+         - Returns dict with exact keys and `Path` values:
+           `{"input_csv": input_csv, "chart_path": chart_path, "report_path": report_path, "zip_path": zip_path}`.
+      
+      CLI in `sales_forecast/__main__.py`:
+      - Defines `main(argv: list[str] | None = None) -> int` using `argparse.ArgumentParser` whose options match `run_pipeline` parameters 1-to-1:
+        - `--input-csv` (type=`Path`, default=`Path("data/simulated_sales.csv")`) -> `input_csv`
+        - `--output-dir` (type=`Path`, default=`Path("output")`) -> `output_dir`
+        - `--generate-data` (`action="store_true"`, default=`False`) -> `generate_data`
+        - `--horizon` (type=`int`, default=`14`) -> `horizon`
+        - `--test-days` (type=`int`, default=`28`) -> `test_days`
+        - `--step` (type=`int`, default=`14`) -> `step`
+        - `--alpha` (type=`float`, default=`0.05`) -> `alpha`
+        - `--seed` (type=`int`, default=`42`) -> `seed`
+      - Calls `run_pipeline(...)`, prints the generated file paths (`report_path`, `chart_path`, `zip_path`), and returns `0`.
+      - Guards execution with `if __name__ == "__main__": raise SystemExit(main())`.
+      
+      Tests in `tests/test_pipeline.py` (`unittest.TestCase`):
+      - End-to-end test calling `run_pipeline` against the committed `data/simulated_sales.csv` into a `tempfile.TemporaryDirectory`, verifying return dict keys, existence and valid content of `report.md` (contains all 10 store names `store_01`..`store_10`, table metrics, DM results, chart link), valid SVG XML in `error_comparison.svg`, and `delivery_bundle.zip` containing `report.md` and `error_comparison.svg`.
+      - End-to-end test calling `run_pipeline` with a non-existent `input_csv` inside a temp dir and `generate_data=True`, confirming the CSV is created and the full output bundle is produced.
+      - Subprocess CLI test invoking `[sys.executable, "-m", "sales_forecast", "--output-dir", str(tmp_dir)]` and verifying exit code 0 and generated deliverables.
+      C-21 (planner): 运行 `python3 -m unittest discover -s tests` 全部测试通过且退出码为 0。
+      C-22 (planner): 执行 `python3 -m sales_forecast --output-dir <临时目录>` 返回退出码 0，并在该目录生成 `report.md`、`error_comparison.svg` 和 `delivery_bundle.zip`。
+      C-23 (planner): 生成的 `delivery_bundle.zip` 内包含 `report.md` 与 `error_comparison.svg`，且 `report.md` 同时包含全部 10 家门店的回测指标、Diebold-Mariano 检验结果及误差对比图引用。
+      C-24 (planner): 执行 `python3 -m sales_forecast --input-csv <不存在的路径> --generate-data --output-dir <临时目录>` 会自动生成模拟数据文件并完成全流程交付包输出。
+  approve with: freehands approve R-1 [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]
+  or send back: freehands replan R-1 --note WHY
+
+=== status ===
+R-1 `awaiting_approval`: 我有一份每天的销量数据，列是 date、store、units，大约 10 家门店、两年。仓库里现在还没有数据，先生成一份模拟数据（有周季节性和趋势）用来跑通。帮我做一个小项目：读数据，按门店整理成日度时间序列；用两种方法预测未来 14 天
+  T-1 `todo` round 0/4: 项目骨架与共享数据结构
+  T-2 `todo` round 0/4: 模拟数据生成与日度时间序列整理
+  T-3 `todo` round 0/4: 季节性朴素法与趋势星期回归模型
+  T-4 `todo` round 0/4: 滚动回测、误差指标与 Diebold-Mariano 检验
+  T-5 `todo` round 0/4: 误差对比图、Markdown 报告与 zip 交付包
+  T-6 `todo` round 0/4: 端到端流程串联与命令行入口
+  sessions: 1 | tokens in 177,407 (112,591 cached) / out 33,720 | questions to a person: 0
+refused actions: 0
+exit 3

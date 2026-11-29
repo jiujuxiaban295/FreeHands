@@ -1,0 +1,1488 @@
+"""The ontology store: typed objects, the links between them, and actions guarded by rules.
+
+Objects    requirement, note (a person's words on a requirement), task, check, change, defect,
+           decision (a question for a person). Two more tables are not domain objects:
+           `sessions` (one row per harness session, keyed by its token) and `events` (every
+           attempted action, allowed or refused).
+
+One door   every write goes through `act()` (the scheduler and the person, who are trusted to say
+           who they are) or `act_session()` (an agent, whose identity comes only from the token
+           the scheduler issued it). Both check the role and the objects' states inside one
+           SQLite transaction, then record the attempt in `events` whether or not it was allowed.
+
+Agents never message each other. An agent reads its objects, writes objects, and the scheduler
+decides what runs next from the stored state alone, so any process may die at any moment and
+a new one carries on.
+
+Task lifecycle:
+    todo -> in_progress -> in_review -> accepted -> merged
+                 ^             |
+                 +-- rework <--+      any state -> escalated: a decision waits for a person.
+    todo -> void (the plan was sent back)       escalated -> aborted, or back to where it was.
+
+A plan (v0.2, design 5.8) is several tasks of kind `dev`, with dependencies, and later one of kind
+`integration` the system creates. A dev task goes todo -> in_progress -> developed -> merged (into
+the requirement branch), or, marked review_first, through review first like a v0.1 task. The
+integration task starts in_review on the requirement branch and ends merged into main. A task
+made with v0.1's create_task has no kind and keeps v0.1's flow.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import posixpath
+import re
+import secrets
+import sqlite3
+import time
+import types
+import typing
+from dataclasses import dataclass
+
+from . import limits
+
+MAX_FAILED_FIXES = 2  # times one defect may fail verification before a person is asked
+ROUND_LIMIT = 4  # rework rounds a task gets before the planner must rule on it
+EXTRA_ROUNDS = 2  # rounds a ruling (or a person) grants on top of the current one
+MAX_STALLS = 2  # sessions in a row that leave the state unchanged before a person is asked
+MIN_QUOTE = 4  # characters a planner's quote must have, so a quote cannot be trivially short
+PAUSE_FIRST_S = 15 * 60  # a usage limit that does not say when it comes back: pause this long, doubling
+PAUSE_MAX_S = 2 * 3600  # up to this
+MAX_CAPPED = 2  # pauses at PAUSE_MAX_S with no word on when it comes back, before a person is asked
+CONTINUE_OPTION = "我已经处理好了，继续"
+ROLE_WORDS = {"planner": "拆计划和写报告", "implementer": "写代码", "reviewer": "检查代码"}
+
+ABORT_OPTION = "终止这个需求"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS requirements (
+    id TEXT PRIMARY KEY, text TEXT NOT NULL, status TEXT NOT NULL, report TEXT, created REAL NOT NULL,
+    summary TEXT);
+CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL REFERENCES requirements(id), kind TEXT NOT NULL,
+    text TEXT NOT NULL, ts REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL REFERENCES requirements(id), title TEXT NOT NULL,
+    spec TEXT NOT NULL, files TEXT NOT NULL, status TEXT NOT NULL, round INTEGER NOT NULL DEFAULT 0,
+    round_limit INTEGER NOT NULL, ruling INTEGER NOT NULL DEFAULT 0, ruled INTEGER NOT NULL DEFAULT 0,
+    resume_status TEXT, pending_summary TEXT, pending_submission TEXT, summary TEXT, kind TEXT, name TEXT,
+    depends_on TEXT, review_first INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS checks (
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), text TEXT NOT NULL,
+    source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active');
+CREATE TABLE IF NOT EXISTS changes (
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), sha TEXT NOT NULL,
+    round INTEGER NOT NULL, summary TEXT NOT NULL, author TEXT NOT NULL, submission TEXT NOT NULL,
+    ignored TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS defects (
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+    change_id TEXT NOT NULL REFERENCES changes(id), check_id TEXT NOT NULL REFERENCES checks(id),
+    file TEXT NOT NULL, summary TEXT NOT NULL, status TEXT NOT NULL,
+    failed_fixes INTEGER NOT NULL DEFAULT 0, fix_note TEXT, verify_note TEXT,
+    disputed INTEGER NOT NULL DEFAULT 0, dispute_reason TEXT, ruling_note TEXT, ruling_quote TEXT,
+    closed_by TEXT);
+CREATE TABLE IF NOT EXISTS decisions (
+    id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL REFERENCES requirements(id),
+    task_id TEXT REFERENCES tasks(id), question TEXT NOT NULL, options TEXT NOT NULL,
+    effects TEXT NOT NULL, status TEXT NOT NULL, raised_by TEXT NOT NULL, raised_at REAL NOT NULL,
+    choice TEXT, note TEXT, new_check TEXT, answered_at REAL, detail TEXT, kind TEXT, harness TEXT);
+CREATE TABLE IF NOT EXISTS sessions (
+    n INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE, agent TEXT NOT NULL,
+    role TEXT NOT NULL, purpose TEXT NOT NULL, requirement_id TEXT NOT NULL, task_id TEXT,
+    valid INTEGER NOT NULL DEFAULT 1, pgid INTEGER, proc_start TEXT, started REAL NOT NULL,
+    ended REAL, state_before TEXT NOT NULL, state_after TEXT, progressed INTEGER,
+    ok INTEGER, harness_session TEXT, seconds REAL, tokens_in INTEGER, tokens_cached INTEGER,
+    tokens_out INTEGER, final_text TEXT, error TEXT, harness TEXT, limited TEXT, limited_until REAL, reaped INTEGER);
+CREATE TABLE IF NOT EXISTS quota_pauses (
+    harness TEXT PRIMARY KEY, until REAL, error TEXT NOT NULL, streak INTEGER NOT NULL, capped INTEGER NOT NULL,
+    decision_id TEXT REFERENCES decisions(id), since REAL NOT NULL, role TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS events (
+    n INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL,
+    action TEXT NOT NULL, ok INTEGER NOT NULL, session INTEGER, detail TEXT NOT NULL);
+"""
+
+# Which roles may take which action. `system` is the scheduler, `human` is the command line.
+ALLOWED = {
+    "submit_requirement": {"human"},
+    "approve_plan": {"human"},
+    "replan": {"human"},
+    "answer_decision": {"human"},
+    "get_requirement": {"planner", "system"},
+    "create_task": {"planner"},
+    "create_plan": {"planner"},
+    "create_integration": {"system"},
+    "get_task": {"planner", "implementer", "reviewer", "system"},
+    "start_work": {"system"},
+    "submit_change": {"implementer"},
+    "record_change": {"system"},
+    "mark_fixed": {"implementer"},
+    "dispute_defect": {"implementer"},
+    "report_defect": {"reviewer"},
+    "verify_fix": {"reviewer"},
+    "finish_review": {"reviewer"},
+    "rule_dispute": {"planner"},
+    "dismiss_defect": {"planner"},
+    "extend_rounds": {"planner"},
+    "write_report": {"planner"},
+    "escalate": {"planner", "implementer", "reviewer", "system"},
+    "merge": {"system"},
+    "begin_session": {"system"},
+    "revoke_sessions": {"system"},
+    "set_session_process": {"system"},
+    "end_session": {"system"},
+    "repair_pauses": {"system"},
+}
+READ_ONLY = {"get_requirement", "get_task"}
+# A handler may return facts for the event log alone under this key: the caller never sees them.
+LOG_ONLY = "_log_only"
+# Actions whose arguments are bound by the session, never chosen by the model.
+BOUND = ("requirement_id", "task_id")
+
+TERMINAL_TASK = {"merged", "aborted", "void"}
+TERMINAL_REQUIREMENT = {"delivered", "aborted"}
+
+
+class RuleError(Exception):
+    """An action the rules forbid. The message is written for whoever tried it."""
+
+
+@dataclass
+class Ctx:
+    actor: str
+    role: str
+    requirement_id: str | None = None
+    task_id: str | None = None
+    session: int | None = None
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def owns(files: list[str], path: str) -> bool:
+    """A task owns a file it names, or anything under a directory it names with a trailing slash.
+    The path is normalised first, so `tests/../secret.py` is `secret.py`, not something under `tests/`."""
+    path = posixpath.normpath(path.strip())
+    if path.startswith("/") or path == ".." or path.startswith("../"):
+        return False
+    return any(path == f or (f.endswith("/") and path.startswith(f)) for f in files)
+
+
+def same_place(a: str, b: str) -> bool:
+    """Do two owned paths name the same place on disk? Case-folded (a default macOS disk does not tell
+    Config.py from config.py), and a path is a directory of everything under it: `pkg` and `pkg/x.py`
+    cannot both exist (design 5.2, D10)."""
+    p, q = a.casefold().rstrip("/"), b.casefold().rstrip("/")
+    return p == q or p.startswith(q + "/") or q.startswith(p + "/")
+
+
+def cycle(deps: dict[str, list[str]]) -> list[str] | None:
+    """A dependency cycle as a list of names, or None."""
+    state: dict[str, int] = {}
+
+    def visit(node: str, path: list[str]) -> list[str] | None:
+        state[node] = 1
+        for nxt in deps.get(node, []):
+            if state.get(nxt) == 1:
+                return path[path.index(nxt):] + [nxt] if nxt in path else [node, nxt]
+            if state.get(nxt) is None:
+                found = visit(nxt, path + [nxt])
+                if found:
+                    return found
+        state[node] = 2
+        return None
+
+    for start in deps:
+        if state.get(start) is None:
+            found = visit(start, [start])
+            if found:
+                return found
+    return None
+
+
+def _matches(value, hint) -> bool:
+    origin = typing.get_origin(hint)
+    if hint is typing.Any:
+        return True
+    if origin in (typing.Union, types.UnionType):
+        return any(_matches(value, h) for h in typing.get_args(hint))
+    if hint is type(None):
+        return value is None
+    if origin is list:
+        (item,) = typing.get_args(hint) or (typing.Any,)
+        return isinstance(value, list) and all(_matches(v, item) for v in value)
+    if origin is dict:
+        key, val = typing.get_args(hint) or (typing.Any, typing.Any)
+        return isinstance(value, dict) and all(_matches(k, key) and _matches(v, val) for k, v in value.items())
+    if hint is bool:
+        return isinstance(value, bool)
+    if hint is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if hint is float:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if isinstance(hint, type):
+        return isinstance(value, hint)
+    return True
+
+
+def _describe(hint) -> str:
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if origin in (typing.Union, types.UnionType):
+        return " or ".join(_describe(h) for h in args if h is not type(None))
+    if origin is list:
+        return f"a list of {_describe(args[0]).removeprefix('a ').removeprefix('an ')}s" if args else "a list"
+    if origin is dict:
+        key, val = args or (str, str)
+        return f"an object mapping {_describe(key).removeprefix('a ')}s to {_describe(val).removeprefix('a ')}s"
+    if hint is dict:
+        return "an object"
+    return {bool: "true or false", int: "an integer", float: "a number", str: "a string"}.get(hint, str(hint))
+
+
+@functools.cache
+def _hints(handler) -> dict:
+    return {k: v for k, v in typing.get_type_hints(handler).items() if k != "return"}
+
+
+def _check_types(handler, args: dict) -> None:
+    """Arguments come from a model; a string where a list belongs would otherwise be iterated
+    character by character and slip past rules like "at least two checks"."""
+    hints = _hints(getattr(handler, "__func__", handler))  # the function, not the bound method: no Store kept alive
+    for name, value in args.items():
+        if name in hints and not _matches(value, hints[name]):
+            raise RuleError(f"`{name}` must be {_describe(hints[name])}, got {type(value).__name__}")
+
+
+class Store:
+    def __init__(self, path: str):
+        self.path = path
+        self.db = sqlite3.connect(path, timeout=30, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.executescript(SCHEMA)
+        self._upgrade()
+
+    UPGRADES = (("tasks", "summary", "TEXT"), ("decisions", "detail", "TEXT"),  # columns older stores lack
+                ("decisions", "kind", "TEXT"), ("decisions", "harness", "TEXT"),
+                ("sessions", "harness", "TEXT"), ("sessions", "limited", "TEXT"),
+                ("sessions", "limited_until", "REAL"), ("sessions", "reaped", "INTEGER"),
+                ("requirements", "summary", "TEXT"), ("tasks", "kind", "TEXT"),
+                ("tasks", "name", "TEXT"), ("tasks", "depends_on", "TEXT"),
+                ("tasks", "review_first", "INTEGER NOT NULL DEFAULT 0"))
+
+    def _missing_columns(self) -> list[tuple[str, str, str]]:
+        have: dict[str, set[str]] = {}
+        for table, _, _ in self.UPGRADES:
+            if table not in have:
+                have[table] = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
+        return [(t, c, k) for t, c, k in self.UPGRADES if c not in have[t]]
+
+    def _upgrade(self) -> None:
+        """Add the columns an older store lacks. The web page opens a store from several threads at
+        once (the scheduler and each request), so the check and the ALTER run under the write lock:
+        whoever comes second waits, looks again, and finds nothing left to add."""
+        if not self._missing_columns():  # the usual case: no write lock for a store that is up to date
+            return
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            for table, column, kind in self._missing_columns():
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def close(self) -> None:
+        self.db.close()
+
+    # --- the two entry points ----------------------------------------------------------------
+
+    def act(self, actor: str, role: str, action: str, /, **args) -> dict:
+        """Run `action` as a trusted caller (the scheduler or the person). Refusals raise RuleError."""
+        ctx = Ctx(actor, role, args.pop("requirement_id", None), args.pop("task_id", None))
+        return self._run(ctx, action, args)
+
+    def act_session(self, token: str, action: str, /, **args) -> dict:
+        """Run `action` for an agent. Who it is, and which requirement and task it works on, come
+        from the session the token names; the model cannot choose them."""
+        row = self._one("SELECT * FROM sessions WHERE token = ?", token)
+        if row is None:
+            self._log(Ctx("unknown", "unknown"), action, False, {"args": args, "refused": "unknown session token"})
+            raise RuleError("unknown session token")
+        ctx = Ctx(row["agent"], row["role"], row["requirement_id"], row["task_id"], row["n"])
+        if any(k in args for k in BOUND):
+            self._log(ctx, action, False, {"args": args, "refused": "bound argument passed"})
+            raise RuleError("the requirement and task are fixed by your session; do not pass them")
+        return self._run(ctx, action, args, token=token)
+
+    def _run(self, ctx: Ctx, action: str, args: dict, token: str | None = None) -> dict:
+        try:
+            if ctx.role not in ALLOWED.get(action, ()):
+                raise RuleError(f"role `{ctx.role}` may not {action}")
+            handler = getattr(self, f"_{action}")
+            _check_types(handler, args)
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                # Checked inside the write lock: a revocation committed a moment ago must stop this call.
+                if token is not None and not self._one("SELECT valid FROM sessions WHERE token = ?", token)["valid"]:
+                    raise RuleError("this session has ended and its token was revoked; a newer session owns this "
+                                    "work. Stop now.")
+                result = handler(ctx, **args)
+                stats = result.pop(LOG_ONLY, None) if isinstance(result, dict) else None
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+        except (TypeError, AttributeError, ValueError, KeyError) as bad:  # the caller's mistake, logged like a refusal
+            self._log(ctx, action, False, {"args": args, "refused": f"bad arguments: {bad}"})
+            raise RuleError(f"bad arguments for {action}: {bad}") from None
+        except RuleError as refusal:
+            self._log(ctx, action, False, {"args": args, "refused": str(refusal)})
+            raise
+        detail = {"args": args, "result": "…" if action in READ_ONLY else result}
+        if stats:
+            detail["stats"] = stats
+        self._log(ctx, action, True, detail)
+        return result
+
+    def _log(self, ctx: Ctx, action: str, ok: bool, detail: dict) -> None:
+        detail["requirement"], detail["task"] = self._where(ctx, detail)
+        self.db.execute("INSERT INTO events (ts, actor, role, action, ok, session, detail) VALUES (?,?,?,?,?,?,?)",
+                        (time.time(), ctx.actor, ctx.role, action, int(ok), ctx.session,
+                         json.dumps(detail, ensure_ascii=False, default=str)))
+
+    def _where(self, ctx: Ctx, detail: dict) -> tuple[str | None, str | None]:
+        """Which requirement and task an event belongs to, so the log can be read per requirement."""
+        rid, tid = ctx.requirement_id, ctx.task_id
+        result = detail.get("result") if isinstance(detail.get("result"), dict) else {}
+        args = detail.get("args") if isinstance(detail.get("args"), dict) else {}
+        tid = tid or result.get("task_id")
+        rid = rid or result.get("requirement_id")
+        if not rid and isinstance(args.get("decision_id"), str):
+            row = self._one("SELECT requirement_id, task_id FROM decisions WHERE id = ?", args["decision_id"])
+            if row:
+                rid, tid = row["requirement_id"], tid or row["task_id"]
+        if not rid and isinstance(tid, str):
+            row = self._one("SELECT requirement_id FROM tasks WHERE id = ?", tid)
+            rid = row["requirement_id"] if row else None
+        return rid, tid
+
+    # --- helpers -----------------------------------------------------------------------------
+
+    def _one(self, sql, *params):
+        return self.db.execute(sql, params).fetchone()
+
+    def _all(self, sql, *params) -> list[dict]:
+        return [dict(row) for row in self.db.execute(sql, params)]
+
+    def _next_id(self, prefix: str, table: str) -> str:
+        """The highest number in use plus one, not the row count plus one: with a row deleted (a
+        store rewound for a replay), a count would hand out an id that is still taken."""
+        row = self._one(f"SELECT MAX(CAST(SUBSTR(id, {len(prefix) + 2}) AS INTEGER)) AS n FROM {table} "
+                        "WHERE id LIKE ?", f"{prefix}-%")
+        return f"{prefix}-{(row['n'] or 0) + 1}"
+
+    def _requirement(self, requirement_id: str | None) -> sqlite3.Row:
+        row = self._one("SELECT * FROM requirements WHERE id = ?", requirement_id)
+        if row is None:
+            raise RuleError(f"no requirement {requirement_id}")
+        return row
+
+    def _task(self, task_id: str | None) -> sqlite3.Row:
+        if not task_id:
+            raise RuleError("this action needs a task, and none is bound to this session")
+        row = self._one("SELECT * FROM tasks WHERE id = ?", task_id)
+        if row is None:
+            raise RuleError(f"no task {task_id}")
+        return row
+
+    def _require(self, task: sqlite3.Row, *statuses: str) -> None:
+        if task["status"] not in statuses:
+            raise RuleError(f"task {task['id']} is `{task['status']}`; this needs it to be "
+                            f"{' or '.join(f'`{s}`' for s in statuses)}")
+
+    def _defects(self, task_id: str, *statuses: str) -> list[dict]:
+        marks = ",".join("?" * len(statuses))
+        return self._all(f"SELECT * FROM defects WHERE task_id = ? AND status IN ({marks}) ORDER BY "
+                         "CAST(SUBSTR(id, 3) AS INTEGER)", task_id, *statuses)
+
+    def _defect(self, task_id: str, defect_id: str) -> sqlite3.Row:
+        row = self._one("SELECT * FROM defects WHERE id = ? AND task_id = ?", defect_id, task_id)
+        if row is None:
+            raise RuleError(f"no defect {defect_id} on {task_id}")
+        return row
+
+    def _plan_tasks(self, requirement_id: str, kind: str = "dev") -> list[dict]:
+        return self._all("SELECT * FROM tasks WHERE requirement_id = ? AND status != 'void' AND kind = ? "
+                         "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", requirement_id, kind)
+
+    def _task_files(self, task) -> list[str]:
+        """What a task owns: its own files; for the integration task, those of every part of its plan."""
+        if task["kind"] == "integration":
+            return [f for t in self._plan_tasks(task["requirement_id"]) for f in json.loads(t["files"])]
+        return json.loads(task["files"])
+
+    def _task_check_ids(self, task) -> list[str]:
+        """The checks a task answers to: its own; for the integration task, every part's too (referred to,
+        not copied, so what a person changes on a part's check holds for the whole)."""
+        ids = [task["id"]]
+        if task["kind"] == "integration":
+            ids = [t["id"] for t in self._plan_tasks(task["requirement_id"])] + ids
+        return ids
+
+    def _checks_of(self, task) -> list[dict]:
+        ids = self._task_check_ids(task)
+        marks = ",".join("?" * len(ids))
+        return self._all(f"SELECT id, text, source FROM checks WHERE task_id IN ({marks}) AND status = 'active' "
+                         "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", *ids)
+
+    def _waiting_on(self, task) -> list[dict]:
+        """The tasks this dev task depends on that are not yet merged into the requirement branch."""
+        deps = json.loads(task["depends_on"] or "[]")
+        return [self._task(d) for d in deps if self._task(d)["status"] != "merged"]
+
+    def _active_tasks(self, requirement_id: str) -> list[dict]:
+        return self._all("SELECT * FROM tasks WHERE requirement_id = ? AND status != 'void' "
+                         "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", requirement_id)
+
+    def _open_decision(self, requirement_id: str) -> sqlite3.Row | None:
+        """The first open question on this requirement, on any of its tasks or on itself. An account question
+        (design 8.6) is not one: it only pauses the sessions that use that account, wherever they are."""
+        return self._one("SELECT * FROM decisions WHERE requirement_id = ? AND status = 'open' AND kind IS NULL "
+                         "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER) LIMIT 1", requirement_id)
+
+    def _open_on(self, requirement_id: str, task_id: str | None) -> sqlite3.Row | None:
+        """The open question on one task, or (task None) on the requirement itself. A question on a part of a
+        plan stops that part and what waits for it; one on the requirement stops all of it (design 6.3)."""
+        if task_id:
+            return self._one("SELECT * FROM decisions WHERE requirement_id = ? AND status = 'open' AND kind IS NULL "
+                             "AND task_id = ? LIMIT 1", requirement_id, task_id)
+        return self._one("SELECT * FROM decisions WHERE requirement_id = ? AND status = 'open' AND kind IS NULL "
+                         "AND task_id IS NULL LIMIT 1", requirement_id)
+
+    def _open_accounts(self, requirement_id: str | None = None) -> list[dict]:
+        return self._all("SELECT * FROM decisions WHERE status = 'open' AND kind = 'account' AND "
+                         "(? IS NULL OR requirement_id = ?) ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)",
+                         requirement_id, requirement_id)
+
+    def _req_of(self, ctx: Ctx) -> str:
+        if ctx.requirement_id:
+            return ctx.requirement_id
+        return self._task(ctx.task_id)["requirement_id"]
+
+    def _human_words(self, requirement_id: str) -> list[str]:
+        """Everything a person wrote about this requirement, verbatim: what a planner may quote."""
+        words = [self._requirement(requirement_id)["text"]]
+        words += [r["text"] for r in self._all("SELECT text FROM notes WHERE requirement_id = ?", requirement_id)]
+        words += [r["note"] for r in self._all("SELECT note FROM decisions WHERE requirement_id = ? AND "
+                                               "status = 'answered' AND note != ''", requirement_id)]
+        words += [r["text"] for r in self._all(
+            "SELECT c.text FROM checks c JOIN tasks t ON c.task_id = t.id WHERE t.requirement_id = ? "
+            "AND c.source = 'human' AND c.status = 'active'", requirement_id)]
+        return [_norm(w) for w in words if w]
+
+    def _check_quote(self, requirement_id: str, quote: str) -> str:
+        quote = _norm(quote)
+        if len(quote) < MIN_QUOTE:
+            raise RuleError(f"quote at least {MIN_QUOTE} characters, copied exactly from the requirement or "
+                            "from what a person wrote")
+        if not any(quote in words for words in self._human_words(requirement_id)):
+            raise RuleError("the quote is not copied exactly from the requirement or from anything a person "
+                            "wrote (notes, answers, checks of source `human`). Copy the words, do not paraphrase.")
+        return quote
+
+    def _clean_files(self, files: list[str]) -> list[str]:
+        """Normalised the same way owns() normalises what it is asked about, so a listed file always matches."""
+        cleaned = []
+        for raw in files:
+            f = (raw or "").strip()
+            if not f or f.startswith("/") or ".." in f.split("/"):
+                raise RuleError(f"`{raw}` is not a path inside the repository")
+            directory = f.endswith("/")
+            f = posixpath.normpath(f)
+            if f == ".":
+                raise RuleError(f"`{raw}` is not a path inside the repository: it names the whole repository; "
+                                "list the files or directories the task owns")
+            cleaned.append(f + "/" if directory else f)
+        if len(set(cleaned)) != len(cleaned):
+            raise RuleError("a file is listed twice")
+        return cleaned
+
+    # --- the person --------------------------------------------------------------------------
+
+    def _submit_requirement(self, ctx, text: str) -> dict:
+        if not text.strip():
+            raise RuleError("a requirement needs some text")
+        rid = self._next_id("R", "requirements")
+        self.db.execute("INSERT INTO requirements (id, text, status, created) VALUES (?,?, 'draft', ?)",
+                        (rid, text, time.time()))  # stored exactly as typed
+        return {"requirement_id": rid, "status": "draft"}
+
+    def _approve_plan(self, ctx, add: list[str] | None = None, drop: list[str] | None = None,
+                      edit: dict[str, str] | None = None, add_to: dict[str, list[str]] | None = None) -> dict:
+        """Accept the plan, optionally changing its checks first. Checks a person adds or rewrites
+        are stored as typed and carry source `human`."""
+        rid = ctx.requirement_id
+        req = self._requirement(rid)
+        if req["status"] != "awaiting_approval":
+            raise RuleError(f"requirement {rid} is `{req['status']}`; only a plan awaiting approval can be approved")
+        tasks = self._active_tasks(rid)
+        task_ids = {t["id"] for t in tasks}
+
+        def own_check(check_id):
+            row = self._one("SELECT * FROM checks WHERE id = ? AND status = 'active'", check_id)
+            if row is None or row["task_id"] not in task_ids:
+                raise RuleError(f"{check_id} is not an active check of this plan")
+            return row
+
+        for check_id in drop or []:
+            own_check(check_id)
+            self.db.execute("UPDATE checks SET status = 'dropped' WHERE id = ?", (check_id,))
+        for check_id, text in (edit or {}).items():
+            own_check(check_id)
+            if not text.strip():
+                raise RuleError("an edited check needs text; drop it instead")
+            self.db.execute("UPDATE checks SET text = ?, source = 'human' WHERE id = ?", (text, check_id))
+        added = []
+        # A person who approves from the summary does not see the parts (2026-11-29). A line they add to a plan
+        # of parts goes to the last part nothing else waits for: it is built after the others, and the review
+        # of the whole answers to every part's checks, so the line is checked across all the files.
+        needed = {d for t in tasks for d in json.loads(t["depends_on"] or "[]")}
+        last = next((t["id"] for t in reversed(tasks) if t["id"] not in needed), tasks[-1]["id"] if tasks else None)
+        for text in add or []:
+            if not text.strip():
+                raise RuleError("an added check needs text")
+            target = ctx.task_id or last
+            if target not in task_ids:
+                raise RuleError(f"{target} is not a part of this plan")
+            cid = self._next_id("C", "checks")
+            self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'human')", (cid, target, text))
+            added.append(cid)
+        for target, texts in (add_to or {}).items():  # a plan of parts: new checks, each for the part it names
+            if target not in task_ids:
+                raise RuleError(f"{target} is not a part of this plan")
+            for text in texts:
+                if not text.strip():
+                    raise RuleError("an added check needs text")
+                cid = self._next_id("C", "checks")
+                self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'human')",
+                                (cid, target, text))
+                added.append(cid)
+        for t in tasks:
+            n = self._one("SELECT COUNT(*) AS n FROM checks WHERE task_id = ? AND status = 'active'", t["id"])["n"]
+            if n < 2:
+                raise RuleError(f"task {t['id']} would be left with {n} acceptance check(s); it needs at least two")
+        self.db.execute("UPDATE requirements SET status = 'approved' WHERE id = ?", (rid,))
+        return {"requirement_id": rid, "status": "approved", "added": added}
+
+    def _replan(self, ctx, note: str) -> dict:
+        """Send the plan back. The person's reason is kept verbatim; the old tasks are voided, not deleted."""
+        rid = ctx.requirement_id
+        req = self._requirement(rid)
+        if req["status"] != "awaiting_approval":
+            raise RuleError(f"requirement {rid} is `{req['status']}`; only a plan awaiting approval can be sent back")
+        if not note.strip():
+            raise RuleError("say why the plan should be redone; the planner reads exactly what you write")
+        nid = self._next_id("N", "notes")
+        self.db.execute("INSERT INTO notes (id, requirement_id, kind, text, ts) VALUES (?,?, 'replan', ?, ?)",
+                        (nid, rid, note, time.time()))
+        voided = [t["id"] for t in self._active_tasks(rid)]
+        self.db.execute("UPDATE tasks SET status = 'void' WHERE requirement_id = ? AND status != 'void'", (rid,))
+        self.db.execute("UPDATE requirements SET status = 'draft' WHERE id = ?", (rid,))
+        return {"requirement_id": rid, "status": "draft", "note_id": nid, "voided": voided}
+
+    def _answer_decision(self, ctx, decision_id: str, choice: int, note: str = "", new_check: str = "") -> dict:
+        """Record a person's answer exactly as given, apply its effect, and put the work back in play."""
+        d = self._one("SELECT * FROM decisions WHERE id = ?", decision_id)
+        if d is None:
+            raise RuleError(f"no decision {decision_id}")
+        if d["status"] != "open":
+            raise RuleError(f"{decision_id} was already answered")
+        options, effects = json.loads(d["options"]), json.loads(d["effects"])
+        if not isinstance(choice, int) or not 0 <= choice < len(options):
+            raise RuleError(f"choice must be 0..{len(options) - 1}")
+        effect, _, target = effects[choice].partition(":")
+        rid = d["requirement_id"]
+        result = {"decision_id": decision_id, "choice": options[choice]}
+        added = None
+        if new_check.strip():
+            if not d["task_id"]:
+                raise RuleError("this question is about the requirement, not a task, so a check cannot be added here")
+            added = self._next_id("C", "checks")
+            self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'human')",
+                            (added, d["task_id"], new_check))
+        self.db.execute("UPDATE decisions SET status = 'answered', choice = ?, note = ?, new_check = ?, "
+                        "answered_at = ? WHERE id = ?", (options[choice], note, added, time.time(), decision_id))
+        if d["kind"] == "account":  # the pause goes with its question, whatever the answer (design 8.6)
+            self._clear_pause(decision_id)
+        if effect == "abort":
+            self._abort(rid)
+            result.update(requirement_status="aborted")
+        elif d["task_id"]:
+            task = self._task(d["task_id"])
+            status = task["resume_status"] or task["status"]
+            if effect == "retry":  # a fresh allowance of fix attempts for that defect
+                self.db.execute("UPDATE defects SET failed_fixes = 0 WHERE id = ?", (target,))
+                self.db.execute("UPDATE tasks SET round = round + 1 WHERE id = ?", (task["id"],))
+                status = "rework"
+            elif effect == "waive":
+                self.db.execute("UPDATE defects SET status = 'closed', closed_by = 'human', "
+                                "verify_note = 'waived by a person' WHERE id = ?", (target,))
+            elif effect == "extend":
+                self.db.execute("UPDATE tasks SET round_limit = round + ? WHERE id = ?", (EXTRA_ROUNDS, task["id"]))
+                status = "rework"
+            elif effect == "accept":
+                self.db.execute("UPDATE defects SET status = 'closed', closed_by = 'human', verify_note = "
+                                "'accepted as is by a person' WHERE task_id = ? AND status IN ('open', 'disputed')",
+                                (task["id"],))
+                status = "accepted"
+            elif effect != "resume":
+                raise RuleError(f"unknown effect {effects[choice]}")
+            self.db.execute("UPDATE tasks SET status = ?, resume_status = NULL WHERE id = ?", (status, task["id"]))
+            result.update(task_status=status)
+        elif effect != "resume":
+            raise RuleError(f"effect {effects[choice]} needs a task")
+        result["new_check"] = added
+        return result
+
+    def _abort(self, rid: str) -> None:
+        for d in self._open_accounts(rid):
+            self._clear_pause(d["id"])
+        # A scheduler running sessions on this requirement sees their tokens go and cancels them (design 7.6).
+        self.db.execute("UPDATE sessions SET valid = 0 WHERE requirement_id = ? AND valid = 1", (rid,))
+        self.db.execute("UPDATE tasks SET status = 'aborted', resume_status = NULL WHERE requirement_id = ? AND "
+                        "status NOT IN ('merged', 'void', 'aborted')", (rid,))
+        self.db.execute("UPDATE requirements SET status = 'aborted' WHERE id = ?", (rid,))
+        self.db.execute("UPDATE decisions SET status = 'answered', choice = 'closed: requirement aborted', "
+                        "answered_at = ? WHERE requirement_id = ? AND status = 'open'", (time.time(), rid))
+
+    # --- the planner -------------------------------------------------------------------------
+
+    def _get_requirement(self, ctx) -> dict:
+        rid = ctx.requirement_id or self._req_of(ctx)
+        req = dict(self._requirement(rid))
+        plans = []
+        for t in self._all("SELECT * FROM tasks WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", rid):
+            plans.append({
+                "task_id": t["id"], "status": t["status"], "title": t["title"], "spec": t["spec"],
+                "files": json.loads(t["files"]), "kind": t["kind"],
+                "depends_on": json.loads(t["depends_on"] or "[]"), "review_first": bool(t["review_first"]),
+                "checks": self._all("SELECT id, text, source, status FROM checks WHERE task_id = ? ORDER BY "
+                                    "CAST(SUBSTR(id, 3) AS INTEGER)", t["id"]),
+            })
+        return {
+            "requirement": {"id": rid, "text": req["text"], "status": req["status"], "report": req["report"],
+                            "plan_summary": req["summary"]},
+            "human_notes": self._all("SELECT id, kind, text FROM notes WHERE requirement_id = ? ORDER BY ts", rid),
+            "human_answers": self._answers(rid, None, every=True),
+            "open_question": (lambda d: d and {"decision_id": d["id"], "question": d["question"]})(
+                self._open_decision(rid)),
+            "plans": plans,
+        }
+
+    def _create_task(self, ctx, title: str, spec: str, files: list[str], checks: list[str], summary: str = "") -> dict:
+        rid = self._req_of(ctx)
+        req = self._requirement(rid)
+        if req["status"] != "draft":
+            raise RuleError(f"requirement {rid} is `{req['status']}`; tasks are created only while it is `draft`")
+        if self._open_decision(rid):
+            raise RuleError("a question to a person on this requirement is still open; wait for the answer")
+        if self._active_tasks(rid):
+            raise RuleError("this requirement already has its task; version 1 allows exactly one task per requirement")
+        if not title.strip() or not spec.strip():
+            raise RuleError("a task needs a title and a spec")
+        if not files:
+            raise RuleError("a task must name the files it owns, so ownership is never ambiguous")
+        files = self._clean_files(files)
+        checks = [c for c in checks if c and c.strip()]
+        if len(checks) < 2:
+            raise RuleError("a task needs at least two acceptance checks the reviewer can test one by one")
+        tid = self._next_id("T", "tasks")
+        self.db.execute("INSERT INTO tasks (id, requirement_id, title, spec, files, status, round_limit, summary) "
+                        "VALUES (?,?,?,?,?, 'todo', ?, ?)", (tid, rid, title.strip(), spec.strip(),
+                                                             json.dumps(files, ensure_ascii=False), ROUND_LIMIT,
+                                                             summary.strip() or None))
+        for text in checks:
+            self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'planner')",
+                            (self._next_id("C", "checks"), tid, text.strip()))
+        self.db.execute("UPDATE requirements SET status = 'awaiting_approval' WHERE id = ?", (rid,))
+        return {"task_id": tid, "checks": len(checks), "requirement_status": "awaiting_approval",
+                "note": "A person reviews the plan before any work starts."}
+
+    def _create_plan(self, ctx, summary: str, tasks: list[dict]) -> dict:
+        """The whole plan in one call (design 5.8, 5.6): every part, its dependencies, and the explanation
+        for the person. All or nothing: a refusal creates nothing and names everything to change."""
+        rid = self._req_of(ctx)
+        req = self._requirement(rid)
+        if req["status"] != "draft":
+            raise RuleError(f"requirement {rid} is `{req['status']}`; a plan is made only while it is `draft`")
+        if self._open_on(rid, None):
+            raise RuleError("a question to a person on this requirement is still open; wait for the answer")
+        if self._active_tasks(rid):
+            raise RuleError("this requirement already has its plan")
+        problems = []
+        if not summary.strip():
+            problems.append("write `summary`, the plan explained to the person, who approves it from that text")
+        if not tasks:
+            raise RuleError("a plan needs at least one part")
+        parts: dict[str, dict] = {}
+        for i, t in enumerate(tasks):
+            if not isinstance(t, dict):
+                raise RuleError(f"part {i + 1} must be an object")
+            name = str(t.get("name") or "").strip()
+            label = name or f"#{i + 1}"
+            if not name:
+                problems.append(f"part {label} needs a `name`")
+            elif name in parts:
+                problems.append(f"two parts are named {name}; names must be unique in the plan")
+            for key in ("title", "spec"):
+                if not isinstance(t.get(key), str) or not t[key].strip():
+                    problems.append(f"part {label} needs a `{key}`")
+            raw_files = t.get("files")
+            files: list[str] = []
+            if not isinstance(raw_files, list) or not raw_files or not all(isinstance(f, str) for f in raw_files):
+                problems.append(f"part {label} must list the files it owns in `files`")
+            else:
+                try:
+                    files = self._clean_files(raw_files)
+                except RuleError as bad:
+                    problems.append(f"part {label}: {bad}")
+            checks = t.get("checks")
+            if not isinstance(checks, list) or len([c for c in checks if isinstance(c, str) and c.strip()]) < 2:
+                problems.append(f"part {label} needs at least two acceptance checks the reviewer can test one by one")
+            deps = t.get("depends_on", [])
+            if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
+                problems.append(f"part {label}: `depends_on` must be a list of part names")
+                deps = []
+            if not isinstance(t.get("review_first", False), bool):
+                problems.append(f"part {label}: `review_first` must be true or false")
+            for i2, a in enumerate(files):  # the same place twice in one part's own list
+                for b in files[i2 + 1:]:
+                    if same_place(a, b):
+                        problems.append(f"part {label} lists {a} and {b}, which are the same place on disk")
+            parts[name or label] = {"t": t, "files": files, "deps": [d.strip() for d in deps]}
+        for name, p in parts.items():
+            for d in p["deps"]:
+                if d not in parts:
+                    problems.append(f"part {name} depends on {d}, which is not a part of this plan")
+                elif d == name:
+                    problems.append(f"part {name} depends on itself")
+        if not problems:
+            found = cycle({n: p["deps"] for n, p in parts.items()})
+            if found:
+                problems.append("the dependencies go round in a circle: " + " -> ".join(found))
+        names = list(parts)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                for fa in parts[a]["files"]:
+                    for fb in parts[b]["files"]:
+                        if same_place(fa, fb):
+                            problems.append(f"parts {a} and {b} both own {fa} / {fb}; give every file to exactly "
+                                            "one part")
+        if problems:
+            raise RuleError("the plan was not created; change these and call create_plan again: "
+                            + "; ".join(dict.fromkeys(problems)))
+        ids = {}
+        for name in names:
+            ids[name] = self._next_id("T", "tasks")
+            p = parts[name]
+            self.db.execute("INSERT INTO tasks (id, requirement_id, title, spec, files, status, round_limit, kind, "
+                            "name, depends_on, review_first) VALUES (?,?,?,?,?, 'todo', ?, 'dev', ?, '[]', ?)",
+                            (ids[name], rid, p["t"]["title"].strip(), p["t"]["spec"].strip(),
+                             json.dumps(p["files"], ensure_ascii=False), ROUND_LIMIT, name,
+                             int(bool(p["t"].get("review_first")))))
+            for text in [c for c in p["t"]["checks"] if isinstance(c, str) and c.strip()]:
+                self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'planner')",
+                                (self._next_id("C", "checks"), ids[name], text.strip()))
+        for name in names:
+            self.db.execute("UPDATE tasks SET depends_on = ? WHERE id = ?",
+                            (json.dumps([ids[d] for d in parts[name]["deps"]]), ids[name]))
+        self.db.execute("UPDATE requirements SET status = 'awaiting_approval', summary = ? WHERE id = ?",
+                        (summary.strip(), rid))
+        return {"parts": {n: ids[n] for n in names}, "requirement_status": "awaiting_approval",
+                "note": "A person reviews the plan before any work starts."}
+
+    def _create_integration(self, ctx, sha: str) -> dict:
+        """When every part is merged into the requirement branch: the one task that reviews the whole and
+        fixes what it finds (design 5.8). It starts in review, on the requirement branch's latest commit."""
+        rid = self._req_of(ctx)
+        req = self._requirement(rid)
+        if req["status"] != "approved":
+            raise RuleError(f"requirement {rid} is `{req['status']}`")
+        parts = self._plan_tasks(rid)
+        if not parts:
+            raise RuleError(f"requirement {rid} has no plan of parts")
+        if self._plan_tasks(rid, "integration"):
+            raise RuleError(f"requirement {rid} already has its integration task")
+        left = [t["id"] for t in parts if t["status"] != "merged"]
+        if left:
+            raise RuleError("these parts are not merged into the requirement branch yet: " + ", ".join(left))
+        if not sha.strip():
+            raise RuleError("the integration task needs the requirement branch's commit")
+        tid = self._next_id("T", "tasks")
+        files = [f for t in parts for f in json.loads(t["files"])]
+        self.db.execute("INSERT INTO tasks (id, requirement_id, title, spec, files, status, round_limit, kind, "
+                        "depends_on) VALUES (?,?,?,?,?, 'in_review', ?, 'integration', ?)",
+                        (tid, rid, "整体检查", "Integration of the whole plan: the parts were built separately and "
+                         "merged into one branch; make them work together. You may change any file of the plan.",
+                         json.dumps(files, ensure_ascii=False), ROUND_LIMIT, json.dumps([t["id"] for t in parts])))
+        cid = self._next_id("CH", "changes")
+        self.db.execute("INSERT INTO changes (id, task_id, sha, round, summary, author, submission, ignored) "
+                        "VALUES (?,?,?, 0, 'the merged parts', 'system', ?, '[]')", (cid, tid, sha.strip(), f"{tid}.0"))
+        return {"task_id": tid, "change_id": cid, "status": "in_review"}
+
+    def _rule_dispute(self, ctx, defect_id: str, verdict: str, reason: str, quote: str) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "rework")
+        defect = self._defect(task["id"], defect_id)
+        if defect["status"] != "disputed":
+            raise RuleError(f"{defect_id} is `{defect['status']}`; only a disputed defect can be ruled on")
+        if not reason.strip():
+            raise RuleError("give the reason for the ruling")
+        quote = self._check_quote(task["requirement_id"], quote)
+        if verdict == "uphold":
+            self.db.execute("UPDATE defects SET status = 'open', ruling_note = ?, ruling_quote = ? WHERE id = ?",
+                            (reason.strip(), quote, defect_id))
+            return {"defect_id": defect_id, "status": "open", "note": "The implementer must fix it."}
+        if verdict == "dismiss":
+            self.db.execute("UPDATE defects SET status = 'closed', closed_by = 'planner', ruling_note = ?, "
+                            "ruling_quote = ? WHERE id = ?", (reason.strip(), quote, defect_id))
+            return {"defect_id": defect_id, "status": "closed"}
+        raise RuleError("verdict must be `uphold` or `dismiss`")
+
+    def _dismiss_defect(self, ctx, defect_id: str, reason: str, quote: str) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "rework")
+        if not task["ruling"]:
+            raise RuleError("open defects can be dismissed only while the task waits for a ruling on its rounds")
+        defect = self._defect(task["id"], defect_id)
+        if defect["status"] == "disputed":
+            raise RuleError(f"{defect_id} is disputed; rule on it with rule_dispute")
+        if defect["status"] != "open":
+            raise RuleError(f"{defect_id} is `{defect['status']}`; only an open defect can be dismissed")
+        if not reason.strip():
+            raise RuleError("give the reason for dismissing it")
+        quote = self._check_quote(task["requirement_id"], quote)
+        self.db.execute("UPDATE defects SET status = 'closed', closed_by = 'planner', ruling_note = ?, "
+                        "ruling_quote = ? WHERE id = ?", (reason.strip(), quote, defect_id))
+        return {"defect_id": defect_id, "status": "closed"}
+
+    def _extend_rounds(self, ctx, reason: str) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "rework")
+        if not task["ruling"]:
+            raise RuleError("the task is not waiting for a ruling on its rounds")
+        if not reason.strip():
+            raise RuleError("give the reason for more rounds")
+        limit = task["round"] + EXTRA_ROUNDS
+        self.db.execute("UPDATE tasks SET ruling = 0, ruled = 1, round_limit = ? WHERE id = ?", (limit, task["id"]))
+        return {"round_limit": limit, "note": "If the task exceeds this limit too, a person decides."}
+
+    def _write_report(self, ctx, text: str) -> dict:
+        rid = self._req_of(ctx)
+        req = self._requirement(rid)
+        if req["status"] == "delivered":
+            raise RuleError(f"requirement {rid} is already delivered; its report is written")
+        if req["status"] != "approved":
+            raise RuleError(f"requirement {rid} is `{req['status']}`; a report is written once its work is merged")
+        unmerged = [t["id"] for t in self._active_tasks(rid) if t["status"] != "merged"]
+        if unmerged:
+            raise RuleError("these tasks are not merged yet: " + ", ".join(unmerged))
+        if self._plan_tasks(rid) and not any(t["status"] == "merged" for t in self._plan_tasks(rid, "integration")):
+            raise RuleError("the whole has not been reviewed and merged into main yet; the report comes after that")
+        if not text.strip():
+            raise RuleError("the report needs text")
+        self.db.execute("UPDATE requirements SET status = 'delivered', report = ? WHERE id = ?", (text.strip(), rid))
+        for d in self._open_accounts(rid):  # nobody can answer a question on a finished requirement
+            self._clear_pause(d["id"])
+            self.db.execute("UPDATE decisions SET status = 'answered', choice = 'closed: requirement delivered', "
+                            "answered_at = ? WHERE id = ?", (time.time(), d["id"]))
+        return {"requirement_id": rid, "status": "delivered"}
+
+    # --- everyone who works on a task ----------------------------------------------------------
+
+    def _answers(self, rid: str, task_id: str | None, every: bool = False) -> list[dict]:
+        """A person's answers, verbatim. A task sees those on itself and on its requirement."""
+        return self._all("SELECT id AS decision_id, task_id, question, choice, note FROM decisions WHERE "
+                         "requirement_id = ? AND status = 'answered' AND choice NOT LIKE 'closed:%' AND kind IS NULL AND "
+                         "(? OR task_id IS NULL OR task_id = ?) ORDER BY answered_at", rid, int(every), task_id)
+
+    def _get_task(self, ctx) -> dict:
+        task = dict(self._task(ctx.task_id))
+        req = self._requirement(task["requirement_id"])
+        latest = self._one("SELECT id, sha, round, summary, ignored FROM changes WHERE task_id = ? "
+                           "ORDER BY CAST(SUBSTR(id, 4) AS INTEGER) DESC LIMIT 1", task["id"])
+        latest = dict(latest) if latest else None
+        if latest:
+            latest["ignored_paths"] = json.loads(latest.pop("ignored"))
+        # Short and decisive first, the long spec last: a harness that cuts a long tool result down to its
+        # beginning and end (agy keeps a preview of both) still shows the person's words and every check.
+        view = {
+            "requirement": {"id": req["id"], "text": req["text"]},
+            "acceptance_checks": self._checks_of(task),
+            # The integration task may rewrite every part: it sees what the person answered on each of them.
+            "human_answers": self._answers(req["id"], task["id"], every=task["kind"] == "integration"),
+            "defects": self._all("SELECT id, check_id, file, summary, status, failed_fixes, fix_note, verify_note, "
+                                 "dispute_reason, ruling_note FROM defects WHERE task_id = ? AND status != 'closed' "
+                                 "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task["id"]),
+            "latest_change": latest,
+            "task": {"id": task["id"], "title": task["title"], "files": self._task_files(task),
+                     "status": task["status"], "round": task["round"], "round_limit": task["round_limit"],
+                     "waiting_for_ruling": bool(task["ruling"]), "spec": task["spec"]},
+        }
+        if task["kind"] == "dev":  # a part: what it builds on, read only, and who owns the rest (design 5.8)
+            view["depends_on_parts"] = [{"title": d["title"], "spec": d["spec"], "files": json.loads(d["files"])}
+                                        for d in (self._task(x) for x in json.loads(task["depends_on"] or "[]"))]
+            view["other_parts"] = [{"title": t["title"], "files": json.loads(t["files"])}
+                                   for t in self._plan_tasks(task["requirement_id"]) if t["id"] != task["id"]]
+        elif task["kind"] == "integration":
+            view["parts"] = [{"title": t["title"], "spec": t["spec"], "files": json.loads(t["files"])}
+                             for t in self._plan_tasks(task["requirement_id"])]
+        return view
+
+    def _start_work(self, ctx) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "todo")
+        req = self._requirement(task["requirement_id"])
+        if req["status"] != "approved":
+            raise RuleError(f"requirement {req['id']} is `{req['status']}`; work starts only after a person approves the plan")
+        if task["kind"] == "integration":
+            raise RuleError("the integration task is created in review; it is never started")
+        waiting = self._waiting_on(task)
+        if waiting:
+            raise RuleError(f"{task['id']} waits for the parts it depends on: " + ", ".join(t["id"] for t in waiting))
+        self.db.execute("UPDATE tasks SET status = 'in_progress' WHERE id = ?", (task["id"],))
+        return {"status": "in_progress"}
+
+    def _submit_change(self, ctx, summary: str) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "in_progress", "rework")
+        if task["ruling"]:
+            raise RuleError("the planner must rule on this task's rounds first; stop and let it")
+        still_open = self._defects(task["id"], "open")
+        if still_open:
+            can_dispute = any(not d["disputed"] for d in still_open)
+            raise RuleError("defects still open: " + ", ".join(d["id"] for d in still_open)
+                            + ". Fix each one and call mark_fixed for it"
+                            + (" (or dispute_defect, once per defect)" if can_dispute else "") + " before submitting.")
+        disputed = self._defects(task["id"], "disputed")
+        if disputed:
+            raise RuleError("defects under dispute: " + ", ".join(d["id"] for d in disputed)
+                            + ". The planner rules on them first; end your session now.")
+        if not summary.strip():
+            raise RuleError("say in one sentence what this change does")
+        submission = f"{task['id']}.{task['round']}.{secrets.token_hex(4)}"
+        self.db.execute("UPDATE tasks SET pending_summary = ?, pending_submission = ? WHERE id = ?",
+                        (summary.strip(), submission, task["id"]))
+        return {"submitted": True, "note": "The system will commit your files and send them to review."}
+
+    def _record_change(self, ctx, sha: str, author: str, ignored: list[str] | None = None) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "in_progress", "rework")
+        if not task["pending_submission"]:
+            raise RuleError(f"{author} has not called submit_change for {task['id']}")
+        if not sha.strip():
+            raise RuleError("a change needs a commit")
+        cid = self._next_id("CH", "changes")
+        self.db.execute("INSERT INTO changes (id, task_id, sha, round, summary, author, submission, ignored) "
+                        "VALUES (?,?,?,?,?,?,?,?)", (cid, task["id"], sha, task["round"], task["pending_summary"],
+                                                     author, task["pending_submission"],
+                                                     json.dumps(ignored or [], ensure_ascii=False)))
+        # A part with no review of its own is done once committed; it is reviewed with the whole (design 5.8).
+        status = "developed" if task["kind"] == "dev" and not task["review_first"] else "in_review"
+        self.db.execute("UPDATE tasks SET status = ?, pending_summary = NULL, pending_submission = NULL "
+                        "WHERE id = ?", (status, task["id"]))
+        return {"change_id": cid, "status": status}
+
+    def _mark_fixed(self, ctx, defect_id: str, note: str) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "rework")
+        defect = self._defect(task["id"], defect_id)
+        if defect["status"] != "open":
+            raise RuleError(f"{defect_id} is `{defect['status']}`, not `open`")
+        if not note.strip():
+            raise RuleError("say what you changed to fix it")
+        self.db.execute("UPDATE defects SET status = 'fixed', fix_note = ? WHERE id = ?", (note.strip(), defect_id))
+        return {"defect_id": defect_id, "status": "fixed", "note": "The reviewer will verify it."}
+
+    def _dispute_defect(self, ctx, defect_id: str, reason: str) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "rework")
+        defect = self._defect(task["id"], defect_id)
+        if defect["disputed"]:
+            raise RuleError(f"{defect_id} was disputed once already; each defect may be disputed only once")
+        if defect["status"] != "open":
+            raise RuleError(f"{defect_id} is `{defect['status']}`; only an open defect can be disputed")
+        if not reason.strip():
+            raise RuleError("say why the defect is wrong or out of scope")
+        self.db.execute("UPDATE defects SET status = 'disputed', disputed = 1, dispute_reason = ? WHERE id = ?",
+                        (reason.strip(), defect_id))
+        return {"defect_id": defect_id, "status": "disputed",
+                "note": "The planner rules on it. You cannot submit until it has; fix the other defects meanwhile."}
+
+    def _report_defect(self, ctx, check_id: str, file: str, summary: str) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "in_review")
+        if check_id not in {c["id"] for c in self._checks_of(task)}:
+            raise RuleError(f"{check_id} is not an acceptance check of {task['id']}. A defect must cite the "
+                            "check it violates; if no check covers the problem, call escalate instead.")
+        files = self._task_files(task)
+        if not owns(files, file):
+            raise RuleError(f"{file} is not one of this task's files: {files}. If the problem lies outside them, "
+                            "call escalate instead.")
+        if not summary.strip():
+            raise RuleError("say what is wrong and how to reproduce it")
+        change = self._one("SELECT id FROM changes WHERE task_id = ? ORDER BY CAST(SUBSTR(id, 4) AS INTEGER) DESC "
+                           "LIMIT 1", task["id"])
+        did = self._next_id("D", "defects")
+        self.db.execute("INSERT INTO defects (id, task_id, change_id, check_id, file, summary, status) "
+                        "VALUES (?,?,?,?,?,?, 'open')", (did, task["id"], change["id"], check_id, file, summary.strip()))
+        # Counted, not acted on (design 5.4): which kinds of extreme input the description relies on.
+        return {"defect_id": did, "status": "open", LOG_ONLY: {"extreme": limits.classes(summary)}}
+
+    def _verify_fix(self, ctx, defect_id: str, passed: bool, note: str) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "in_review")
+        defect = self._defect(task["id"], defect_id)
+        if defect["status"] != "fixed":
+            raise RuleError(f"{defect_id} is `{defect['status']}`; only a defect marked `fixed` can be verified")
+        if not isinstance(passed, bool):
+            raise RuleError("`passed` must be true or false")
+        if passed:
+            self.db.execute("UPDATE defects SET status = 'closed', closed_by = 'reviewer', verify_note = ? WHERE id = ?",
+                            (note.strip(), defect_id))
+            return {"defect_id": defect_id, "status": "closed"}
+        failed = defect["failed_fixes"] + 1
+        self.db.execute("UPDATE defects SET status = 'open', failed_fixes = ?, verify_note = ? WHERE id = ?",
+                        (failed, note.strip(), defect_id))
+        if failed >= MAX_FAILED_FIXES:
+            # Asked in plain words, about the requirement the person approved; the technical part is detail,
+            # which only the person sees (agents read answered questions, and must not read each other).
+            did = self._raise_decision(
+                task["requirement_id"], task["id"], "system",
+                f"有一处要求修了 {failed} 次，还是没通过检查：「{self._check_text(defect['check_id']).rstrip('。.')}」。要怎么办？",
+                ["再让它修一次", "这一处不管了，放行", ABORT_OPTION],
+                [f"retry:{defect_id}", f"waive:{defect_id}", "abort"],
+                detail=f"{defect_id}，{defect['file']}：{defect['summary']}\n最后一次检查的说明：{note.strip()}")
+            return {"defect_id": defect_id, "status": "open", "escalated": did,
+                    "note": "A person decides now; end your session."}
+        return {"defect_id": defect_id, "status": "open", "failed_fixes": failed}
+
+    def _finish_review(self, ctx, verdict: str) -> dict:
+        task = self._task(ctx.task_id)
+        self._require(task, "in_review")
+        unverified = self._defects(task["id"], "fixed")
+        if unverified:
+            raise RuleError("verify these fixes first with verify_fix: " + ", ".join(d["id"] for d in unverified))
+        blocking = self._defects(task["id"], "open", "disputed")
+        if verdict == "approve":
+            if blocking:
+                raise RuleError("cannot approve while defects are open or disputed: " + ", ".join(d["id"] for d in blocking))
+            self.db.execute("UPDATE tasks SET status = 'accepted' WHERE id = ?", (task["id"],))
+            return {"status": "accepted"}
+        if verdict != "request_changes":
+            raise RuleError("verdict must be `approve` or `request_changes`")
+        if not blocking:
+            raise RuleError("request_changes needs at least one open defect; report it with report_defect")
+        rnd = task["round"] + 1
+        self.db.execute("UPDATE tasks SET status = 'rework', round = ? WHERE id = ?", (rnd, task["id"]))
+        result = {"status": "rework", "open_defects": [d["id"] for d in blocking]}
+        if rnd > task["round_limit"]:
+            if task["ruled"]:  # the planner had its say once; now a person decides
+                unmet = list(dict.fromkeys(self._check_text(d["check_id"]) for d in blocking))
+                result["escalated"] = self._raise_decision(
+                    task["requirement_id"], task["id"], "system",
+                    f"已经来回修改了 {rnd} 轮，还是没通过检查，超过了上限（之前已经延长过一次）。还没满足的要求："
+                    + "；".join(f"「{t.rstrip('。.')}」" for t in unmet) + "。要怎么办？",
+                    ["再给两轮", "按现状交付，剩下的问题先不管", ABORT_OPTION], ["extend", "accept", "abort"],
+                    detail="\n".join(f"{d['id']}，{d['file']}：{d['summary']}" for d in blocking))
+                result.update(status="escalated", note="A person decides now; end your session.")
+            else:
+                self.db.execute("UPDATE tasks SET ruling = 1 WHERE id = ?", (task["id"],))
+                result["note"] = "The rework round limit is exceeded; the planner rules before the next round."
+        return result
+
+    def _escalate(self, ctx, question: str, options: list[str], detail: str = "") -> dict:
+        """Ask a person. Bound to a task, the task stops; otherwise the requirement waits."""
+        rid = self._req_of(ctx)
+        if self._requirement(rid)["status"] in TERMINAL_REQUIREMENT:
+            raise RuleError(f"requirement {rid} is finished")
+        if not question.strip():
+            raise RuleError("write the question")
+        if detail and ctx.role != "system":
+            raise RuleError("only the system attaches details to a question")
+        given = [o for o in options if o.strip()]
+        options = [o for o in given if _norm(o) != ABORT_OPTION]  # the system always adds that one itself
+        task_id = ctx.task_id
+        task = self._task(task_id) if task_id else None
+        ruling = bool(task and ctx.role == "planner" and task["ruling"] and task["status"] not in TERMINAL_TASK)
+        extra = ["再给两轮", "按现状交付，剩下的问题先不管"] if ruling else []
+        unused = []
+        if ruling:
+            # The choices of a round ruling are fixed and carry real effects. A planner's own options could
+            # only resume, and a near-copy such as "再给两轮。" would look like a choice it is not.
+            unused, options = options, []
+        # The system's questions, and a planner handing a round ruling over, may offer fewer ways on.
+        needed = 0 if ruling else 1 if ctx.role == "system" else 2
+        if len(options) < needed:
+            dropped = " The option to stop the requirement is always added by the system; do not offer it." \
+                if len(given) != len(options) else ""
+            raise RuleError(f"give the person at least {['no', 'one', 'two'][needed]} options to choose from.{dropped}")
+        effects = ["resume"] * len(options)
+        if task:
+            if task["status"] == "merged":
+                task_id = None  # the work is done; the question is about the requirement (e.g. its report)
+            elif task["status"] in TERMINAL_TASK:
+                raise RuleError(f"task {task_id} is `{task['status']}`")
+            elif ruling:
+                # Handing the ruling on rounds to a person ends it; the person gets the ruling's own choices.
+                self.db.execute("UPDATE tasks SET ruling = 0, ruled = 1 WHERE id = ?", (task_id,))
+                options += extra
+                effects += ["extend", "accept"]
+        # An agent's question voids its own submission (it must see the answer first). The system's
+        # questions about its own failures keep it, so "retry" can really retry the commit.
+        did = self._raise_decision(rid, task_id, ctx.actor, question, options, effects, detail,
+                                   void_submission=ctx.role != "system")
+        result = {"decision_id": did, "note": "A person decides now; end your session."}
+        if unused:
+            result["note"] += (" The choices for a round ruling are fixed (two more rounds, accept as is, stop); "
+                               "your options were not used.")
+        return result
+
+    def _check_text(self, check_id: str) -> str:
+        row = self._one("SELECT text FROM checks WHERE id = ?", check_id)
+        return row["text"] if row else check_id
+
+    def _raise_decision(self, rid: str, task_id: str | None, actor: str, question: str, options: list[str],
+                        effects: list[str] | None = None, detail: str = "", void_submission: bool = True) -> str:
+        """Stop for a person. A task keeps the status it had, so it can go on from there. One open question
+        per task, and one on the requirement itself: two parts of a plan may ask at the same time."""
+        planned = any(t["kind"] for t in self._active_tasks(rid))  # v0.1's single task: one question at a time
+        if self._open_on(rid, task_id) or (not planned and self._open_decision(rid)):
+            raise RuleError(f"requirement {rid} is already waiting for a person")
+        effects = list(effects or ["resume"] * len(options))
+        if "abort" not in effects:  # a person can always stop
+            options, effects = [*options, ABORT_OPTION], [*effects, "abort"]
+        did = self._next_id("Q", "decisions")
+        self.db.execute("INSERT INTO decisions (id, requirement_id, task_id, question, options, effects, status, "
+                        "raised_by, raised_at, detail) VALUES (?,?,?,?,?,?, 'open', ?, ?, ?)",
+                        (did, rid, task_id, question, json.dumps(options, ensure_ascii=False), json.dumps(effects),
+                         actor, time.time(), detail or None))
+        if task_id:
+            task = self._task(task_id)
+            self.db.execute("UPDATE tasks SET status = 'escalated', resume_status = ? WHERE id = ?",
+                            (task["status"], task_id))
+            if void_submission:
+                # A submission made before the question is void: the implementer must see the answer and
+                # submit again, rather than the system committing the old work straight to review.
+                self.db.execute("UPDATE tasks SET pending_summary = NULL, pending_submission = NULL WHERE id = ?",
+                                (task_id,))
+        return did
+
+    def _merge(self, ctx) -> dict:
+        task = self._task(ctx.task_id)
+        if task["status"] == "developed":
+            pass  # a part without a review of its own, merged into the requirement branch
+        elif task["status"] != "accepted":
+            raise RuleError(f"task {task['id']} is `{task['status']}`; only an accepted task can be merged")
+        self.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (task["id"],))
+        return {"status": "merged"}
+
+    # --- sessions ------------------------------------------------------------------------------
+
+    def fingerprint(self, rid: str, task_id: str | None = None) -> str:
+        """Everything whose change counts as progress: on one task (its row, its defects, the questions on
+        it, and the requirement's status), or, with no task, on the whole requirement. Per task so that
+        one task moving does not hide another going nowhere (design 7.6)."""
+        req = self._requirement(rid)
+        if task_id:
+            task = self._all("SELECT id, status, round, round_limit, ruling, pending_submission FROM tasks "
+                             "WHERE id = ?", task_id)
+            defects = self._all("SELECT id, status FROM defects WHERE task_id = ? ORDER BY id", task_id)
+            # A question on the requirement itself counts for every task: a session that asked it moved its work.
+            decisions = self._one("SELECT COUNT(*) AS n FROM decisions WHERE task_id = ? OR (requirement_id = ? "
+                                  "AND task_id IS NULL)", task_id, rid)["n"]
+            return json.dumps([req["status"], bool(req["report"]), task, defects, decisions])
+        tasks = self._all("SELECT id, status, round, round_limit, ruling, pending_submission FROM tasks "
+                          "WHERE requirement_id = ? ORDER BY id", rid)
+        defects = self._all("SELECT d.id, d.status FROM defects d JOIN tasks t ON d.task_id = t.id "
+                            "WHERE t.requirement_id = ? ORDER BY d.id", rid)
+        decisions = self._one("SELECT COUNT(*) AS n FROM decisions WHERE requirement_id = ?", rid)["n"]
+        return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions])
+
+    def _begin_session(self, ctx, agent: str, role: str, purpose: str, harness: str = "") -> dict:
+        """Issue a token for a new session and revoke the earlier ones on the same work: on the same task
+        for a session bound to one, else on the requirement's sessions bound to no task. Sessions on other
+        tasks, which may be running right now, keep theirs (design 7.5). Returns the processes of revoked
+        sessions so the scheduler can make sure they are gone."""
+        rid = self._req_of(ctx)
+        if self._requirement(rid)["status"] in TERMINAL_REQUIREMENT:
+            raise RuleError(f"requirement {rid} is finished; no session starts on it")
+        if ctx.task_id and self._task(ctx.task_id)["status"] in ("aborted", "void"):
+            raise RuleError(f"task {ctx.task_id} is `{self._task(ctx.task_id)['status']}`; no session starts on it")
+        scope = ("requirement_id = ? AND task_id = ?", (rid, ctx.task_id)) if ctx.task_id else \
+            ("requirement_id = ? AND task_id IS NULL", (rid,))
+        stale = self._all(f"SELECT n, pgid, proc_start, started FROM sessions WHERE {scope[0]} AND valid = 1", *scope[1])
+        self.db.execute(f"UPDATE sessions SET valid = 0 WHERE {scope[0]} AND valid = 1", scope[1])
+        token = secrets.token_hex(16)
+        self.db.execute("INSERT INTO sessions (token, agent, role, purpose, requirement_id, task_id, started, "
+                        "state_before, harness) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (token, agent, role, purpose, rid, ctx.task_id, time.time(),
+                         self.fingerprint(rid, ctx.task_id), harness or agent))
+        return {"token": token, "revoked": [s for s in stale if s["pgid"]]}
+
+    def _revoke_sessions(self, ctx) -> dict:
+        """Revoke every live token, on one requirement or (with none given) everywhere: a scheduler does
+        the latter when it starts, since the file lock says every earlier scheduler is dead. Returns the
+        processes of every session that never ended, whether or not its token was still valid: a person
+        who ends a requirement while no scheduler runs revokes its tokens, but its harness may live on."""
+        if ctx.requirement_id:
+            where, params = "requirement_id = ?", (ctx.requirement_id,)
+        else:
+            where, params = "1 = 1", ()
+        # Each once: a session that never ended stays unended (an interrupted streak, for stalls()), and
+        # weeks later its process group id may belong to something else of the person's.
+        stale = self._all(f"SELECT n, pgid, proc_start, started FROM sessions WHERE {where} AND "
+                          "(valid = 1 OR ended IS NULL) AND pgid IS NOT NULL AND reaped IS NULL", *params)
+        self.db.execute(f"UPDATE sessions SET valid = 0 WHERE {where} AND valid = 1", params)
+        self.db.executemany("UPDATE sessions SET reaped = 1 WHERE n = ? AND ended IS NULL", [(s["n"],) for s in stale])
+        return {"revoked": stale}
+
+    def _set_session_process(self, ctx, token: str, pgid: int, proc_start: str) -> dict:
+        self.db.execute("UPDATE sessions SET pgid = ?, proc_start = ? WHERE token = ?", (pgid, proc_start, token))
+        return {}
+
+    def _end_session(self, ctx, token: str, ok: bool, harness_session: str | None = None, seconds: float = 0,
+                     tokens_in: int = 0, tokens_cached: int = 0, tokens_out: int = 0, final_text: str = "",
+                     error: str = "", limited: str = "", resets_at: float | None = None, limit_text: str = "") -> dict:
+        """Close a session, record whether it moved anything, and ask a person after too many that did not.
+        A session that hit its account's usage limit pauses that harness instead (design 8.6)."""
+        s = self._one("SELECT * FROM sessions WHERE token = ?", token)
+        if s is None:
+            raise RuleError("unknown session token")
+        rid = s["requirement_id"]
+        after = self.fingerprint(rid, s["task_id"])
+        progressed = after != s["state_before"]
+        if s["purpose"] == "review" and s["task_id"] and self._task(s["task_id"])["status"] == "in_review":
+            # A review that never reached a verdict has not moved the task, however many defects it filed:
+            # otherwise a reviewer that only ever reports defects would never be stopped.
+            progressed = False
+        self.db.execute("UPDATE sessions SET valid = 0, ended = ?, state_after = ?, progressed = ?, ok = ?, "
+                        "harness_session = ?, seconds = ?, tokens_in = ?, tokens_cached = ?, tokens_out = ?, "
+                        "final_text = ?, error = ? WHERE token = ?",
+                        (time.time(), after, int(progressed), int(ok), harness_session, seconds, tokens_in,
+                         tokens_cached, tokens_out, final_text[-4000:], error[-2000:], token))
+        result = {"progressed": progressed}
+        if limited:
+            if limited not in ("timed", "balance"):
+                raise RuleError("limited must be `timed` or `balance`")
+            result["paused"] = self._pause(dict(s), limited, resets_at, limit_text or error)
+            self.db.execute("UPDATE sessions SET limited = ?, limited_until = ? WHERE token = ?",
+                            (limited, result["paused"]["until"], token))
+        else:
+            # The account works again: doubling starts over. A pause still running stays (it was set after
+            # this session's last call, perhaps), and so does one waiting for a person.
+            self.db.execute("DELETE FROM quota_pauses WHERE harness = ? AND until IS NOT NULL AND until <= ?",
+                            (s["harness"] or s["agent"], time.time()))
+        stalls = self.stalls(rid, s["task_id"])
+        result["stalls"] = stalls
+        if not limited and stalls >= MAX_STALLS and not self._open_on(rid, s["task_id"]) and \
+                not self._open_on(rid, None) and \
+                self._requirement(rid)["status"] not in TERMINAL_REQUIREMENT:
+            # Counted per task, asked about that task: only it, and what waits on it, stops (design 6.3).
+            task = self._task(s["task_id"]) if s["task_id"] else None
+            task = task if task and task["status"] not in TERMINAL_TASK else None
+            # The question carries no agent's words: agents read answered questions, and one agent's prose
+            # must never reach another. The person sees the last output through the command line.
+            result["escalated"] = self._raise_decision(
+                rid, task["id"] if task else None, "system",
+                f"连续 {stalls} 次尝试都没有任何进展，可能卡住了。要再试一次吗？",
+                ["再试一次", ABORT_OPTION], ["resume", "abort"],
+                detail=f"最后一次：{s['agent']} / {s['purpose']}，会话 #{s['n']}")
+        return result
+
+    def stalls(self, rid: str, task_id: str | None | type = ...) -> int:
+        """Sessions in a row, most recent first, that ended without moving their work, counted only since
+        the last time a person answered a question on the requirement. With `task_id`, only the sessions
+        on that task (None: those bound to no task), whose fingerprints are of that task alone; without
+        it, every session on the requirement. A session cut short by its account's usage limit, with
+        nothing moved, is passed over: it neither counts nor ends the run."""
+        since = self._one("SELECT MAX(answered_at) AS t FROM decisions WHERE requirement_id = ?", rid)["t"] or 0
+        count, newer_before = 0, None
+        scope, params = "", ()
+        if task_id is not ...:
+            scope, params = (" AND task_id = ?", (task_id,)) if task_id else (" AND task_id IS NULL", ())
+        for s in self._all("SELECT ended, progressed, state_before, state_after, limited FROM sessions WHERE "
+                           f"requirement_id = ? AND started > ?{scope} ORDER BY n DESC", rid, since, *params):
+            if s["ended"] is None or s["progressed"]:
+                break  # an interrupted session or one that moved things ends the streak
+            if newer_before is not None and s["state_after"] != newer_before:
+                break  # something moved between this session and the next one (e.g. a recovered commit)
+            newer_before = s["state_before"]
+            if not s["limited"]:
+                count += 1
+        return count
+
+    # --- the account's usage limit (design 8.6) ------------------------------------------------
+
+    def _pause(self, s: dict, kind: str, resets_at: float | None, text: str) -> dict:
+        """Pause the harness a session ran on. Sessions that hit the limit together (all started before
+        the pause) are one hit; only a session started after it, hitting again, doubles the wait."""
+        harness, now = s["harness"] or s["agent"], time.time()
+        row = self._one("SELECT * FROM quota_pauses WHERE harness = ?", harness)
+        if row and row["until"] is None:
+            return {"harness": harness, "until": None, "decision_id": row["decision_id"]}  # a person already handles it
+        if row and row["since"] >= s["started"] and kind == "timed":  # the same wave
+            until = max(row["until"], resets_at or 0)
+            self.db.execute("UPDATE quota_pauses SET until = ? WHERE harness = ?", (until, harness))
+            return {"harness": harness, "until": until, "decision_id": None}
+        streak = (row["streak"] if row else 0) + 1
+        capped = row["capped"] if row else 0
+        if kind == "timed" and not resets_at and capped >= MAX_CAPPED:
+            kind = "balance"  # waited the longest pause twice with no word on when: it will not come back by itself
+        if kind == "timed":
+            if resets_at:
+                until = max(resets_at, now + 60)
+            else:
+                wait = min(PAUSE_FIRST_S * 2 ** (streak - 1), PAUSE_MAX_S)
+                until, capped = now + wait, capped + (wait >= PAUSE_MAX_S)
+            decision = None
+        else:
+            until = None
+            decision = self._raise_account(s["requirement_id"], harness, s["role"], text)
+        self.db.execute("INSERT INTO quota_pauses (harness, until, error, streak, capped, decision_id, since, role) "
+                        "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(harness) DO UPDATE SET until = excluded.until, "
+                        "error = excluded.error, streak = excluded.streak, capped = excluded.capped, "
+                        "decision_id = excluded.decision_id, since = excluded.since, role = excluded.role",
+                        (harness, until, text[:2000], streak, capped, decision, now, s["role"]))
+        return {"harness": harness, "until": until, "decision_id": decision}
+
+    def _affected(self, prefer: str | None) -> str | None:
+        """The requirement an account question hangs on: `prefer` while it is open, else the oldest open one."""
+        if prefer and self._requirement(prefer)["status"] not in TERMINAL_REQUIREMENT:
+            return prefer
+        row = self._one("SELECT id FROM requirements WHERE status NOT IN ('delivered', 'aborted') "
+                        "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER) LIMIT 1")
+        return row["id"] if row else None
+
+    def _raise_account(self, prefer: str | None, harness: str, role: str, text: str) -> str | None:
+        """One question per harness, in plain words; which harness and its own words are detail."""
+        rid = self._affected(prefer)
+        if rid is None:
+            return None  # nobody to ask now; repair_pauses asks once a requirement needs it
+        did = self._next_id("Q", "decisions")
+        doing = ROLE_WORDS.get(role, "工作")
+        self.db.execute("INSERT INTO decisions (id, requirement_id, task_id, question, options, effects, status, "
+                        "raised_by, raised_at, detail, kind, harness) VALUES (?,?, NULL, ?,?,?, 'open', 'system', ?,?, "
+                        "'account', ?)",
+                        (did, rid, f"{doing}用的账号额度用完了，或者余额不足，不会自己恢复，需要你去处理（比如充值或调整套餐）。"
+                                   "处理好之后选第一项继续；在这之前，用这个账号的工作都先停着，其他工作照常。",
+                         json.dumps([CONTINUE_OPTION, ABORT_OPTION], ensure_ascii=False), json.dumps(["resume", "abort"]),
+                         time.time(), f"{harness}: {text}"[:2000], harness))
+        return did
+
+    def _clear_pause(self, decision_id: str) -> None:
+        self.db.execute("DELETE FROM quota_pauses WHERE decision_id = ?", (decision_id,))
+
+    def _repair_pauses(self, ctx) -> dict:
+        """A pause waiting for a person always has its open question: if it has none (its requirement
+        finished before a question could be asked, say), ask now on the next requirement it affects."""
+        asked = []
+        for p in self._all("SELECT * FROM quota_pauses WHERE until IS NULL"):
+            d = p["decision_id"] and self._one("SELECT status FROM decisions WHERE id = ?", p["decision_id"])
+            if d and d["status"] == "open":
+                continue
+            did = self._raise_account(None, p["harness"], p["role"], p["error"])
+            self.db.execute("UPDATE quota_pauses SET decision_id = ? WHERE harness = ?", (did, p["harness"]))
+            if did:
+                asked.append(did)
+        return {"asked": asked}
+
+    def pause(self, harness: str) -> dict | None:
+        """The pause a harness is under now: until a time, or (until None) until a person answers."""
+        row = self._one("SELECT * FROM quota_pauses WHERE harness = ? AND (until IS NULL OR until > ?)",
+                        harness, time.time())
+        return dict(row) if row else None
+
+    def pauses(self) -> list[dict]:
+        return self._all("SELECT * FROM quota_pauses WHERE until IS NULL OR until > ? ORDER BY harness", time.time())
+
+    def next_resume(self) -> float | None:
+        """The earliest time a timed pause ends, if one is running."""
+        return self._one("SELECT MIN(until) AS t FROM quota_pauses WHERE until > ?", time.time())["t"]
+
+    def open_account_decisions(self, rid: str | None = None) -> list[dict]:
+        out = []
+        for d in self._open_accounts(rid):
+            d["options"] = json.loads(d["options"])
+            out.append(d)
+        return out
+
+    # --- read-only views for the scheduler and the command line --------------------------------
+
+    def config(self, key: str, default: str | None = None) -> str | None:
+        row = self._one("SELECT value FROM config WHERE key = ?", key)
+        return row["value"] if row else default
+
+    def set_config(self, key: str, value: str) -> None:
+        self.db.execute("INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = "
+                        "excluded.value", (key, value))
+
+    def requirement(self, rid: str) -> dict:
+        return dict(self._requirement(rid))
+
+    def requirements(self) -> list[dict]:
+        return self._all("SELECT * FROM requirements ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)")
+
+    def task(self, task_id: str) -> dict:
+        return dict(self._task(task_id))
+
+    def current_task(self, rid: str) -> dict | None:
+        tasks = self._active_tasks(rid)
+        return tasks[-1] if tasks else None
+
+    def checks(self, task_id: str, active_only: bool = True) -> list[dict]:
+        extra = " AND status = 'active'" if active_only else ""
+        return self._all(f"SELECT * FROM checks WHERE task_id = ?{extra} ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)",
+                         task_id)
+
+    def defects(self, task_id: str | None = None) -> list[dict]:
+        if task_id:
+            return self._all("SELECT * FROM defects WHERE task_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task_id)
+        return self._all("SELECT * FROM defects ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)")
+
+    def has_disputes(self, task_id: str) -> bool:
+        return bool(self._defects(task_id, "disputed"))
+
+    def latest_change(self, task_id: str) -> dict | None:
+        row = self._one("SELECT * FROM changes WHERE task_id = ? ORDER BY CAST(SUBSTR(id, 4) AS INTEGER) DESC LIMIT 1",
+                        task_id)
+        return dict(row) if row else None
+
+    def open_decision(self, rid: str) -> dict | None:
+        row = self._open_decision(rid)
+        if not row:
+            return None
+        d = dict(row)
+        d["options"] = json.loads(d["options"])
+        return d
+
+    def decisions(self, rid: str | None = None) -> list[dict]:
+        if rid:
+            return self._all("SELECT * FROM decisions WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)",
+                             rid)
+        return self._all("SELECT * FROM decisions ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)")
+
+    def notes(self, rid: str) -> list[dict]:
+        return self._all("SELECT * FROM notes WHERE requirement_id = ? ORDER BY ts", rid)
+
+    def sessions(self, rid: str | None = None) -> list[dict]:
+        if rid:
+            return self._all("SELECT * FROM sessions WHERE requirement_id = ? ORDER BY n", rid)
+        return self._all("SELECT * FROM sessions ORDER BY n")
+
+    def events(self) -> list[dict]:
+        return self._all("SELECT * FROM events ORDER BY n")

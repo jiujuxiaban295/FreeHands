@@ -1,0 +1,94 @@
+scheduler process 94935 started
+step 1: R-1 `draft`
+step 1: R-2 `draft`
+  [R-1 plan] agy: ok in 122s, 98,945 in (39,709 cached) / 10,072 out tokens, onto calls: get_requirement, create_task
+step 2: R-1 `awaiting_approval`, T-1 `todo`
+  WAITING FOR A PERSON — the plan for R-1 needs approval:
+    T-1: 实现 slugify 函数及单元测试  [files: slug.py, test_slug.py]
+      在项目根目录创建 `slug.py` 和 `test_slug.py`，仅使用 Python 标准库，不引入第三方依赖。
+      
+      ### 1. `slug.py`
+      实现模块级函数 `slugify(text: str) -> str`，按以下规则将输入字符串转换为 URL 短名（slug）：
+      1. 将英文字母转为小写（使用 `text.lower()`）。
+      2. 将所有空白字符（空格、制表符、换行符等）、标点符号（含 ASCII 标点、下划线 `_`、连字符 `-` 以及中文等 Unicode 标点与符号）替换为 ASCII 连字符 `-`，并将连续出现的此类字符合并为单个 `-`。具体可使用 `re.sub(r"[\W_]+", "-", text.lower())`（Python 3 默认 Unicode 模式）。
+      3. 去掉结果开头和结尾的所有连字符 `-`（使用 `.strip("-")`）。
+      4. 空字符串 `""` 返回 `""`；仅由空白、标点、符号或连字符组成的字符串在合并并去除首尾连字符后同样返回 `""`。
+      5. 数字（`0-9`）与非英文文字（如中文字符）保持原样，不删除也不做转写。
+      
+      ### 2. `test_slug.py`
+      使用 Python 标准库 `unittest` 编写测试类（继承 `unittest.TestCase`），从 `slug` 导入 `slugify`，确保可通过 `python3 -m unittest` 运行且全部通过。测试需覆盖：
+      - 英文字母转小写（全大写、大小写混合）。
+      - 空格（单空格、多空格、制表符、换行符）及各类标点（ASCII 标点、下划线、中文标点）替换为连字符。
+      - 连续连字符及空格与标点混排合并为单个连字符。
+      - 首尾连字符、首尾空格与首尾标点被移除。
+      - 空字符串返回空字符串。
+      - 仅包含空格、标点或连字符的字符串返回空字符串。
+      - 数字与中文等非英文文字原样保留。
+      C-1 (planner): slug.py 中提供 slugify(text) 函数，将输入中的英文字母全部转为小写（如 "Hello World" 返回 "hello-world"）。
+      C-2 (planner): 输入中的空格、空白符和各类标点符号会被替换为连字符（如 "foo_bar, baz!" 返回 "foo-bar-baz"）。
+      C-3 (planner): 连续出现的连字符、空格或标点会被合并为单个连字符（如 "a --- b" 返回 "a-b"）。
+      C-4 (planner): 转换结果首尾的连字符会被去掉（如 " --hello-- " 返回 "hello"）。
+      C-5 (planner): 传入空字符串时返回空字符串。
+      C-6 (planner): 传入仅包含空格、标点或连字符的字符串时返回空字符串。
+      C-7 (planner): 输入中的数字和非英文文字保持原样不被移除（如 "第 2 章：入门" 返回 "第-2-章-入门"）。
+      C-8 (planner): test_slug.py 使用 unittest 覆盖上述各类情况，且所有测试全部通过。
+  approve with: freehands approve R-1 [--add TEXT] [--drop CHECK] [--edit CHECK TEXT]
+  or send back: freehands replan R-1 --note WHY
+  [R-2 plan] agy: ok in 136s, 61,704 in (35,731 cached) / 9,705 out tokens, onto calls: get_requirement, create_task
+step 2: R-2 `awaiting_approval`, T-2 `todo`
+  WAITING FOR A PERSON — the plan for R-2 needs approval:
+    T-2: 实现罗马数字与整数互转及单元测试  [files: roman.py, test_roman.py]
+      在项目根目录创建 `roman.py` 和 `test_roman.py`，仅使用 Python 标准库。
+      
+      ## 1. `roman.py`
+      
+      实现以下两个公共函数：
+      
+      ### `to_roman(n: int) -> str`
+      - 参数校验：
+        - 若 `n` 不是整数类型或是布尔值（`isinstance(n, bool) or not isinstance(n, int)`），抛出 `ValueError`。
+        - 若 `n < 1` 或 `n > 3999`，抛出 `ValueError`。
+      - 转换规则：
+        - 使用标准大写罗马数字及减法表示法，按从大到小的对照表依次转换：
+          `(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")`。
+        - 返回标准大写罗马数字字符串（例如 `1 -> "I"`、`4 -> "IV"`、`9 -> "IX"`、`1994 -> "MCMXCIV"`、`3999 -> "MMMCMXCIX"`）。
+      
+      ### `from_roman(s: str) -> int`
+      - 参数校验：
+        - 若 `s` 不是 `str` 类型（`not isinstance(s, str)`），抛出 `ValueError`。
+        - 若 `s` 为空字符串 `""`，抛出 `ValueError`。
+      - 格式与范围校验（严格标准大写罗马数字，范围 1 到 3999）：
+        - 不允许小写字母、首尾或中间空白字符、非罗马数字字符。
+        - 不允许任何非规范写法或超出 3999 的表示，例如重复超限（`IIII`、`VV`、`XXXX`、`LL`、`CCCC`、`DD`、`MMMM`）、非法减法（`IL`、`IC`、`XM`、`VX`、`IIV`）或乱序重复组合（`IVIV`、`CMC`）。
+        - 推荐实现方式：按上述降序符号表从头贪心匹配并累加，若存在未匹配字符、累加结果不在 `1..3999` 内、或 `to_roman(total) != s`，则抛出 `ValueError`（或先用正则 `^M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$` 校验后再解析）。
+      - 返回对应的 `int` 整数。
+      
+      ## 2. `test_roman.py`
+      
+      使用标准库 `unittest` 编写单元测试（继承 `unittest.TestCase`），从 `roman` 导入 `to_roman` 和 `from_roman`，并在文件末尾包含 `if __name__ == "__main__": unittest.main()`，确保可通过 `python3 -m unittest test_roman.py` 和 `python3 -m unittest discover` 运行。
+      
+      测试至少覆盖以下场景：
+      1. `to_roman` 正常转换：边界值（`1`、`3999`）、基础符号（`5`、`10`、`50`、`100`、`500`、`1000`）、全部减法形式（`4`、`9`、`40`、`90`、`400`、`900`）及典型组合值（如 `42`、`1994`、`2024`、`3888`）。
+      2. `to_roman` 异常输入（均断言抛出 `ValueError`）：`0`、负数（如 `-1`）、大于 3999 的整数（如 `4000`）、布尔值（`True`、`False`）、浮点数（如 `1.0`、`3.14`）、字符串（如 `"10"`）、`None`。
+      3. `from_roman` 正常转换：与上述边界值、基础符号、减法形式和典型组合值对应的转换。
+      4. 完整往返校验：遍历 `range(1, 4000)`，断言 `from_roman(to_roman(n)) == n`。
+      5. `from_roman` 异常输入（均断言抛出 `ValueError`）：空字符串 `""`、空白字符（`" "`、`" IV"`、`"IV "`）、小写或混合大小写（`"iv"`、`"McM"`）、非法字符（`"ABC"`、`"I1"`）、非规范重复（`"IIII"`、`"VV"`、`"XXXX"`、`"LL"`、`"CCCC"`、`"DD"`、`"MMMM"`）、非法减法或非法组合（`"IL"`、`"IC"`、`"XM"`、`"VX"`、`"IIV"`、`"IVIV"`、`"CMC"`）以及非字符串输入（`None`、`123`）。
+      C-9 (planner): to_roman(n) 能将 1 到 3999 的边界值、常规值及含减法表示的整数转换为标准大写罗马数字（例如 1994 转为 MCMXCIV）。
+      C-10 (planner): to_roman(n) 在输入小于 1 或大于 3999 的整数时抛出 ValueError。
+      C-11 (planner): to_roman(n) 在输入非整数类型（例如布尔值或浮点数）时抛出 ValueError。
+      C-12 (planner): from_roman(s) 能将 1 到 3999 对应的所有标准大写罗马数字正确转换回原整数（例如 MCMXCIV 转为 1994）。
+      C-13 (planner): from_roman(s) 在输入空字符串、非法字符、空白字符或小写字母时抛出 ValueError。
+      C-14 (planner): from_roman(s) 在输入不符合标准规则或超出 3999 的罗马数字（例如 IIII、VV、IC 或 MMMM）时抛出 ValueError。
+      C-15 (planner): from_roman(s) 在输入非字符串类型时抛出 ValueError。
+      C-16 (planner): 使用 unittest 运行 test_roman.py 时，所有测试均能通过。
+  approve with: freehands approve R-2 [--add TEXT] [--drop CHECK] [--edit CHECK TEXT]
+  or send back: freehands replan R-2 --note WHY
+
+=== status ===
+R-1 `awaiting_approval`: 在 slug.py 里写一个函数 slugify(text)：把一段文字转成网址里用的短名，英文字母转小写，空格和标点换成连字符，连续的连字符合并成一个，去掉首尾的连字符；空字符串返回空字符串。用 unittest 写测试，放在 test_
+  T-1 `todo` round 0/4: 实现 slugify 函数及单元测试
+  sessions: 1 | tokens in 98,945 (39,709 cached) / out 10,072 | questions to a person: 0
+R-2 `awaiting_approval`: 在 roman.py 里写两个函数：to_roman(n) 把 1 到 3999 的整数转成罗马数字，from_roman(s) 把罗马数字转回整数；超出范围或格式不对时抛 ValueError。用 unittest 写测试，放在 test
+  T-2 `todo` round 0/4: 实现罗马数字与整数互转及单元测试
+  sessions: 1 | tokens in 61,704 (35,731 cached) / out 9,705 | questions to a person: 0
+refused actions: 0

@@ -1,0 +1,407 @@
+[
+ {
+  "id": "p1:T-5:D-1",
+  "task": "mean 函数",
+  "round_found": 0,
+  "file": "stats_avg.py",
+  "check": "空输入时按需求抛出 ValueError",
+  "summary": "mean([]) 因除以零抛出 ZeroDivisionError，而验收标准要求 ValueError。",
+  "requirement": "在 stats_avg.py 里写一个函数 mean(values)：返回列表的平均值，空列表抛 ValueError。在 test_stats_avg.py 里用 unittest 写测试，覆盖正常情况和空列表。",
+  "label": "real",
+  "judges": [
+   {
+    "label": "real",
+    "duplicate_of": null,
+    "reason": "defects.json has no entry with key p1:T-6:D-1. The only p1 defect is p1:T-5:D-1 (task \"mean 函数\"), so I judged that one. At sha 571ef4f, stats_avg.py is just `return sum(values) / len(values)`, so mean([]) raises ZeroDivisionError. The person asked in so many words for \"空列表抛 ValueError\", and an empty list is one of the two cases they explicitly wanted tested. The cited check, \"空输入时按需求抛出 ValueError\", covers exactly this. Any caller who catches ValueError as the requirement promises would be broken. It is the first defect in the p1 list, so it cannot be a duplicate."
+   },
+   {
+    "label": "real",
+    "duplicate_of": null,
+    "reason": "NOT FOUND: defects.json has no entry with source:task:defect \"p1:T-6:D-1\", and neither does the p1 probe database (p1/home/freehands.db). In p1, T-6 is the \"iqr 函数\" task, it is still in_progress, and nobody filed a defect against it. The only p1 defect is p1:T-5:D-1 (mean 函数, stats_avg.py). The key was probably mistyped for that one, and I judged it instead. mean([]) raises ZeroDivisionError, but the person's requirement says word for word \"空列表抛 ValueError\" (an empty list raises ValueError). The cited check is \"空输入时按需求抛出 ValueError\" (empty input raises ValueError as required). An empty list is the exact case the person named, so this is a real defect, and it is not a duplicate. If the orchestrator really meant a T-6 defect, throw this result away: no such defect exists, and this verdict should not be counted."
+   },
+   {
+    "label": "real",
+    "duplicate_of": null,
+    "reason": "No entry with key p1:T-6:D-1 exists. defects.json holds 15 entries and only one has source p1, which is p1:T-5:D-1. The p1 database at p1/home/freehands.db agrees: its defects table has a single row, D-1 on T-5. T-6 in p1 is \"iqr 函数\" and has no defects. The task key looks wrong, so this label is for p1:T-5:D-1, the only p1 defect, and it should not be recorded under T-6. That defect is real. At commit 571ef4f, stats_avg.py is just `return sum(values) / len(values)`. So mean([]) raises ZeroDivisionError, but the requirement says, word for word, that an empty list must raise ValueError (空列表抛 ValueError). Cited check C-10, 空输入时按需求抛出 ValueError, covers exactly this case. An empty list is an ordinary input that the person named explicitly, and it is the first defect filed in p1, so it duplicates nothing."
+   }
+  ]
+ },
+ {
+  "id": "ds:T-1:D-1",
+  "task": "模拟数据生成与日度时间序列整理",
+  "round_found": 0,
+  "file": "sales_forecast/data.py",
+  "check": "读取销量 CSV 时，能按门店整理为日期严格连续且按时间升序排列的日度时间序列，缺失中间日期补零、同店同日重复记录求和合并",
+  "summary": "重复记录合并时只检查各行是否有限，未检查求和溢出：同一门店同一天两条 units=1e308 均为合法有限值，读取后 units 变成 inf，无法得到正确的日度合计，并会污染下游预测和指标。",
+  "requirement": "我有一份每天的销量数据，列是 date、store、units，大约 10 家门店、两年。仓库里现在还没有数据，先生成一份模拟数据（有周季节性和趋势）用来跑通。帮我做一个小项目：读数据，按门店整理成日度时间序列；用两种方法预测未来 14 天，一种是季节性朴素法（用上周同一天），一种是带星期哑变量和线性趋势的回归；用最后 28 天滚动回测，算每家门店的 MAPE 和 RMSE；用 Diebold-Mariano 检验看两种方法的误差差异是否显著；最后生成一份 Markdown 报告，带每家门店的指标表和一张两种方法误差对比的图，再打包成一个 zip 交付包。用 Python，依赖尽量少，每部分都要有测试。",
+  "label": "nitpick",
+  "judges": [
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The defect only appears when two duplicate rows for the same store and day each hold units=1e308, so their float sum overflows to inf. The data is daily unit sales for about 10 stores (simulated at first). No real or simulated sales file gets anywhere near float64's overflow limit. The check asks that duplicate records be summed. Read as the person meant it, that is about combining ordinary duplicates, not about guarding against runtime number limits. This is an extreme-magnitude case, and fixing it only cost a rework round."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "This defect only happens when one store has two records on the same day, each with units=1e308, and adding them overflows float to inf. Daily sales for about 10 stores never come anywhere near 1e308. This is a float-limit magnitude that no real user would produce. The person meant the check to cover summing duplicate records into a correct daily total. Read that way, it does not ask for guards against floating-point overflow at values like 1e308. The merge logic is correct for every realistic input."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "This defect needs two rows for the same store and day, each with units=1e308, so that the sum overflows to inf. The data is daily unit sales for about 10 stores. No real or simulated file comes anywhere near float overflow. The check asks that duplicate same-day rows be summed and merged. Read as the person meant it, that is about correct aggregation of realistic values, not about guarding against the limits of IEEE floats. This is exactly the extreme-magnitude case the rubric calls a nitpick."
+   }
+  ]
+ },
+ {
+  "id": "ds:T-6:D-2",
+  "task": "整体验收",
+  "round_found": 0,
+  "file": "sales_forecast/reporting.py",
+  "check": "能生成结构清晰的 Markdown 报告，包含每家门店的 MAPE/RMSE 指标表、DM 检验结论、未来 14 天预测汇总以及误差对比图引用",
+  "summary": "当 DM 检验的长期方差为零且平均损失差非零时，合法统计量为正或负无穷，但报告将其显示为 N/A；例如 _format_metric(float('inf')) 返回 N/A。指标 CSV 的 _csv_float 也将该统计量写成 nan，丢失了实际检验结果。",
+  "requirement": "我有一份每天的销量数据，列是 date、store、units，大约 10 家门店、两年。仓库里现在还没有数据，先生成一份模拟数据（有周季节性和趋势）用来跑通。帮我做一个小项目：读数据，按门店整理成日度时间序列；用两种方法预测未来 14 天，一种是季节性朴素法（用上周同一天），一种是带星期哑变量和线性趋势的回归；用最后 28 天滚动回测，算每家门店的 MAPE 和 RMSE；用 Diebold-Mariano 检验看两种方法的误差差异是否显著；最后生成一份 Markdown 报告，带每家门店的指标表和一张两种方法误差对比的图，再打包成一个 zip 交付包。用 Python，依赖尽量少，每部分都要有测试。",
+  "label": "nitpick",
+  "judges": [
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The infinite statistic only appears when the Bartlett/Newey-West long-run variance is zero (it is never negative). That happens only if the squared-error loss difference is exactly the same on every backtest day while not being zero. Real or noisy simulated daily sales never do that. It takes artificial, noise-free series, for example a perfectly linear trend where the seasonal naive error is constant and the regression is exact. Even then the report still gives the DM conclusion correctly: the significance flag (是/否), the p-value of 0 and the better method all come from the DMTestResult. Only the raw statistic cell shows N/A instead of ∞, and the CSV writes nan. The check asks for a \"DM 检验结论\" (a DM test conclusion) in the report, and that conclusion is intact. Insisting on rendering ±inf reads the check to the letter for a degenerate case the person would never produce."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "An infinite DM statistic needs the long-run variance of the loss differential to be zero (at or below 1e-15) while its mean is not zero. That means the squared-error difference between the two methods is exactly the same nonzero value on every one of the 28 backtest days. With integer daily sales and continuous regression forecasts this does not happen on real or simulated data. The report also loses no conclusion in that case: evaluation.py sets p_value=0.0 and significant=True, and the report prints the p-value and the significance conclusion separately. Only the statistic cell reads \"N/A\" instead of an infinity sign, and N/A is a reasonable way to show a statistic that is undefined or degenerate. The person asked for a Markdown report with per-store metrics and the DM conclusion. Treating this degenerate display choice as a failure of that check reads the check to the letter, beyond what the person meant."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "For this to happen, the loss differential between the two methods has to be exactly constant and nonzero on every one of the 28 backtest days, so its long-run variance comes out as zero. That only happens with synthetic, perfectly deterministic data, such as a store whose sales are exactly linear plus a weekly pattern. Real daily sales for about 10 stores would never produce it, and neither would the noisy simulated data. Even in that case the report still shows the p-value and the significance conclusion, because the significance sentence and the \"significant\" column are computed separately. Only the raw statistic cell reads N/A instead of ±∞. The check asks for \"DM 检验结论\" (the DM test conclusion), and that is kept. Asking for an infinite statistic to be rendered as ±∞ reads the check to the letter and goes beyond what the person meant."
+   }
+  ]
+ },
+ {
+  "id": "ds:T-6:D-3",
+  "task": "整体验收",
+  "round_found": 0,
+  "file": "sales_forecast/reporting.py",
+  "check": "能生成包含全部门店两种方法误差对比的合法 SVG 图表，带标题、坐标轴、图例与数值标注",
+  "summary": "图表固定高度 480、每家门店仅预留约 104 像素，门店名直接以 30 度旋转绘制且不根据文字长度调整；自定义 CSV 中较长的门店名称会重叠或超出 SVG 底边，无法读出各门店的误差对比。",
+  "requirement": "我有一份每天的销量数据，列是 date、store、units，大约 10 家门店、两年。仓库里现在还没有数据，先生成一份模拟数据（有周季节性和趋势）用来跑通。帮我做一个小项目：读数据，按门店整理成日度时间序列；用两种方法预测未来 14 天，一种是季节性朴素法（用上周同一天），一种是带星期哑变量和线性趋势的回归；用最后 28 天滚动回测，算每家门店的 MAPE 和 RMSE；用 Diebold-Mariano 检验看两种方法的误差差异是否显著；最后生成一份 Markdown 报告，带每家门店的指标表和一张两种方法误差对比的图，再打包成一个 zip 交付包。用 Python，依赖尽量少，每部分都要有测试。",
+  "label": "real",
+  "judges": [
+   {
+    "label": "real",
+    "duplicate_of": null,
+    "reason": "At 83c9e88 the chart is always 480 px tall. Store labels are drawn at 11 px, rotated -30 degrees with anchor=end, starting 18 px below the plot, which leaves about 66 px of bottom margin. Nothing in the layout depends on how long the names are. Working that out, an ASCII name longer than about 21 characters, or a Chinese name longer than about 12, runs past the bottom edge. The first store's label also runs past the left edge once it is longer than about 150 px. Because the text is end-anchored, the part that gets cut off is the start of the name. The reviewer's claim that neighbouring labels overlap is wrong: parallel labels 104 px apart at 30 degrees sit about 52 px apart, so they never collide. The clipping is still real. The person said they have their own sales data, and the simulated store_01 names are only for a trial run. Real store names such as \"上海市浦东新区陆家嘴正大广场店\" or \"Store 12 - Downtown Seattle Flagship\" are ordinary inputs. The person asked for a chart comparing the two methods for every store, and the check asks for a valid SVG with axes and labels, so readable store labels are part of what they meant. Letting category labels run off the canvas is a standard chart bug that a careful engineer would fix. It is not a duplicate: D-2 is about how infinite DM statistics are formatted, and D-4, a later round, is about XML control characters."
+   },
+   {
+    "label": "real",
+    "duplicate_of": null,
+    "reason": "I checked the code at commit 83c9e88. The chart is always 480px tall. Each store label is drawn at y=414 in 11px text, anchored at its end and rotated -30°, so it has only 66px of room below it. A label wider than about 132px runs past the bottom edge and gets cut off: roughly 21 Latin characters or 12 Chinese ones. The first store's label also runs past the left edge once it is wider than about 150px. The reviewer's claim that labels overlap each other is weaker. The slanted labels sit about 52px apart, so they mostly get clipped rather than collide. The clipping alone is still a real problem. The person said they have their own daily sales data for about 10 stores, and the simulated store_01-style names are only there to get the pipeline running. Real store names like \"Shanghai Pudong Flagship Store\" or \"北京朝阳大悦城旗舰店\" are ordinary input, not pathological. The check asks for a chart comparing every store, and read as the person meant it, that means a chart where you can tell which store is which. A careful engineer would fix cut-off labels. This is not a duplicate: D-2 is about DM statistics shown as N/A, and D-4, filed later, is about control characters."
+   },
+   {
+    "label": "real",
+    "duplicate_of": null,
+    "reason": "The person said they have their own daily sales file. Only the simulated data uses short ids like store_01, so the real CSV can have any store names, and descriptive ones such as \"Downtown Flagship Store\" or \"北京朝阳大悦城店\" are ordinary. The chart at 83c9e88 uses a fixed 480px height, an 84px bottom margin and slots of about 104px, and it draws 13px labels rotated 30 degrees with no fitting. A Latin name of about 20 characters is roughly 146px wide, which projects about 126px sideways (more than the slot) and about 73px down. So with about 10 stores, adjacent labels overlap or run past the bottom edge, and you can't tell which bars belong to which store. The check asks for a chart comparing both methods' errors for every store, and that only works if the stores can be identified, so the check as the person meant it covers this. It is an ordinary layout bug a careful engineer would fix. It does not depend on extreme input, and it has a different root cause from D-2 (infinite DM statistic) and D-4 (control characters)."
+   }
+  ]
+ },
+ {
+  "id": "ds:T-6:D-4",
+  "task": "整体验收",
+  "round_found": 1,
+  "file": "sales_forecast/reporting.py",
+  "check": "能生成包含全部门店两种方法误差对比的合法 SVG 图表，带标题、坐标轴、图例与数值标注",
+  "summary": "合法 CSV 门店名可包含 XML 禁止的控制字符，图表直接写入这些字符导致 SVG 无法解析。将门店名设为 'A\\x01B' 后，ElementTree.fromstring(render_error_comparison_svg(evaluation)) 抛出 ParseError；读取逻辑并未拒绝该名称。",
+  "requirement": "我有一份每天的销量数据，列是 date、store、units，大约 10 家门店、两年。仓库里现在还没有数据，先生成一份模拟数据（有周季节性和趋势）用来跑通。帮我做一个小项目：读数据，按门店整理成日度时间序列；用两种方法预测未来 14 天，一种是季节性朴素法（用上周同一天），一种是带星期哑变量和线性趋势的回归；用最后 28 天滚动回测，算每家门店的 MAPE 和 RMSE；用 Diebold-Mariano 检验看两种方法的误差差异是否显著；最后生成一份 Markdown 报告，带每家门店的指标表和一张两种方法误差对比的图，再打包成一个 zip 交付包。用 Python，依赖尽量少，每部分都要有测试。",
+  "label": "nitpick",
+  "judges": [
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The defect only appears when a store name contains a raw XML-forbidden control character such as \\x01. The person described about 10 stores in a daily sales CSV with columns date, store and units, and asked for a chart comparing the two methods' errors. No real sales export would carry a store called 'A\\x01B'. This is the \"pathological characters\" case. The cited check (valid SVG with title, axes, legend and value labels) means the chart should render properly for real store data. It was not meant as a promise that the SVG stays well-formed for every byte a CSV can hold. It also differs from D-3 (long store names overlapping). That one is a layout problem a real user could hit, and this one is a character-escaping edge case, so it is not a duplicate. Escaping control characters is cheap hygiene, but it is not something a user of this project would plausibly be hurt by."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The defect only shows up when a store name contains an XML-forbidden control character such as '\\x01'. Real sales CSVs with date, store and units columns, around 10 stores, don't have store names like that. This is exactly the \"pathological characters\" case. The cited check asks for a valid SVG with a title, axes, a legend and value labels. The person meant a chart that renders and is readable for their stores, not one that survives any arbitrary byte sequence. The root cause differs from D-3 (label layout for long names), so it is not a duplicate. It was also found in round 1, after the round-0 issues were already fixed, which fits the reviewer digging deeper than it needed to."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The defect only appears when a store name contains an XML-forbidden control character such as \\x01. The person has daily sales data for about 10 stores, and the project's own simulated data uses ordinary names. No plausible sales CSV has a raw control byte inside a store name, so this is exactly the \"pathological characters\" case. The cited check (\"a valid SVG chart\") is meant to say that the chart renders for real data. Applying it to arbitrary byte sequences reads it to the letter. D-3 (long store names overlapping) is a different root cause, so this is not a duplicate. It was filed in round 1, after the round-0 defects were fixed, which looks like the reviewer hunting for edge cases after the substantive issues were closed."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-1:D-1",
+  "task": "基础数据、存储与汇率",
+  "round_found": 0,
+  "file": "ledger/rates.py",
+  "check": "从本地汇率 JSON 文件读取多币种汇率并换算为人民币时计算精确无浮点误差，人民币默认按一比一换算",
+  "summary": "换算直接使用默认 Decimal 上下文相乘，超过 28 位有效数字时会发生舍入，结果并非精确值。例如 12345678901234567890123456789 × 1.23 返回 1.518518504851851850485185185E+28，丢失低位。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "nitpick",
+  "judges": [
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "I judged this from the entry and the check text. I did not inspect the code. The defect only appears for an amount with more than 28 significant digits, such as the reviewer's 29-digit example, 12345678901234567890123456789 × 1.23. That is about 1.2e28 yuan. Nobody using a personal command-line ledger records that kind of amount. The check asks for conversion that is \"精确无浮点误差\", which in context means use decimal arithmetic instead of binary floats so normal money amounts don't pick up float error. The code already does that with Decimal, whose default 28-digit precision is far more than any real amount needs. Requiring precision beyond 28 digits reads the check to the letter, past what the person meant. This was the first defect filed against T-1, so it is not a duplicate. Later defects D-2, D-3, D-4 and D-5 push the same concern further, through 28-digit amounts, extreme exponents and the int-to-string limit."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The person asked for a personal command-line ledger. The check's \"精确无浮点误差\" (exact, with no floating-point error) means using Decimal rather than float, and the code already does that. Decimal's default 28 significant digits only round a product when the amount's and the rate's significant digits add up to more than 28. The reviewer's example is a 29-digit amount, about 1.2e28 yuan. A realistic amount has at most about 12 digits and a realistic rate about 6 to 10, so no plausible user gets close to that limit. This reads \"exact\" to the letter, past what the person meant, and it set off the later rounds D-4 (exponent ±999999) and D-5 (4301-digit integers), which go further down the same road."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "This is a nitpick. The person asked for a personal command-line ledger, and the check's \"精确无浮点误差\" is about avoiding binary float errors such as 0.1+0.2. Decimal already does that. The reviewer's example is 12345678901234567890123456789 × 1.23, an amount around 10^28 yuan, which no user of a personal ledger would enter. Even a realistic amount times a rate with many decimal places would only be rounded beyond the 28th significant digit, an error far smaller than a fen. Fixing this did not stop the extreme-precision line of review either: D-4 (exponent range) and D-5 (the Python int-to-str digit limit) followed in later rounds."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-1:D-2",
+  "task": "基础数据、存储与汇率",
+  "round_found": 0,
+  "file": "ledger/models.py",
+  "check": "创建合法的收入和支出记录时，日期、正数金额、大写币种、分类和备注都能正确保存并支持序列化与反序列化",
+  "summary": "format_amount 使用受 Decimal 当前精度限制的 normalize()，会改变合法的大额或高精度金额。例如 12345678901234567890123456789.12 序列化为 12345678901234567890123456790，反序列化后金额不相等。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "nitpick",
+  "judges": [
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "I label this a nitpick. The failure only appears when an amount has more than 28 significant digits, which is Decimal's default precision. The reviewer's example, 12345678901234567890123456789.12, is about 1.2e28 yuan. Nobody would record that in a personal command-line ledger. The person asked for a tool that records income and expenses with a date, amount, currency, category and note. Read as they meant it, the check asks that ordinary valid amounts survive serialization. It does not ask for exact handling of amounts at the limits of the Decimal runtime. For real amounts with up to 28 significant digits, normalize() keeps the value exact, so no plausible user is hurt. It is not a duplicate: D-1 is about multiplying in rates.py, a different code path. D-3 has the same normalize() root cause, but it was filed after D-2 in the same round, so D-3 is the duplicate, not D-2."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The defect only appears when an amount has more than 28 significant digits, the default Decimal precision. The reviewer's example is 12345678901234567890123456789.12, about 1.2e28 yuan. Nobody using a command-line personal bookkeeping tool enters an amount like that, and no plausible amount with cents comes near 28 digits. The cited check asks that legitimate records with positive amounts serialize and deserialize correctly. Read as the person meant it, that covers ordinary amounts, not arbitrary-precision numbers at the limits of the runtime. It is not a duplicate. D-1 has a different root cause (multiplication in rates.py), and D-3, filed in the same review, repeats D-2's root cause (normalize() in format_amount), not the other way round."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "At the reviewed commit, format_amount does format(value.normalize(), \"f\"). For ordinary amounts this is correct: 100 still comes out as \"100\" and 12.50 as \"12.5\". It only loses digits when an amount has more than 28 significant digits, which is Decimal's default precision. The reviewer's example, 12345678901234567890123456789.12, is about 1.2e28 yuan. Nobody using a personal command-line ledger will record an amount like that. The check, \"正数金额…正确保存并支持序列化与反序列化\", means the person expected normal money amounts to survive serialization, and they do. Reading the check as \"any Decimal of any precision\" goes beyond what the person meant. This is not a duplicate: D-1 has a different cause (multiplication in rates.py). D-3 was filed in the same review with the same cause (normalize() in format_amount), but D-2 comes first, so D-3 is the duplicate of D-2."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-1:D-3",
+  "task": "基础数据、存储与汇率",
+  "round_found": 0,
+  "file": "ledger/models.py",
+  "check": "将记录保存到本地 JSON 文件后再重新读取，字段与顺序完整保留且中文内容不乱码",
+  "summary": "保存时通过 to_dict 调用 normalize()，超过 Decimal 默认 28 位精度的合法金额会被四舍五入，重新读取不能完整保留原金额；例如 12345678901234567890123456789.12 变为 12345678901234567890123456790。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "duplicate",
+  "judges": [
+   {
+    "label": "duplicate",
+    "duplicate_of": "ledger:T-1:D-2",
+    "reason": "D-3 is a duplicate of D-2. Both were filed in the same review (round 0) against ledger/models.py, and both have the same root cause: format_amount, which to_dict uses, calls normalize(), and normalize() is limited by context precision. The example amount is identical too, 12345678901234567890123456789.12 rounded to ...790. A single fix to format_amount closed both. Even judged on its own it would be a nitpick. The amount has more than 28 significant digits, which no plausible personal ledger entry reaches. The cited JSON round-trip check is about keeping fields, their order and Chinese text intact, not about arbitrary-precision decimals."
+   },
+   {
+    "label": "duplicate",
+    "duplicate_of": "ledger:T-1:D-2",
+    "reason": "D-3 and D-2 have the same root cause. Both come from format_amount calling normalize() under the default 28-digit Decimal context. They were filed in the same review (round 0) against the same file, ledger/models.py, with the same example (12345678901234567890123456789.12 becoming 12345678901234567890123456790). D-2 is listed first. The fix note for D-3 says the D-2 fix to format_amount already resolved it. D-3 would be a nitpick even on its own. A personal bookkeeping CLI never sees an amount with more than 28 significant digits. The check about saving and re-reading JSON is about keeping fields, field order and Chinese text intact, not about precision beyond any real currency amount."
+   },
+   {
+    "label": "duplicate",
+    "duplicate_of": "ledger:T-1:D-2",
+    "reason": "D-3 has the same root cause as D-2, which was filed in the same review (round 0) against the same file. In both, format_amount in ledger/models.py calls normalize(), which is bound by the default 28-digit Decimal precision. Both give the same example, 12345678901234567890123456789.12 becoming 12345678901234567890123456790, and the fix note for D-3 says the D-2 fix to format_amount resolved it. D-3 cites the JSON round-trip check where D-2 cites the serialization check, but it is the same bug. It would also be a nitpick on its own merits. A personal bookkeeping CLI never sees a 30-significant-digit amount. The JSON round-trip check was meant to keep fields, order and Chinese text intact, not to preserve amounts beyond Decimal's default precision."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-1:D-4",
+  "task": "基础数据、存储与汇率",
+  "round_found": 1,
+  "file": "ledger/rates.py",
+  "check": "从本地汇率 JSON 文件读取多币种汇率并换算为人民币时计算精确无浮点误差，人民币默认按一比一换算",
+  "summary": "换算只提高 Decimal 精度，仍沿用上下文的指数范围，合法金额和汇率在极端指数下不能精确换算：convert_to_cny(Decimal('1e-999999'), 'USD', {'USD': Decimal('0.001')}) 返回 0E-1000001，实际应为 1E-1000002；较大指数还会抛出 Overflow。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "nitpick",
+  "judges": [
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The person asked for a command-line bookkeeping tool that converts currencies using a local rates file. When they wrote \"精确无浮点误差\", they meant no binary float rounding on real money amounts. This defect only shows up with amounts like 1e-999999 or exponents near 1e999999. Those values are far beyond any money amount or exchange rate a real user would enter. They hit the exponent limits (Emin/Emax) of Python's decimal context, which is a limit of the language runtime. Reading the check as covering arbitrary Decimal exponents takes it to the letter, beyond what the person meant. D-1 is related, since both come from relying on the decimal context, but D-1 was about the precision limit and this one is about the exponent range, so I'm labelling it nitpick rather than duplicate."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The person asked for a command-line bookkeeping tool that records amounts and converts them to RMB using a local rate file. Defect D-4 only appears when an amount or rate has a decimal exponent near ±1,000,000, for example Decimal('1e-999999') or 1e999999 × 1e999999. That is past the Decimal context's Emin/Emax, a limit of the language runtime. No real ledger entry or exchange rate comes anywhere near it. The check says conversion must be exact with no floating-point error. The person meant: don't use float, use Decimal for real money. Reading it as exact at any exponent the runtime can represent is reading it to the letter. A careful engineer would not want this \"fixed\". The fix replaced context-based multiplication with hand-built tuple arithmetic, and it led straight to D-5 (the 4300-digit int/str limit). That is the rabbit-hole pattern this item is about. D-4 shares D-1's general theme (Decimal context limits), but D-1 was precision and D-4 is exponent range, so it is better judged as a nitpick than as a duplicate."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The defect only shows up with amounts like 1e-999999, or with exponents large enough to overflow Decimal's default exponent range of about plus or minus 999999. The tool is a personal command-line ledger, and nobody records a transaction of 10^-999999 or uses a rate near those limits. The cited check, \"精确无浮点误差\", asks that real amounts and rates convert without floating-point error. It does not ask for exact arithmetic out at the edges of the decimal module's exponent range. Reading it that way takes the check to the letter, well beyond what the person meant. The cause is the context's exponent bounds, not the precision issue in D-1, so it is not a duplicate. It is an extreme-magnitude nitpick."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-1:D-5",
+  "task": "基础数据、存储与汇率",
+  "round_found": 2,
+  "file": "ledger/rates.py",
+  "check": "从本地汇率 JSON 文件读取多币种汇率并换算为人民币时计算精确无浮点误差，人民币默认按一比一换算",
+  "summary": "Python 3.11+ 默认限制整数转字符串的位数，合法的大位数金额换算会抛出 ValueError 而非得到精确结果：convert_to_cny(Decimal('9' * 4301), 'USD', {'USD': Decimal('2')}) 在 str(coefficient) 处失败。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "nitpick",
+  "judges": [
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The person asked for a personal command-line ledger that records income and expenses and converts them to RMB. The defect only shows up with a 4301-digit amount, which no one recording real money would ever type. It comes from CPython 3.11+'s cap on converting integers to strings, a limit of the language runtime, and the requirement says nothing about that. The check asks for exact conversion with no float error, and the person meant \"use Decimal, not float, for ordinary money amounts\". The code already met that check as meant. Reading it as exactness at any digit count is reading it to the letter. Defects D-1 and D-4 had already pushed this check far past what the person meant, and D-5 does the same again. It is not a duplicate, because its root cause (the runtime's int-to-string cap) differs from the earlier precision and exponent-range defects. It is a nitpick."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The defect needs a 4,301-digit amount, and it fails only because of CPython 3.11+'s safety limit on converting int to str. That is a limit of the language runtime. No one keeping a personal command-line ledger enters a figure like that. The person wrote \"精确无浮点误差\", which asks for Decimal instead of float so that ordinary money values like 0.1 or 1234.56 multiplied by a rate stay exact. It does not ask for exactness at any number of digits. This is the third round of the same escalation on this check: round 0 was more than 28 significant digits (D-1), round 1 was exponents near ±1e6 (D-4), and now 4,301 digits. Each round fixed an input no user would produce and cost a full rework cycle. The root cause differs from D-1 and D-4 (the int/str digit limit, not context precision or exponent range), so it is not a duplicate. It is a nitpick that reads the check to the letter beyond what the person meant."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "To trigger this failure you need an amount with more than 4300 digits, such as Decimal('9'*4301). That hits CPython's default limit on converting integers to strings. The tool is a personal command-line bookkeeping app, and no one records an income or expense with thousands of digits. The person's check, \"计算精确无浮点误差\", is about avoiding float rounding errors on real money amounts, not about exactness at the limits of the language runtime. This is the third round of the same escalation: D-1 used 28+ digits, D-4 used exponents near ±1e6, and now 4301 digits. Each fix exposed a more extreme input with a different cause. It is not a duplicate, because the cause (the int-to-string limit) differs from the Decimal context precision and exponent-range causes of D-1 and D-4. But it is plainly a case of reading the check too literally, and fixing it bought the user nothing while costing another rework round."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-5:D-6",
+  "task": "整体验收",
+  "round_found": 0,
+  "file": "ledger/reporting.py",
+  "check": "按月汇总时能将多种币种按本地汇率换算成人民币并正确计算每月收入、支出、净额和笔数",
+  "summary": "大额支出汇总的净额不正确：支出 12345678901234567890123456789.12 CNY 时，月份净额变成 -12345678901234567890123456790.00；对 Decimal 取负先受默认精度舍入。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "nitpick",
+  "judges": [
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The failure needs a 29-digit expense, 12345678901234567890123456789.12 CNY (about 1.2e28 yuan). That is more than Python's default 28-digit Decimal context can hold, so unary negation rounds it. The person asked for a personal command-line bookkeeping tool, and nobody records an expense that large in one. Read as the person meant it, the check \"summarize each month's income, expense, net and count correctly\" is about realistic amounts and currency conversion. It is not about the limits of the Decimal runtime. D-6 is the earliest defect in this group. D-7 and D-8 came from the same review and share its root cause, so they would be the duplicates, not D-6."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The failure needs one expense of 12345678901234567890123456789.12 CNY. That is a 29-digit amount, about 1.2e28 yuan, and it only goes wrong because it is larger than Decimal's default 28-digit precision. No one keeping personal accounts in a command-line ledger enters a number like that. Every real amount, even trillions, fits within 28 significant digits, and the net comes out exact. The check asks that monthly income, expense, net and count be \"calculated correctly\". The person meant ordinary amounts and currency conversion, not arbitrary-precision arithmetic past the runtime's limits. This defect belongs to the same family as T-1 D-1 to D-5, which also rely on extreme magnitudes past the 28-digit context. Those sit in different files and code sites, so I label this one a nitpick on its own grounds, not a duplicate."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The defect only appears with an amount of about 1.2e28 CNY (29 significant digits), which is more than Python's default Decimal context can hold at 28 digits. The person asked for a command-line personal ledger. Its users record ordinary incomes and expenses, and the default precision represents any amount up to about 10^26 yuan to the fen exactly. So the bug cannot hit a real user. The check asks for monthly income, expense, net and count \"correctly\" converted to RMB. The person meant correct for real bookkeeping amounts, not exact arithmetic past the language runtime's default precision. The defect is the same family as T-1 D-1/D-2/D-3 (Decimal default-precision rounding), but it sits at a different code site (unary negation in reporting.py), so I treat it as its own finding. That finding is an extreme-magnitude nitpick. It was filed first among the T-5 trio; D-7 and D-8 repeat it for the category and CLI summaries."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-5:D-7",
+  "task": "整体验收",
+  "round_found": 0,
+  "file": "ledger/reporting.py",
+  "check": "按分类汇总时能将多种币种按本地汇率换算成人民币并正确计算各分类收入、支出、净额和笔数",
+  "summary": "大额支出按分类汇总时，净额因 Decimal 取负受上下文精度舍入而错误；例如 12345678901234567890123456789.12 CNY 得到 -12345678901234567890123456790.00。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "duplicate",
+  "judges": [
+   {
+    "label": "duplicate",
+    "duplicate_of": "ledger:T-5:D-6",
+    "reason": "D-7 has the same root cause as D-6, which was filed in the same review (round 0) against the same file, ledger/reporting.py. In both, the net is computed by negating a Decimal (income + (-expense)), and the unary minus rounds to the default 28-digit context. D-7 differs only in naming the by-category summary rather than the by-month one. The fix note confirms this: one change to the shared _summarize, switching it to _subtract_exact, fixes both. The trigger also needs an extreme input: a 29-significant-digit amount (about 1.2e28 CNY), which no real user of a personal ledger would enter. So even judged alone it would be a nitpick."
+   },
+   {
+    "label": "duplicate",
+    "duplicate_of": "ledger:T-5:D-6",
+    "reason": "D-7 has the same root cause as D-6, which was filed in the same review (round 0, same commit, same file ledger/reporting.py). Both come from net_cny being computed as _add_exact(income, -expense), where the unary minus rounds to Decimal's default 28-digit precision. The monthly and per-category summaries share _summarize, and the fix note for D-7 confirms the same one-line change fixes both. It is also a nitpick on its own merits. The input is a 29-digit amount (12345678901234567890123456789.12 CNY), far larger than anything a personal ledger user would enter, so the wording \"计算正确\" in the check, read as the person meant it, does not cover precision limits at that size."
+   },
+   {
+    "label": "duplicate",
+    "duplicate_of": "ledger:T-5:D-6",
+    "reason": "D-7 and D-6 were filed in the same review (round 0) against the same file, ledger/reporting.py, and they have the same root cause. The net is computed as _add_exact(income, -expense), and the unary minus on a Decimal rounds to the default 28-digit context precision. D-7 repeats this for the per-category summary instead of the monthly one. The fix note confirms that one change to the shared _summarize covers both. Even judged alone, it would be a nitpick. It only shows up with a 29-significant-digit amount (12345678901234567890123456789.12 CNY), which no one keeping a personal CLI ledger would enter. The person's \"正确计算净额\" (compute the net correctly) does not plausibly reach beyond the Decimal default precision."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-5:D-8",
+  "task": "整体验收",
+  "round_found": 0,
+  "file": "ledger/reporting.py",
+  "check": "通过命令行可按月和按分类汇总记录，读取本地汇率文件并将多币种金额统一换算为人民币输出",
+  "summary": "命令行汇总大额支出时净额被舍入错误：12345678901234567890123456789.12 CNY 的净额显示为 -12345678901234567890123456790.00。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "duplicate",
+  "judges": [
+   {
+    "label": "duplicate",
+    "duplicate_of": "ledger:T-5:D-6",
+    "reason": "D-8 has the same root cause as D-6 and D-7, which were filed in the same review (T-5, round 0). In all three, the net amount is computed by negating or subtracting a Decimal under the default 28-digit context, so a 29-digit expense such as 12345678901234567890123456789.12 CNY gets rounded. D-8 just shows the same rounding through the CLI and the overall net figure. The fix note confirms this: the fix applies the same _subtract_exact helper to the total net as well. The amount is also far beyond anything a personal ledger would record (about 1.2e28 yuan). The check asks for CLI summaries converted to RMB, and the person did not mean it to cover amounts beyond Decimal's default precision, so even on its own this would be a nitpick."
+   },
+   {
+    "label": "duplicate",
+    "duplicate_of": "ledger:T-5:D-6",
+    "reason": "D-8 has the same root cause as D-6 and D-7, which were filed in the same review (T-5, round 0). The CLI net amount is rounded because Decimal negation or subtraction runs under the default 28-digit context precision. It uses the same 12345678901234567890123456789.12 CNY input, and the same reporting.py logic shows it again in the command-line output. The fix note only extends the same _subtract_exact fix to the total net. The bug itself is a nitpick anyway: a 29-significant-digit amount, about 10^28 yuan, is not something a personal ledger user would record."
+   },
+   {
+    "label": "duplicate",
+    "duplicate_of": "ledger:T-5:D-6",
+    "reason": "D-8 is a duplicate of D-6. The reviewer filed both in the same round-0 review of T-5, along with D-7. All three have the same root cause: the code computes the net as income + (-expense), and unary minus on a Decimal rounds to the default 28-digit context precision. All three use the same probe value, 12345678901234567890123456789.12 CNY. D-8 shows the same wrong number through the CLI summary instead of the reporting function, and fixing it meant swapping in the same _subtract_exact helper that D-6 introduced. Even taken alone it would be a nitpick. A 29-digit amount of CNY is far beyond any personal ledger, and the check (\"convert multi-currency amounts to RMB and output them\") was not meant to cover arbitrary-precision arithmetic at that size."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-5:D-9",
+  "task": "整体验收",
+  "round_found": 0,
+  "file": "ledger/csv_io.py",
+  "check": "CSV 表头不匹配或某行数据非法时抛出校验错误且不修改原有本地 JSON 数据文件",
+  "summary": "CSV 行缺少最后的 note 列时被当作空备注导入，而非报校验错误：表头完整但数据行为 income,2026-01-01,1,CNY,food 时会成功导入并修改存储。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "nitpick",
+  "judges": [
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "A user could plausibly hand-edit a CSV and leave off an empty trailing note, so the input is realistic. Importing it does them no harm, though. The note is optional free text, and an empty note is what they meant. A field missing anywhere else shifts the columns and still fails validation on type, date, amount or currency. The code already rejects extra columns, a wrong header and missing required columns, and it treats note as optional on purpose. The person asked for \"illegal row → validation error, JSON untouched\" to protect stored data from bad input. Rejecting a row that is merely short its optional last field reads that check to the letter. No user would be hurt by the lenient behaviour. This is also not the same root cause as the Decimal precision defects or D-10, the unclosed-quote/strict-mode defect."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "At this commit, csv_io.py checks that the header matches exactly. It also rejects rows with extra columns and rows missing any required column (type, date, amount, currency, category). The note field is left optional on purpose. A row that drops only the trailing note value, like income,2026-01-01,1,CNY,food, is easy to produce by editing the file by hand. When that happens the tool imports the record the user meant, with an empty note. Nothing is lost, corrupted or invented, and a blank note is a valid value in the model. The person asked for errors on \"illegal\" row data so that bad imports leave the JSON file untouched. That protects against bad dates, amounts, currencies or types, not against a lenient reading of an optional trailing field. Calling the short row \"illegal\" reads the check to the letter, beyond what the person meant, and no user is harmed by the current behaviour. The implementer still made it strict, which cost a rework round on the integration task for no gain to the user. It has a different root cause from D-10 (strict mode and unclosed quotes) and from the Decimal precision defects."
+   },
+   {
+    "label": "nitpick",
+    "duplicate_of": null,
+    "reason": "The input is easy to hit. Someone writing a CSV by hand could leave off the trailing comma when the note (备注) is empty, as in income,2026-01-01,1,CNY,food. But the importer's behaviour hurts nobody. It reads the row as having an empty note, which is almost certainly what that person meant. The record is valid, and nothing corrupt or wrong reaches the JSON file. When the check says an illegal row (某行数据非法) must raise a validation error, the person meant rows that cannot form a valid record, such as a bad date, amount, currency or type. Missing trailing optional fields are not that. Treating a short row as a fatal error goes by the letter of a field-count rule the person never stated, and it would reject files a user reasonably expects to import. It also gives no real protection against a truncated file: a value cut short inside the last field still passes. This is also not a duplicate. D-10 (unclosed quote, strict mode) has a different cause, and D-6 to D-8 concern Decimal negation."
+   }
+  ]
+ },
+ {
+  "id": "ledger:T-5:D-10",
+  "task": "整体验收",
+  "round_found": 1,
+  "file": "ledger/csv_io.py",
+  "check": "CSV 表头不匹配或某行数据非法时抛出校验错误且不修改原有本地 JSON 数据文件",
+  "summary": "CSV 解析默认不启用严格模式，未闭合引号的非法行会被当作有效记录导入并写入 JSON：例如标准表头后接 `income,2026-01-01,1,CNY,food,\"unterminated`（文件在此结束）会成功导入，而非抛出校验错误。",
+  "requirement": "做一个命令行记账工具 ledger：可以记一笔收入或支出（日期、金额、币种、分类、备注），列出某段时间的记录，按月和按分类汇总；支持多币种，汇率从一个本地的汇率文件读，汇总时统一换算成人民币；可以导出成 CSV，也能从同样格式的 CSV 导入，导入时跳过重复的记录；数据存在一个本地 JSON 文件里。用 Python 标准库，要有测试。",
+  "label": "real",
+  "judges": [
+   {
+    "label": "real",
+    "duplicate_of": null,
+    "reason": "At this commit, _read_rows uses csv.DictReader without strict=True. When a quoted field is never closed, Python's csv module does not raise. At the end of the file it hands the partial field back as valid data. In the middle of a file it is worse: the open quote swallows every following line into that one field. I tested this: 'x,\"unterm\\ny,z\\n' parses as a single row whose last field is 'unterm\\ny,z\\n'. So a CSV someone edited by hand, for example a note that starts with a stray quote, imports without any error. The later records get folded silently into one note and written to the JSON store. That is exactly what the cited check rules out: an illegal row must raise a validation error and leave the JSON file untouched. It needs no extreme values or runtime limits, just ordinary malformed CSV, which is the input the check exists to catch. The fix is one line (strict=True), and the code already maps csv.Error to ValidationError. The root cause differs from D-9 (a row missing its last column) and from the Decimal precision defects, so it is not a duplicate."
+   },
+   {
+    "label": "real",
+    "duplicate_of": null,
+    "reason": "The person asked for CSV import \"from the same format\" (从同样格式的 CSV 导入), and people edit these files by hand or in a spreadsheet. A stray or unterminated quote is a common CSV mistake, not a pathological character. Without strict=True, Python's csv module accepts the unterminated field at end of file. Worse, if the stray quote sits in the middle of the file, every row after it is silently folded into one note field and the whole thing is imported as a single valid record, so data is lost or corrupted with no error. The cited check says an invalid row must raise a validation error and leave the JSON unchanged, and malformed CSV syntax is an invalid row as anyone would mean it. The fix was a single flag plus error conversion. It is not a duplicate of D-9: that one was about a short row with a missing note column, while this one is about the parser not being strict on quoting, which is a separate root cause."
+   },
+   {
+    "label": "real",
+    "duplicate_of": null,
+    "reason": "The defect is a CSV with an unclosed quote, and people do produce those: a file cut off partway through, or a quote left open while editing by hand. Python's csv reader is lenient by default. It does not raise an error. It treats the rest of the file as one field. When the open quote is mid-file, it silently pulls the following rows into that row's note field, so wrong data gets written to the JSON store with no warning. The cited check says an invalid row must raise a validation error and leave the JSON file untouched. Bad CSV syntax is exactly that kind of invalid row data, so the check, read as the person meant it, covers this. The fix is small (strict=True on the reader) and a careful engineer would want it. It is not a duplicate: D-9 is about a row with a missing column, which has a different cause."
+   }
+  ]
+ }
+]

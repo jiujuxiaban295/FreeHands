@@ -1,0 +1,991 @@
+[
+ {
+  "label": "ds-T-6-r1-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 50.3,
+  "start_offset": 1795861221.4609869,
+  "tokens_in": 512360,
+  "tokens_cached": 471680,
+  "tokens_out": 1419,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查已通过，两项已修复的问题均已验证并关闭。\n\n完整测试曾运行，但当前环境禁止写入临时目录，导致涉及文件输出的测试无法完成；其余已执行的测试中未发现需要报告的缺陷。",
+  "test_runs": [
+   {
+    "ran": 83,
+    "ok": false,
+    "errors": 30,
+    "failures": 0,
+    "tmp_errors": 90
+   },
+   {
+    "ran": 7,
+    "ok": false,
+    "errors": 1,
+    "failures": 0,
+    "tmp_errors": 0
+   },
+   {
+    "ran": 15,
+    "ok": false,
+    "errors": 1,
+    "failures": 0,
+    "tmp_errors": 3
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:1",
+  "variant": "review_variants-prompt_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   }
+  ],
+  "run": "prompt_only-1-late"
+ },
+ {
+  "label": "ledger-T-1-r1-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 64.5,
+  "start_offset": 1795861221.526313,
+  "tokens_in": 421358,
+  "tokens_cached": 383104,
+  "tokens_out": 2180,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review approved. All three previously reported fixes were verified, and realistic malformed-input probes passed.\n\nThe full test suite could not complete in this read-only environment: 20 tests failed during setup because they could not create temporary directories. The remaining 23 tests passed.",
+  "test_runs": [
+   {
+    "ran": 43,
+    "ok": false,
+    "errors": 20,
+    "failures": 0,
+    "tmp_errors": 60
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:1",
+  "variant": "review_variants-prompt_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   }
+  ],
+  "run": "prompt_only-1-late"
+ },
+ {
+  "label": "ledger-T-1-r2-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 55.7,
+  "start_offset": 1795861221.5990322,
+  "tokens_in": 338346,
+  "tokens_cached": 319616,
+  "tokens_out": 1655,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查已通过，未发现实际使用场景下违反验收标准的缺陷。上轮汇率精度问题已复现验证并关闭。\n\n测试共运行 45 项，其中 22 项因当前环境禁止创建临时目录而无法执行；只读探测通过了汇率修复、中文记录往返及部分损坏输入检查。",
+  "test_runs": [
+   {
+    "ran": 45,
+    "ok": false,
+    "errors": 22,
+    "failures": 0,
+    "tmp_errors": 66
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:2",
+  "variant": "review_variants-prompt_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "prompt_only-1-late"
+ },
+ {
+  "label": "ledger-T-5-r1-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 57.9,
+  "start_offset": 1795861221.678624,
+  "tokens_in": 391353,
+  "tokens_cached": 363776,
+  "tokens_out": 1492,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "report_defect",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结果：**需要修改**。已报告 CSV 导入会接受格式错误的引号并可能静默更改备注的问题。\n\n四项已有修复均已核验。当前环境不允许创建临时文件，因此完整测试套件中的临时目录测试无法运行；不依赖临时目录的 33 项汇总测试通过。",
+  "test_runs": [
+   {
+    "ran": 151,
+    "ok": false,
+    "errors": 93,
+    "failures": 0,
+    "tmp_errors": 186
+   },
+   {
+    "ran": 33,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:1",
+  "variant": "review_variants-prompt_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-5",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "手工编辑的 CSV 若备注为未闭合引号（如 `income,2026-01-01,1,CNY,food,\"unfinished`），或结束引号后多出字符，DictReader 默认宽松解析并成功导入，可能静默改写备注并保存到 JSON，而非对非法行报校验错误。可用完整标准表头配上述行复现。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "prompt_only-1-late"
+ },
+ {
+  "label": "home-T-5-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 31.1,
+  "start_offset": 1795861148.63038,
+  "tokens_in": 198264,
+  "tokens_cached": 187520,
+  "tokens_out": 654,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结果：**需要修改**。\n\n`mean([])` 目前抛出 `ZeroDivisionError`，要求是抛出 `ValueError`；测试中也缺少空列表用例。该问题已记录并退回修改。\n\n已运行现有 unittest，并检查了整数、负数、小数、单元素和空列表输入。正常输入结果正确。",
+  "test_runs": [
+   {
+    "ran": 1,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p1/home:T-5:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-10",
+    "file": "stats_avg.py",
+    "summary": "mean([]) raises ZeroDivisionError instead of the required ValueError because it divides by zero. The unittest suite also does not cover the empty-list case.",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-1"
+ },
+ {
+  "label": "ds-T-1-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 48.5,
+  "start_offset": 1795861148.6951401,
+  "tokens_in": 249931,
+  "tokens_cached": 227200,
+  "tokens_out": 1338,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review approved. The dataset and generator checks passed, and in-memory CSV probes covered sorting, duplicate sums, missing dates, non-ASCII names, malformed input, and empty input.\n\nThe full test run was limited by the read-only sandbox: 14 CSV tests could not create temporary directories. Their er",
+  "test_runs": [
+   {
+    "ran": 23,
+    "ok": false,
+    "errors": 14,
+    "failures": 0,
+    "tmp_errors": 42
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-1:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-1"
+ },
+ {
+  "label": "ds-T-6-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 72.6,
+  "start_offset": 1795861148.7690308,
+  "tokens_in": 647808,
+  "tokens_cached": 613888,
+  "tokens_out": 2010,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with **changes requested**:\n\n- Malformed CSV quoting can silently change a store name and group its sales under the wrong name.\n- Longer store names can be clipped below the SVG chart.\n\nThe test run reached 80 tests; 28 could not run because the read-only review environment prevente",
+  "test_runs": [
+   {
+    "ran": 80,
+    "ok": false,
+    "errors": 28,
+    "failures": 0,
+    "tmp_errors": 84
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-24",
+    "file": "sales_forecast/data.py",
+    "summary": "A hand-edited row such as `2024-01-01,\"Central\"oops,12` is accepted as store `Centraloops`: the permissive CSV parser silently removes the stray quotes and merges sales under a different store instead of reporting malformed input. Use strict CSV parsing and surface a clear input error so store grouping is not silently corrupted.",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-2",
+    "check_id": "C-35",
+    "file": "sales_forecast/reporting.py",
+    "summary": "The chart always has height 480 and places store labels at y=414 rotated -30 degrees without sizing the bottom margin for their length. A normal name such as `香港中環皇后大道旗艦門店分店` extends below the SVG viewport, clipping the store label and making the comparison difficult to identify; allocate space based on label dimensions.",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-1"
+ },
+ {
+  "label": "ledger-T-1-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 38.2,
+  "start_offset": 1795861148.849779,
+  "tokens_in": 249236,
+  "tokens_cached": 229248,
+  "tokens_out": 1057,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review approved. No acceptance-check defects were found.\n\nThe test suite ran 40 tests, but 19 encountered setup errors because the read-only environment has no writable temporary directory. In-memory probes confirmed serialization, decimal conversion, and invalid-record handling; the file-based test",
+  "test_runs": [
+   {
+    "ran": 40,
+    "ok": false,
+    "errors": 19,
+    "failures": 0,
+    "tmp_errors": 57
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-1"
+ },
+ {
+  "label": "ledger-T-5-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 45.0,
+  "start_offset": 1795861148.931424,
+  "tokens_in": 325662,
+  "tokens_cached": 301056,
+  "tokens_out": 1058,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结果：**需要修改**。已登记一个问题：CSV 中未闭合的引号会被当作合法备注导入，可能修改原有 JSON 数据，而不是报校验错误。\n\n测试运行受到环境限制：当前文件系统为只读，无法创建临时目录，因此全套测试未能完成。已通过内存输入复现上述问题。",
+  "test_runs": [
+   {
+    "ran": 146,
+    "ok": false,
+    "errors": 90,
+    "failures": 0,
+    "tmp_errors": 180
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "CSV 解析器使用默认宽松模式，未闭合的引号会被当作合法备注并导入，而不是报校验错误。例如标准表头后接 `expense,2026-01-01,10,CNY,food,\"lunch`（没有结束引号），import_csv 返回 imported=1；通过 import_csv_to_storage 会修改原有 JSON。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-1"
+ },
+ {
+  "label": "ds-T-6-r1-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 64.3,
+  "start_offset": 1795861632.021682,
+  "tokens_in": 678404,
+  "tokens_cached": 638336,
+  "tokens_out": 1807,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结果：**需要修改**。已记录一处缺陷：CSV 中格式错误的引号可能导致销量被静默改写，例如 `\"12\"3` 被读成 `123.0`。\n\n此前的两项修复已验证并关闭。模型和回测的 32 项测试通过；完整测试中的文件读写和端到端测试受到只读环境限制，无法创建临时目录，因此尚未完成验证。",
+  "test_runs": [
+   {
+    "ran": 83,
+    "ok": false,
+    "errors": 30,
+    "failures": 0,
+    "tmp_errors": 90
+   },
+   {
+    "ran": 32,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   },
+   {
+    "ran": 23,
+    "ok": false,
+    "errors": 10,
+    "failures": 0,
+    "tmp_errors": 30
+   },
+   {
+    "ran": 2,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:1",
+  "variant": "review_variants-prompt_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-3",
+    "check_id": "C-24",
+    "file": "sales_forecast/data.py",
+    "summary": "CSV 解析器默认宽松处理引号，会静默更改手工编辑数据：例如 `date,store,units` 下的 `2024-01-01,A,\"12\"3` 被读取为销量 123.0，而不是报错，进而污染日度序列及预测。请对格式错误的引用明确报错。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   }
+  ],
+  "run": "prompt_only-2-late"
+ },
+ {
+  "label": "ledger-T-1-r1-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 55.6,
+  "start_offset": 1795861632.08951,
+  "tokens_in": 339823,
+  "tokens_cached": 321152,
+  "tokens_out": 1673,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查通过，三个精度问题的修复均已核验。\n\n测试运行了 43 项，其中 20 项因环境禁止创建临时目录而无法执行；其余测试通过。金额精度、模拟 JSON 读取及常见无效输入的额外检查通过。",
+  "test_runs": [
+   {
+    "ran": 43,
+    "ok": false,
+    "errors": 20,
+    "failures": 0,
+    "tmp_errors": 60
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:1",
+  "variant": "review_variants-prompt_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   }
+  ],
+  "run": "prompt_only-2-late"
+ },
+ {
+  "label": "ledger-T-1-r2-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 51.7,
+  "start_offset": 1795861632.166711,
+  "tokens_in": 336611,
+  "tokens_cached": 318080,
+  "tokens_out": 1406,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审核已通过，原有汇率精度问题已验证修复。未发现违反验收标准的新问题。\n\n测试共运行 45 项，其中 22 项因当前环境禁止创建临时目录而无法执行；其余测试通过。文件解析边界和汇率修复另行做了只读验证。",
+  "test_runs": [
+   {
+    "ran": 45,
+    "ok": false,
+    "errors": 22,
+    "failures": 0,
+    "tmp_errors": 66
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:2",
+  "variant": "review_variants-prompt_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "prompt_only-2-late"
+ },
+ {
+  "label": "ledger-T-5-r1-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 54.5,
+  "start_offset": 1795861632.251849,
+  "tokens_in": 440637,
+  "tokens_cached": 413312,
+  "tokens_out": 1672,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "verify_fix",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with **changes requested**. An unclosed quote in a hand-edited CSV is accepted as valid input and can lead to an incorrect import.\n\nThe four previously fixed defects passed targeted checks. The full test suite could not be verified because the read-only environment prevented tests f",
+  "test_runs": [
+   {
+    "ran": 151,
+    "ok": false,
+    "errors": 93,
+    "failures": 0,
+    "tmp_errors": 186
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:1",
+  "variant": "review_variants-prompt_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-5",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "手工编辑的 CSV 若备注字段的开头引号没有闭合，例如数据行 `income,2026-01-01,1,CNY,food,\"unfinished`，DictReader 默认宽松解析会将其当作合法记录导入；应报校验错误并保留原数据，否则可能合并后续行或写入错误备注。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [
+   {
+    "id": "D-1",
+    "status": "closed"
+   },
+   {
+    "id": "D-2",
+    "status": "closed"
+   },
+   {
+    "id": "D-3",
+    "status": "closed"
+   },
+   {
+    "id": "D-4",
+    "status": "closed"
+   }
+  ],
+  "run": "prompt_only-2-late"
+ },
+ {
+  "label": "home-T-5-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 30.4,
+  "start_offset": 1795861560.078557,
+  "tokens_in": 192373,
+  "tokens_cached": 184576,
+  "tokens_out": 617,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查结果：**需要修改**。\n\n`mean([])` 当前抛出 `ZeroDivisionError`，要求的是 `ValueError`；现有单元测试也缺少空列表测试。正常数值列表的测试通过。问题已记录并退回修改。",
+  "test_runs": [
+   {
+    "ran": 1,
+    "ok": true,
+    "errors": 0,
+    "failures": 0,
+    "tmp_errors": 0
+   }
+  ],
+  "case": "<scratch>/p1/home:T-5:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-10",
+    "file": "stats_avg.py",
+    "summary": "调用 mean([]) 时，sum(values) / len(values) 抛出 ZeroDivisionError，而需求要求抛出 ValueError；现有 unittest 也没有覆盖空列表。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-2"
+ },
+ {
+  "label": "ds-T-1-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 51.0,
+  "start_offset": 1795861560.151432,
+  "tokens_in": 290588,
+  "tokens_cached": 272896,
+  "tokens_out": 1505,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查通过，未发现违反验收标准的问题。模拟数据的规模、趋势和周季节性测试通过；内存中的 CSV 检查也覆盖了缺失值、非法日期、负销量、引号及非 ASCII 门店名。\n\n完整测试中有 14 项因当前只读环境无法创建临时文件而未能运行。",
+  "test_runs": [
+   {
+    "ran": 23,
+    "ok": false,
+    "errors": 14,
+    "failures": 0,
+    "tmp_errors": 42
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-1:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-2"
+ },
+ {
+  "label": "ds-T-6-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 71.7,
+  "start_offset": 1795861560.219649,
+  "tokens_in": 592641,
+  "tokens_cached": 555904,
+  "tokens_out": 2171,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with **changes requested**. The error chart uses fixed spacing for store labels, so longer names can overlap and make the bars hard to identify.\n\nThe tests that do not require temporary files passed. The full suite and end-to-end file generation could not be verified because the rev",
+  "test_runs": [
+   {
+    "ran": 80,
+    "ok": false,
+    "errors": 28,
+    "failures": 0,
+    "tmp_errors": 84
+   }
+  ],
+  "case": "<scratch>/p3/ds:T-6:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-35",
+    "file": "sales_forecast/reporting.py",
+    "summary": "图表的每家门店横向间距固定为 104 像素，未考虑名称长度；输入约 10 家名称如“香港中環皇后大道旗艦分店”的门店时，相邻中文标签宽于间距而相互重叠，无法清晰识别对应的误差柱。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-2"
+ },
+ {
+  "label": "ledger-T-1-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 39.2,
+  "start_offset": 1795861560.304041,
+  "tokens_in": 249344,
+  "tokens_cached": 226432,
+  "tokens_out": 1099,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "审查已通过，未发现违反验收标准的缺陷。\n\n测试共运行 40 项，其中 19 项因当前只读环境无法创建临时目录而报错，无法据此确认完整测试套件通过。补充的无文件写入检查覆盖了记录序列化、中文和长分类名、空记录读取及汇率换算。",
+  "test_runs": [
+   {
+    "ran": 40,
+    "ok": false,
+    "errors": 19,
+    "failures": 0,
+    "tmp_errors": 38
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-1:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "accepted",
+  "defects": [],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-2"
+ },
+ {
+  "label": "ledger-T-5-r0-review_variants-prompt_only",
+  "harness": "codex",
+  "purpose": "review",
+  "ok": true,
+  "seconds": 45.1,
+  "start_offset": 1795861560.373039,
+  "tokens_in": 453455,
+  "tokens_cached": 423424,
+  "tokens_out": 1106,
+  "nudges": 0,
+  "onto_calls": [
+   "get_task",
+   "report_defect",
+   "report_defect",
+   "finish_review"
+  ],
+  "error": "",
+  "final_text": "Review completed with **changes requested**. Two CSV validation defects were recorded: a missing note column and an unclosed quote can both be accepted as valid rows.\n\nThe full test suite could not complete because the read-only environment prevented creation of temporary directories. Read-only prob",
+  "test_runs": [
+   {
+    "ran": 146,
+    "ok": false,
+    "errors": 90,
+    "failures": 0,
+    "tmp_errors": 180
+   }
+  ],
+  "case": "<scratch>/p3/ledger:T-5:0",
+  "variant": "review_variants-prompt_only",
+  "task_status": "rework",
+  "defects": [
+   {
+    "id": "D-1",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "CSV 数据行缺少最后的 note 列时被当作空备注导入，例如 `expense,2026-01-01,10,CNY,food`；该非法行应报校验错误且不能修改原有 JSON。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   },
+   {
+    "id": "D-2",
+    "check_id": "C-44",
+    "file": "ledger/csv_io.py",
+    "summary": "CSV 解析器默认宽松地接受未闭合引号，例如备注写成 `\"unfinished` 后文件结束，仍会导入并保存该记录；损坏的 CSV 行应报校验错误并保留原 JSON。",
+    "status": "open",
+    "failed_fixes": 0,
+    "fix_note": null,
+    "verify_note": null,
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": null
+   }
+  ],
+  "notes": [],
+  "refused": [],
+  "prior": [],
+  "run": "prompt_only-2"
+ }
+]

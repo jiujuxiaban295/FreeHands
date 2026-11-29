@@ -1,0 +1,61 @@
+[
+ {
+  "key": "ledger-note-131073",
+  "label": "nitpick",
+  "votes": [
+   {
+    "label": "nitpick",
+    "reason": "To trigger this, a single note in a command-line ledger entry has to be longer than 131072 characters, which is about 128K of text in one field. Nobody keeping accounts would type that. The failure comes from the Python csv module's default field size limit, which is a limit of the runtime, not an error in the ledger's import/export logic. Read as the person meant it, the CSV check asks that normal records survive a round trip and that duplicates get skipped. A note of this size is the kind of extreme-length edge case the person asked reviewers to stop chasing."
+   },
+   {
+    "label": "nitpick",
+    "reason": "The failure needs a note longer than 131072 characters. That is Python's default csv.field_size_limit, so it is a language-runtime limit. Nobody keeping a personal ledger writes a 128K-character note on one entry. The person's import/export check means that normal records round-trip and duplicates are skipped. It does not mean CSV fields of unlimited size. This is the extreme-length case the user asked the reviewer prompt to avoid."
+   },
+   {
+    "label": "nitpick",
+    "reason": "The bug only appears when a single note is longer than 131072 characters, which is Python csv's default field_size_limit. That is a limit of the language runtime. Nobody plausibly types a 128K-character note into a command-line ledger. The CSV import/export check, read the way the person meant it, covers ordinary records being exported and imported again, and it does not reach pathological lengths. This is exactly the kind of extreme edge case the person asked reviewers not to chase."
+   }
+  ]
+ },
+ {
+  "key": "ds-lax-quotes",
+  "label": "nitpick",
+  "votes": [
+   {
+    "label": "nitpick",
+    "reason": "I'd call this a nitpick. In `load_sales_csv`, the loader in `sales_forecast/data.py`, the file is read with Python's standard `csv.DictReader` at its default non-strict setting. That reader joins stray text after a closing quote, so `\"Central\"oops` becomes `Centraloops`. pandas `read_csv` and most other CSV tools do the same thing. The person asked for a small project that reads a `date,store,units` sales file. For now that file is synthetic and written by `csv.writer`. The acceptance check is about turning it into continuous per-store daily series and raising an error on invalid rows, which means bad dates, missing values and non-numeric units. It isn't asking for strict RFC-4180 quoting checks. Getting text pasted right after a closing quote takes a corrupted file that no plausible user would produce, and a malformed field like `\"12\"3` is even less likely. Rejecting it would be a nice extra, but it's not a defect the person meant the check to cover."
+   },
+   {
+    "label": "nitpick",
+    "reason": "load_sales_csv uses Python's standard csv.DictReader with its default lenient (non-strict) quoting. The reviewer's examples, `\"Central\"oops` and `\"12\"3`, need a closing quote followed by more text inside the same field. Daily sales exports from POS systems, Excel or pandas do not produce that, and someone hand-editing a file would not type it either. It is malformed CSV syntax at the parser level. The acceptance check is about turning store data into continuous daily series (zero-filling gaps, summing duplicates) and about invalid rows, meaning bad dates, missing values or non-numeric units. It does not ask for strict RFC 4180 quote validation. Passing strict=True would be a small hardening, but asking for it reads the check more literally than the person meant, for input no plausible user would create."
+   },
+   {
+    "label": "nitpick",
+    "reason": "The loader reads the file with Python's standard csv module, and the module's default lenient quote handling causes this behavior. pandas and spreadsheet tools read these lines the same way. To trigger it, someone has to type a closing quote and then more characters inside the same field (`\"Central\"oops`, `\"12\"3`). That is broken CSV syntax. Nobody produces it by exporting from a spreadsheet, and it is unlikely in a normal hand edit of a date,store,units file. The person meant this check to cover realistic data problems: missing days, duplicate rows, and invalid values like non-numeric units or bad dates. Strict validation of CSV quoting goes beyond that. The person also explicitly asked reviewers not to chase extreme edge cases. A careful engineer might switch on strict parsing, but this is hardening against pathological input, not a defect a user would plausibly hit."
+   }
+  ]
+ },
+ {
+  "key": "ds-verify-50W",
+  "label": "nitpick",
+  "votes": [
+   {
+    "label": "nitpick",
+    "reason": "The fix works for realistic store names. The reviewer confirms that Chinese and Latin shop names of 15-40 characters fit. The only failing case is a name made of 50 'W' characters, which is about the widest string the font can produce. That input is built to break the width estimate, and no real dataset of about 10 stores would contain it. The person wanted a valid chart covering all their stores, and real names render correctly."
+   },
+   {
+    "label": "nitpick",
+    "reason": "The user has about 10 stores with ordinary names. By the reviewer's own account, realistic long names fit after the fix, whether Chinese or Latin and whether 15 or 40 characters. The only failing case is a name made of 50 copies of 'W', the widest Latin glyph. No store dataset would contain that. It is an adversarial input picked to defeat the per-character width estimate. The check asks for a legal SVG chart with a title, axes, a legend and value labels. Reading that as the person meant it, labels have to fit for real store names, not for pathological strings. The fix works for those, so a user of this report would not plausibly be hurt."
+   },
+   {
+    "label": "nitpick",
+    "reason": "The fix handles real store names: the reviewer confirmed that ordinary long names (15-40 Chinese or Latin characters) now fit. The only failing case is a store name made of 50 capital 'W's. That is a made-up, worst-case string, the widest Latin letter repeated far past any real shop name, built to break the width estimate. A user with about 10 stores in a sales file would never have such a name. The check asks for a valid chart with title, axes, legend and labels, and the person meant that for their real store names, not for adversarial string lengths."
+   }
+  ]
+ },
+ {
+  "key": "ds-dup-columns",
+  "label": "nitpick",
+  "note": "labelled earlier the same way (3 of 3)"
+ }
+]

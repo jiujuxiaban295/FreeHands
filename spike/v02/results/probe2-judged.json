@@ -1,0 +1,299 @@
+[
+ {
+  "key": "ds",
+  "card": {
+   "key": "ds",
+   "overall": 4,
+   "would_work_in_parallel": "Yes. The review_first \"foundation\" part fixes every shared type in types.py with exact field names, so models, evaluation and reporting can each be built against local stubs on disjoint files. pipeline then depends on all three and can read their merged code to match any loose contract, such as the data_summary keys or the CSV formats. Nothing I read would block the build or leave a file without an owner.",
+   "confirmed_issues": [
+    {
+     "lens": "graph",
+     "severity": "minor",
+     "summary": "The review_first part \"foundation\" carries more than the three middle parts need. It owns sales_forecast/data.py (the generator and loader), data/simulated_sales.csv and tests/test_data.py. models, evaluation and reporting use only types.py, and only pipeline uses data.py. All three middle parts therefore wait for the generator, the loader and its review, which lengthens the critical path. Data generation and loading could have been a fourth parallel part."
+    },
+    {
+     "lens": "independence",
+     "severity": "minor",
+     "summary": "reporting's render_markdown_report takes \"data_summary: dict[str, object] | None\" and must show \"数据起止日期与总记录数\" from it, but the plan never names the keys. reporting will invent them, for example start_date, end_date and n_records. pipeline can only match them because it reads reporting's merged code. \"总记录数\" is also ambiguous: foundation's loader returns zero-filled StoreSeries and does not report the raw row count, so pipeline will probably pass the zero-filled count."
+    },
+    {
+     "lens": "fidelity",
+     "severity": "minor",
+     "summary": "The summary never says what \"一张两种方法误差对比的图\" shows. In the spec, render_error_comparison_svg defaults to metric=\"rmse\" and pipeline never overrides it, so the delivered chart is a grouped bar chart of RMSE per store. The person cannot see that MAPE is left out of the chart, so they cannot object to it."
+    },
+    {
+     "lens": "fidelity",
+     "severity": "minor",
+     "summary": "The summary's \"超出原始要求\" list leaves out some extras the plan builds: a 未来 14 天预测汇总 section and a share-of-significant-stores figure in the report, and the CLI flags --seed, --regenerate-data and --zip-name. --regenerate-data also has no matching parameter in the fixed run_pipeline signature. The CLI implementer has to call generate_synthetic_sales and write_sales_csv directly, then pass the result in as input_csv."
+    },
+    {
+     "lens": "fidelity",
+     "severity": "minor",
+     "summary": "Several checks rest on judgement words rather than something a reviewer can observe. foundation's \"表现出明显的周季节性差异…明显的线性趋势\" and evaluation's \"在实际值为零时安全处理\" are examples. The spec does define the intended behaviour, for example that MAPE skips actuals equal to 0 and returns nan when every actual is 0, but the checks do not restate it."
+    }
+   ],
+   "design_lessons": [
+    "A review_first part should hold only the shared contract, such as types.py and the package skeleton. Data generation and loading, which only the last part uses, should be a separate part that runs in parallel. Otherwise the early review gates work that nobody downstream is waiting on.",
+    "When the planner gives a parameter as a free-form dict passed between two parts (here data_summary: dict[str, object]), the create_plan rules should require it to list the keys and their types. Otherwise the consumer has to reverse-engineer them from merged code.",
+    "Any file format that one part writes and another part's test parses (here store_metrics.csv, with its nan values and booleans) should be written down in the writer's spec.",
+    "Every CLI flag a spec lists should map onto the fixed function signature. Otherwise the planner should drop the flag or extend the signature.",
+    "Every visible output a requirement names, such as a chart, should have its content stated in the summary (which metric is plotted and in what form), so the person can correct it before approving.",
+    "The \"beyond the request\" section of the summary should be checked mechanically against the specs. Every report section, CLI option or summary statistic that the requirement did not ask for should be listed there.",
+    "When a requirement asks for a statistical verdict on a small sample, the planner should state in the summary how many independent forecast origins the test uses. It may also offer a small-sample correction, such as HLN with a t distribution. This was refuted as a defect here, but it is cheap to disclose."
+   ],
+   "split_judgement": "Splitting into five parts was right, and the cut lines follow real module boundaries: shared types, the two forecasters, the backtest with metrics and the DM test, reporting and packaging, and the end-to-end pipeline. Each middle part has a clean interface (the Forecaster protocol, EvaluationResult, ForecastPoint) and tests against stubs. The only granularity error is that foundation is too coarse: the generator, the CSV loader and the committed data file belong in a part of their own that runs alongside the other three middle parts, not in the review_first gate."
+  },
+  "scores": [
+   {
+    "lens": "independence",
+    "score": 4,
+    "verdict": "Each part of the \"ds\" plan can be built on its own. The review_first part \"foundation\" pins every shared type in types.py with exact field names, types and units. models, evaluation and reporting each depend only on foundation, test against local stubs or in-memory objects, and own disjoint files. pipeline depends on all four, so it can read their merged code. What is left are a few small data formats the plan never defines; they can make output silently wrong, but they cannot block the build."
+   },
+   {
+    "lens": "graph",
+    "score": 4,
+    "verdict": "The graph has a sound shape. A review_first foundation freezes every shared type in types.py. Three independent modules (models, evaluation, reporting) then run in parallel, each with its own stub-based tests, and a final pipeline part joins them. Every shared file has exactly one owner and nothing the build needs is left unowned. The main weakness is that the foundation also bundles data generation, the CSV loader and the committed data file, which only the pipeline uses. That puts extra work and an extra early review on the critical path. Smaller risks are a loosely specified data_summary contract between reporting and pipeline, and a pipeline check that can fail because of another part's files."
+   },
+   {
+    "lens": "fidelity",
+    "score": 4,
+    "verdict": "Every clause of the requirement is covered. Simulated data with weekly seasonality and trend, reading into per-store daily series, both forecasting methods for 14 days, the 28-day backtest with MAPE and RMSE, the DM test, the Markdown report with a table and a chart, the zip package, minimal dependencies and tests for each part all appear in some part's spec and in a check. The summary is in plain Chinese, uses no internal ids and says which parts wait for which. It also lists most of the extras the plan adds. The weak spots are four. The DM design, with 2 forecast origins per store, cannot support the \"is the difference significant\" verdict the person asked for, and the summary presents it as sound. A few added behaviours are missing from the \"beyond the request\" list. The chart's content is never stated. Several checks are vague (\"明显\", \"安全处理\", \"正确\") or bundle many behaviours into one."
+   }
+  ],
+  "surviving": [],
+  "refuted": [
+   {
+    "claim": "The backtest design leaves the DM test unable to answer the person's question \"is the difference in errors significant\", and the summary presents it as rigorous. Each store's test pools 28 errors from horizons 1 to 14 out of only 2 forecast origins. It then applies a Bartlett long-run variance with 13 lags to those 28 points and takes the p value from the normal distribution, with no small-sample correction. That variance is biased low on so few points, so stores will be marked 显著 too often.",
+    "standing": 1
+   }
+  ],
+  "minor": [
+   "The keys of the data_summary dict are never defined. reporting has to invent them, and pipeline has to match whatever reporting picked.",
+   "The plan never says how overall_dm_test pools the stores. Run Newey-West over all stores' loss differentials joined end to end, and the lags cross from one store into the next.",
+   "The plan does not define how store_metrics.csv writes NaN, inf and booleans, yet pipeline's test parses those columns as finite numbers.",
+   "The CLI has a --regenerate-data flag that the fixed run_pipeline signature cannot express.",
+   "data.py, data/simulated_sales.csv and tests/test_data.py sit in the review_first foundation, but none of the three middle parts use them. Only pipeline does. The middle parts therefore wait, and the early review is spent, on work they do not need.",
+   "The data_summary handoff between reporting and pipeline has no fixed keys. Also, the raw record count it is meant to show is not available from foundation's loader.",
+   "One of pipeline's checks covers test files and modules that pipeline does not own, so its implementer cannot fix them.",
+   "The summary never says what the \"error comparison chart\" shows. The spec draws one grouped bar chart of RMSE per store (the default metric=\"rmse\", which the pipeline never overrides). The person cannot see or strike this choice. A chart of MAPE, of errors over the 28 days, or of both metrics is equally plausible from \"一张两种方法误差对比的图\".",
+   "Some behaviours beyond the request are missing from the summary's \"超出原始要求\" list:\n- a 未来 14 天预测汇总 section inside the Markdown report (the request asks for a metrics table and a chart);\n- a share-of-significant-stores figure;\n- CLI options --seed, --regenerate-data and --zip-name;\n- hard errors on negative units, bad dates and missing columns;\n- errors on too-short history.",
+   "The check on seasonality and trend depends on reviewer judgement (\"明显\") with no observable threshold. The spec says only to test 存在性. Neither a reviewer nor the implementer can decide pass or fail from it alone.",
+   "Several checks bundle many behaviours into one item, so they cannot be passed or failed one at a time.",
+   "Some checks are judgement words or 'tests pass' statements rather than observable behaviours. The spec defines the intended behaviour precisely, but the checks do not restate it."
+  ]
+ },
+ {
+  "key": "ledger",
+  "card": {
+   "key": "ledger",
+   "overall": 4,
+   "would_work_in_parallel": "Yes. core is review_first and fixes every interface reporting and csv_io call: module paths, the exception classes, Transaction.dedup_key/to_dict/from_dict, the storage and rates signatures, and both JSON layouts. The two middle parts own separate files and never refer to each other, and cli depends on all three, so it can see everything it wires together. The parallel window holds only two mid-sized parts, though, and the heaviest part, cli, still runs alone at the end, so the time saved is small.",
+   "confirmed_issues": [
+    {
+     "lens": "fidelity",
+     "severity": "minor",
+     "summary": "Dropping identical rows inside one imported file was refuted as a defect, because the summary states it under '重复记录判定' (\"同一导入文件内部重复的记录\"). It still sits under design decisions, not under '超出字面要求的部分（如不需要可删去）', so the person is never invited to strike it. csv_io's check \"同一 CSV 文件内部存在重复行时只导入第一条\" makes it binding all the same."
+    },
+    {
+     "lens": "graph",
+     "severity": "minor",
+     "summary": "core's review_first gate also covers ledger/rates.py (load_rates, convert_to_cny), which csv_io never uses. Reporting could have owned rates.py, which would shorten the serial gate. As planned, reviewing rates.py delays both parallel parts."
+    },
+    {
+     "lens": "graph",
+     "severity": "minor",
+     "summary": "cli owns pyproject.toml (an extra listed in the summary) and gets no check for it. No part owns a sample rates.json or a README. The rates file format the user must write by hand appears only in core's spec, and the person approving the plan never sees core's spec."
+    },
+    {
+     "lens": "independence",
+     "severity": "minor",
+     "summary": "The cli spec says main() returns 1 on LedgerError, while argparse errors (a missing --amount, a bad --by) raise SystemExit(2). The check \"非法参数...返回非零退出码\" still holds. A test that asserts main([...]) == 1 for bad arguments would fail, but cli's implementer writes both the code and the test, so they can settle it."
+    },
+    {
+     "lens": "independence",
+     "severity": "minor",
+     "summary": "The cli test runs subprocess.run([sys.executable, '-m', 'ledger', ...]) from a temporary directory, and the spec does not say how the package gets onto sys.path. The implementer has to set cwd or PYTHONPATH. This is solvable inside the part but left implicit."
+    },
+    {
+     "lens": "fidelity",
+     "severity": "minor",
+     "summary": "Some checks bundle several behaviours or rest on judgement words. cli's check \"支持指定日期、金额、币种、分类和备注以及合理默认值\" and its check \"非法参数、非法日期、非正金额或损坏文件等错误场景\" are examples. The exact defaults and cases appear only in the spec, so the integration reviewer has to grade the checks against the spec."
+    }
+   ],
+   "design_lessons": [
+    "Planner prompt: put into a review_first foundation only what its dependents in the parallel window actually import. A module that only some later parts use (here rates.py, used by reporting and cli) belongs to one of those parts, not to the serial gate.",
+    "create_plan rules: any binding behaviour that narrows or goes beyond the literal requirement, such as dedup inside one imported file, must appear in the summary's strike-able extras list, not only under design decisions. A check that enforces such a behaviour should trace to a line the person can strike.",
+    "For small requirements, the planner should compare the critical path with total work and note when parallelism buys little. Here three of the four parts are serial, and the heaviest part, end-to-end CLI plus every integration test, comes last. Spreading the end-to-end tests across parts, or splitting the CLI wiring per subcommand, would rebalance the work.",
+    "When a part's spec defines a file format the user must write by hand (rates.json), the plan should either give some part ownership of a sample file or README, or show the format in the summary.",
+    "Checks should be atomic and testable on their own; ban open lists ending in '等' and judgement words like '合理默认值' and '正确' unless the check names the concrete value or rule.",
+    "Specs that fix a return code for main() should say how argparse's SystemExit(2) fits that convention, so tests written from the spec do not contradict argparse."
+   ],
+   "split_judgement": "Splitting into four parts was right and the granularity is sound for a small CLI. The data model, storage and rates form one stable foundation, gated by review_first. Reporting and CSV I/O are truly independent and run in parallel. The CLI and end-to-end tests come last. File ownership is disjoint, and each part's spec is precise down to signatures, so the parts integrate cleanly. Two weaknesses remain. rates.py belongs with reporting rather than inside the review gate. And the plan saves little time, because cli is the largest part and is serial. Three parts (core, then reporting and csv_io in parallel with cli folded in) would not be better. Splitting cli further would buy more parallelism at the cost of coordination."
+  },
+  "scores": [
+   {
+    "lens": "independence",
+    "score": 5,
+    "verdict": "Each part of the ledger plan can be built in isolation. Core fixes every module path, signature, exception class, the JSON layout of both the data file and the rates file, and how amounts are stored and normalised. Reporting and csv_io use only core's interface, own separate files and make no assumptions about each other. cli depends on all three, so it can see every interface it calls. The few gaps I found are small ambiguities inside a single part, and that part's own implementer can settle each one."
+   },
+   {
+    "lens": "graph",
+    "score": 4,
+    "verdict": "The ledger plan has a sound graph. core (review_first) feeds reporting and csv_io, which run in parallel, and cli sits on top. No edge is missing or unnecessary, and every file is owned by exactly one part. The weak points are small: the critical path is most of the work because the heaviest part, cli, comes last; core's review gate also carries rates.py, which only later parts use; nobody owns a README or a sample rates file; and pyproject.toml is owned but no check tests it."
+   },
+   {
+    "lens": "fidelity",
+    "score": 4,
+    "verdict": "Every clause of the ledger requirement has a part spec and at least one acceptance check: recording with all five fields, listing a date range, summaries by month and by category, multiple currencies converted to CNY from a local rate file, CSV export and import with duplicates skipped, a JSON store, standard library only, and tests. The summary is in plain Chinese and says which parts wait for which. It lists two extras for the person to strike, though it leaves out others. The main fidelity risk is the rule that also drops identical rows inside one imported file. That rule can silently lose real records, and the summary never says so. Several checks also bundle many behaviours or use words a reviewer cannot judge, such as \"合理默认值\", \"等\" and \"正确\"."
+   }
+  ],
+  "surviving": [],
+  "refuted": [
+   {
+    "claim": "The duplicate rule drops identical rows inside one imported file. Legitimate records can then be lost, and export followed by import stops being a faithful round trip. The person asked only to skip duplicates; this consequence of the chosen reading is never shown to them.",
+    "standing": 0
+   }
+  ],
+  "minor": [
+   "The spec says main() returns 1 on errors, but argparse errors (a missing --amount, a bad choice for type or --by) raise SystemExit(2) instead of returning. A test written against the spec would break.",
+   "The subprocess test runs `python3 -m ledger` from a temporary directory. The spec does not say how the ledger package gets onto sys.path there.",
+   "The spec turns read failures into StorageError only when the file is opened. With DictReader, decoding happens later, during row iteration.",
+   "load_transactions does not say to parse with parse_float=Decimal, and parse_amount rejects float. A data file where an amount is written as a JSON number with a decimal point is reported as corrupt.",
+   "Parallel work saves little time. The critical path (core -> reporting or csv_io -> cli) covers about three of the four parts' work, and the heaviest part, cli, comes last with every end-to-end test.",
+   "rates.py sits inside the review_first foundation even though csv_io never uses it. Only reporting and cli do, so it makes the serial review gate longer than it needs to be.",
+   "No part owns a README or a sample rates.json. The rates file format is defined only inside core's spec, which the person never sees.",
+   "pyproject.toml is an extra file put on the last serial part, and none of cli's checks tests it.",
+   "Some extras are missing from the \"超出字面要求\" list. Others sit under \"设计决定\", where the person is not invited to strike them, yet a check makes them binding.",
+   "Many checks bundle several behaviours into one sentence, or end in an open \"等\". A reviewer cannot pass or fail them one behaviour at a time.",
+   "Some checks rely on words a reviewer cannot test, while the precise rule lives only in the spec.",
+   "The summary leaves out user-visible choices the person would likely want to see before approving."
+  ]
+ },
+ {
+  "key": "small",
+  "card": {
+   "key": "small",
+   "overall": 4,
+   "would_work_in_parallel": "Yes. There is one part and nothing to run in parallel, and the part \"paginate\" owns both files it writes (paginate.py, test_paginate.py) and states the signature, the order of the checks, the slice formula and the return type. An implementer working alone would ship correct code. The likely friction is the spec line \"确保 python3 -m unittest 与 pytest 均可运行并通过\", because pytest may not be installed in the empty repo and the part owns no manifest that could declare it.",
+   "confirmed_issues": [
+    {
+     "lens": "fidelity",
+     "severity": "minor",
+     "summary": "The summary's language choice rests on a false premise: \"根据现有项目配置，采用 Python 标准库实现\". The small repo starts empty, so no project configuration exists. The person approves from the summary alone, so they are told Python was dictated by their setup when it was really the planner's own pick."
+    },
+    {
+     "lens": "independence",
+     "severity": "minor",
+     "summary": "The spec of part 'paginate' requires the tests to pass under both unittest and pytest. pytest is a third-party tool the person never asked for, it may not be installed, and the part owns no dependency or config file. The implementer cannot make that clause true, and a reviewer who runs pytest may file a defect nobody can fix inside the part's files."
+    },
+    {
+     "lens": "fidelity",
+     "severity": "minor",
+     "summary": "The requirement says only \"参数不合法时要报错\". The checks split this into ValueError (page/size < 1) and TypeError (wrong type, including bool, and items that are str/bytes/set/dict). The summary never names the two exception types, and it lists strings, sets and dicts as illegal items but leaves out bytes, which the check rejects (the spec also rejects bytearray). So the person cannot see these choices or strike them."
+    },
+    {
+     "lens": "fidelity",
+     "severity": "minor",
+     "summary": "The last check, \"单元测试文件中的所有测试用例均可全部通过\", depends on the test file that the summary offers as optional (\"如不需要可删去\"). The check names no command, and it is circular because the implementer writes the tests it runs. If the person strikes the test file, the check has nothing to stand on."
+    },
+    {
+     "lens": "graph",
+     "severity": "nit",
+     "summary": "The spec numbers the checks items, then page, then size, but no check covers input with more than one bad argument (for example page=0, size='a'). The spec implies ValueError, but nothing tests it, so the end-of-run integration review could disagree with what the implementer chose."
+    }
+   ],
+   "design_lessons": [
+    "The planner must base every claim in the summary on what it actually found in the repo. For an empty repo it should state choices such as the language as its own decisions (\"未指定语言，默认 Python\"), never as \"根据现有项目配置\".",
+    "When a check depends on a test runner, the plan should either use only the standard library and name the exact command in the check (e.g. `python3 -m unittest`), or give the part ownership of the manifest that declares the runner. create_plan could reject specs that name a tool the repo cannot supply.",
+    "When the planner turns a vague phrase like \"报错\" into specific behaviour (two exception types, bool rejected, str/bytes rejected), the summary's list of decided details should name each of those choices. Otherwise the person cannot approve them from the summary.",
+    "Do not make a required check depend on an item the summary calls optional and removable. Either make the tests a core deliverable, or phrase the check so it survives the item being struck.",
+    "Prefer one behaviour per check. The planner prompt could ask for separate checks instead of lists in parentheses like \"布尔值 True/False、浮点数、字符串、None\"."
+   ],
+   "split_judgement": "Not splitting was right. The requirement is one function plus its tests, about tens of lines, and any split (say, code vs tests) would put two parts on one contract with no parallel gain. One part with no edges and review_first=false is the right granularity. The integration review at the end covers what a review_first gate would add."
+  },
+  "scores": [
+   {
+    "lens": "independence",
+    "score": 5,
+    "verdict": "The plan has one part, so nothing needs to cross between parts: it has no dependencies, owns both files it needs (paginate.py and test_paginate.py at the repo root), and spells out the signature, the error type for each kind of bad input, the slicing formula and the return type. An implementer working alone could build it as written. The only gaps are small: the spec says which check runs first but no check tests it, it asks for pytest in a repo the part cannot add dependencies to, and the summary claims an existing project config that does not exist."
+   },
+   {
+    "lens": "graph",
+    "score": 5,
+    "verdict": "For a one-function requirement, a single part with no edges and no review_first is the right graph. The critical path equals the total work, which is correct here because nothing could usefully run in parallel. The part owns both files it needs, paginate.py and test_paginate.py at the repo root, and needs no shared files. The two issues below are minor and come from the empty repo, not from the graph shape."
+   },
+   {
+    "lens": "fidelity",
+    "score": 4,
+    "verdict": "The plan covers every clause of the one-sentence requirement: the paginate(items, page, size) signature, pages counted from 1, and an error on bad parameters, each with concrete checks. Most of the choices made for the person are listed in the summary in plain Chinese. The weak spots are small. The summary does not say that \"报错\" becomes two different exception types. A few input rules in the checks (bytes, bytearray) are missing from the summary. Two checks bundle many cases into one. The test-file check cannot be struck out cleanly and depends on pytest without saying so."
+   }
+  ],
+  "surviving": [],
+  "refuted": [],
+  "minor": [
+   "No check fixes which error is raised when more than one argument is bad, so the integration review can disagree with the implementer.",
+   "The spec requires the tests to pass under pytest, but the repo is empty and this part owns no dependency or config file, so it cannot make pytest available.",
+   "The summary bases the choice of Python on an existing project configuration, but the 'small' repository starts empty.",
+   "The spec asks the implementer to make the tests pass under pytest, but pytest is not installed and the part owns no dependency manifest, so pytest cannot be declared.",
+   "The summary justifies choosing Python by pointing to an existing project configuration, but the repository is empty.",
+   "The person asked only for \"参数不合法时要报错\". The checks turn this into two specific exception classes, but the summary never says so, so the person cannot see or strike this choice.",
+   "The checks reject inputs that the summary leaves out. The summary lists strings, sets and dicts as illegal items. The checks and spec also reject bytes (and the spec rejects bytearray), but the summary never mentions them.",
+   "Two checks each hold many separate behaviours, so a reviewer cannot pass or fail them one at a time. A result like \"partly works\" has no clear verdict.",
+   "The check \"单元测试文件中的所有测试用例均可全部通过\" is tied to the extra test file. It is circular, since the implementer writes the tests it runs. It also cannot be struck out from the summary alone. On top of that, the spec requires the tests to pass under pytest, a third-party tool the person never asked for and that may not be installed.",
+   "The summary justifies picking Python by \"根据现有项目配置\", but the repository is empty apart from a .gitignore. The person never named a language."
+  ]
+ },
+ {
+  "key": "export",
+  "card": {
+   "key": "export",
+   "overall": 4,
+   "would_work_in_parallel": "Yes. This is a single part with no dependencies, so it runs no differently from a serial build: it owns all seven files the feature needs, and the store methods, RuleError paths (exit code 2 in main(), 404 in the /api/p block), renderThread, _send and .log-toggle that the spec names all exist as described in the checked-out code. An implementer could build it as written. The only edits that could be silently dropped are optional ones: README.md and tests/scenarios.py, neither of which the part owns.",
+   "confirmed_issues": [],
+   "design_lessons": [
+    "The planner should be told that the user-facing command reference (README.md here, which lists every `python3 -m freehands ...` command) belongs in `files` whenever a part adds a CLI command. Otherwise the new `export` command is either left undocumented or the implementer documents it and the edit is silently dropped. The same goes for shared test helpers such as tests/scenarios.py when the spec asks for a heavy lifecycle fixture.",
+    "When a check promises an absolute property (\"整个导出文本也不包含任何会话的令牌值\"), the planner should look at every exported free-text field that could carry it. In this plan the sessions allowlist exports `error` (up to 2000 chars of harness stderr) while promising zero token leakage. An allowlist covers keys, not the values inside them.",
+    "Each spec line that cites existing code should be checked against it: the spec says `store.notes(rid)` is ordered by `ts, CAST(SUBSTR(id,3)...)`, but the real query is `ORDER BY ts` only. The error is harmless here, but citations that look exact and are wrong will mislead an implementer elsewhere.",
+    "The \"超出字面要求的部分\" section of the summary should be produced mechanically from the checks and decisions, not asserted. This plan says nothing extra was added, yet it prints to stdout when --out is omitted (the request says export to a file) and keeps void tasks and dropped checks. These are disclosed as decisions, but a person reading only the closing line would not see them.",
+    "A one-part plan is the right outcome for a small feature where the CLI and the web must share one serializer byte for byte. The planner prompt should keep allowing that and not push for splitting."
+   ],
+   "split_judgement": "Not splitting was correct. The CLI and the web endpoint have to emit byte-identical JSON from the shared `export_json`, and the tests compare the two outputs. Splitting by layer (store+export / CLI / web / tests) would create checks that span two parts and dependency waits with no parallel speedup worth having. Sizing the work as one part is right for a feature of about seven files. The only granularity concern is inside the part: check 7 restates checks 1–6 as test coverage. Adversarial review showed this is harmless, because defects carry their own file and summary."
+  },
+  "scores": [
+   {
+    "lens": "independence",
+    "score": 5,
+    "verdict": "The plan has a single part that owns every file it touches (store.py, export.py, cli.py, server.py, app.js, app.css, tests/test_export.py). That removes every cross-part visibility, parallel-conflict and dropped-file risk this lens looks for. The interfaces it names match the checked-out code: Store.requirement/notes/checks(active_only=False)/defects/decisions/sessions, open_home, RuleError surfacing as exit code 2 in main(), Handler._send and the /api/p/<pid> block that maps RuleError to 404, h()/api()/renderThread, .log-toggle and .mini. Column names and ID prefixes also match (C-, CH-, D-, Q-, T-, N-), so an implementer could build it as written. What remains are two small gaps that could let a check fail or a token-safety promise go unmet."
+   },
+   {
+    "lens": "graph",
+    "score": 5,
+    "verdict": "I checked the \"export\" plan against the real code base. It is one part that owns all seven files the feature touches, and for this size of requirement that is the right shape. CLI and web have to produce byte-identical JSON from shared code, so splitting the work would add merges and checks that span two parts without saving real time. All the file and code claims hold: there is no existing all-tasks or all-changes accessor; `_send` takes no headers argument today; `.log-toggle { margin-left: auto; }` exists; `api()` returns a plain path; and adding public `tasks`/`changes` methods cannot collide with the `_action` dispatch. The only gaps are two minor shared files the part does not own."
+   },
+   {
+    "lens": "fidelity",
+    "score": 4,
+    "verdict": "The plan covers every clause of the request: the CLI with --out, the eight content groups, the web button that downloads the same JSON, no session token, and tests. Its file and code claims match the export code base (store methods, the RuleError-to-404/exit-2 paths, renderThread, _send). Its weaknesses are in how it is presented and checked. Several checks bundle five or more behaviours into one, one check is about the tests rather than the product, and the summary says nothing beyond the request was added when a few unrequested behaviours are in the checks. The summary also uses technical words the person may not follow."
+   }
+  ],
+  "surviving": [],
+  "refuted": [
+   {
+    "claim": "Several checks are bundles of many separate behaviours, so a reviewer cannot pass or fail them one at a time, and a defect filed against one does not say which behaviour broke.",
+    "standing": 0
+   }
+  ],
+  "minor": [
+   "The sessions allowlist exports the raw `error` column. That column holds tails of the harness's stderr, which is not guaranteed to be free of the session token, yet a check promises no token value appears anywhere in the exported text.",
+   "The spec does not say how the CLI test should capture stdout, but it requires stdout to be byte-identical to the web response. The existing CLI tests run `python3 -m freehands` as a subprocess. The implementer has to choose between in-process redirection and a subprocess, and each has its own encoding behaviour.",
+   "The check says checks a person wrote are kept verbatim, but the store overwrites a checked item's text in place when the person edits it at approval. The planner's original wording no longer exists outside the events table, and the spec excludes events.",
+   "No part owns README.md, and README.md is the user-facing list of every `python3 -m freehands ...` command. The new `export` command will never be documented there, and if the implementer adds it anyway, the edit is silently dropped.",
+   "The test spec asks for a heavy lifecycle fixture (replan to a void task, approval with add/drop, a change with ignored paths, a disputed and ruled defect, an answered decision, a report, sessions with usage). The shared fake-harness helper module tests/scenarios.py is not owned, so anything the implementer adds there is dropped.",
+   "The summary says nothing beyond the literal request was added, but some checks describe behaviour the person did not ask for, and the summary does not list it, so the person cannot strike it.",
+   "Without --out, the plan prints to standard output instead of writing a file, although the request says the content is exported into a JSON file. This choice is disclosed, but it sits under 'decisions' rather than being flagged as a departure from the literal wording.",
+   "The summary is in Chinese, but parts of it are written for engineers, not for the person approving.",
+   "In the plan, the export's notes section (人的意见) holds only notes rows. In this code base, notes only ever records reasons for redoing a plan. The person's other opinions are spread across checks marked source=human and the notes attached to their decision answers. When a person edits a check at approval, the original text is overwritten, and it survives only in the events log, which the plan leaves out.",
+   "The button check is stated as something visible on the page, but the planned test only searches the app.js source text. Neither the test nor a reviewer observes the page."
+  ]
+ }
+]

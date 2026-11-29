@@ -1,0 +1,40 @@
+[17:16:25] plan ds: [('foundation', [], True), ('models', ['foundation'], False), ('evaluation', ['foundation'], False), ('reporting', ['foundation'], False), ('pipeline', ['foundation', 'models', 'evaluation', 'reporting'], False)]
+[17:16:25] start dev-foundation (implementer/implement)
+[17:18:45] done dev-foundation: ok=True 140.0s in=490,297 (cached 480,512) out=23,313 calls=['get_task', 'submit_change']
+[17:18:46]   foundation is review_first: reviewing before release
+[17:18:46] start foundation-review0 (reviewer/review)
+[17:19:34] done foundation-review0: ok=True 48.7s in=332,551 (cached 303,360) out=1,336 calls=['get_task', 'report_defect', 'finish_review']
+[17:19:34]   foundation review round 0: rework; defects [('D-1', 'open')]
+[17:19:34] start foundation-rework1 (implementer/implement)
+[17:19:53] done foundation-rework1: ok=True 18.5s in=154,088 (cached 141,056) out=1,897 calls=['get_task', 'mark_fixed', 'submit_change']
+[17:19:53] start foundation-review1 (reviewer/review)
+[17:20:39] done foundation-review1: ok=True 45.8s in=291,535 (cached 262,656) out=1,149 calls=['get_task', 'verify_fix', 'finish_review']
+[17:20:39]   foundation review round 1: accepted; defects [('D-1', 'closed')]
+[17:20:39]   foundation merged into the requirement branch
+[17:20:39] start dev-models (implementer/implement)
+[17:20:39] start dev-evaluation (implementer/implement)
+[17:20:39] start dev-reporting (implementer/implement)
+[17:21:57] done dev-models: ok=True 77.7s in=350,316 (cached 340,608) out=14,337 calls=['get_task', 'submit_change']
+[17:21:57]   models merged into the requirement branch
+[17:22:00] done dev-evaluation: ok=True 81.1s in=232,505 (cached 221,440) out=19,098 calls=['get_task', 'submit_change']
+[17:22:00]   evaluation merged into the requirement branch
+[17:25:48] done dev-reporting: ok=True 308.6s in=2,952,932 (cached 2,922,624) out=57,929 calls=['get_task', 'submit_change']
+[17:25:48]   reporting merged into the requirement branch
+[17:25:48] start dev-pipeline (implementer/implement)
+[17:27:38] done dev-pipeline: ok=True 110.3s in=1,024,160 (cached 983,424) out=16,866 calls=['get_task', 'get_task', 'submit_change']
+[17:27:38]   pipeline merged into the requirement branch
+[17:27:38] integration task T-6: 17 files, 21 checks, code {'files': 18, 'lines': 11622}
+[17:27:38] start integration-review0 (reviewer/review)
+[17:28:33] done integration-review0: ok=True 54.8s in=672,859 (cached 634,496) out=1,438 calls=['get_task', 'report_defect', 'report_defect', 'finish_review']
+[17:28:33]   integration review round 0: rework; defects [('D-2', 'open'), ('D-3', 'open')]
+[17:28:33] start integration-rework1 (implementer/implement)
+[17:30:30] done integration-rework1: ok=True 116.8s in=1,355,521 (cached 1,319,808) out=15,175 calls=['get_task', 'mark_fixed', 'mark_fixed', 'submit_change']
+[17:30:30] start integration-review1 (reviewer/review)
+[17:31:38] done integration-review1: ok=True 67.7s in=687,574 (cached 656,384) out=1,702 calls=['get_task', 'verify_fix', 'verify_fix', 'report_defect', 'finish_review']
+[17:31:38]   integration review round 1: rework; defects [('D-2', 'closed'), ('D-3', 'closed'), ('D-4', 'open')]
+[17:31:38] start integration-rework2 (implementer/implement)
+[17:32:34] done integration-rework2: ok=True 56.6s in=498,421 (cached 477,696) out=5,120 calls=['get_task', 'mark_fixed', 'submit_change']
+[17:32:35] start integration-review2 (reviewer/review)
+[17:33:09] done integration-review2: ok=True 34.7s in=298,605 (cached 268,160) out=691 calls=['get_task', 'verify_fix', 'finish_review']
+[17:33:09]   integration review round 2: accepted; defects [('D-2', 'closed'), ('D-3', 'closed'), ('D-4', 'closed')]
+[17:33:10] done: developed=True integration=True tests rc=0

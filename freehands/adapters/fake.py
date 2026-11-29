@@ -1,0 +1,141 @@
+"""A harness without a model, for testing the state machine and the scheduler for free.
+
+It behaves like a real harness from the outside: it is started as its own process in the
+worktree, starts the MCP server itself, and talks to it over stdio. What it does in between
+is a scenario: a Python function `scenario(agent) -> str` named "package.module:function".
+The function reads state through the tools, edits files in `agent.cwd`, and returns the
+session's final text. Because every session is a fresh process, a scenario decides from the
+stored state, exactly as a model would have to.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import subprocess
+import sys
+import time
+
+if not __package__:  # started by path
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+from freehands.adapters.base import Launch, Run, headless, server_spec  # noqa: E402
+
+SELF = os.path.abspath(__file__)
+
+
+def run(launch: Launch, scenario: str) -> Run:
+    """Like a real one-shot harness: each invocation is a process; a resumed one carries the same
+    session id and gets the nudge as its prompt (scenarios read it as `agent.nudge`)."""
+    def env(session: str, nudge: str = "") -> dict:
+        return {**(launch.env if launch.env is not None else os.environ),
+                "FREEHANDS_FAKE_SCENARIO": scenario,
+                "FREEHANDS_FAKE_ROLE": launch.role,
+                "FREEHANDS_FAKE_PURPOSE": launch.purpose,
+                "FREEHANDS_FAKE_SESSION": session,
+                "FREEHANDS_FAKE_NUDGE": nudge,
+                "FREEHANDS_FAKE_MCP_ENV": json.dumps(launch.mcp_env),
+                "FREEHANDS_FAKE_PATH": os.pathsep.join(sys.path)}
+
+    session = f"fake-{os.getpid()}-{time.time_ns()}"
+    first = Launch(**{**launch.__dict__, "env": env(session)})
+    holder = {"launch": first}
+
+    def resume(session_id: str, text: str) -> list[str]:
+        holder["launch"].env = env(session_id, text)  # the next invocation's environment
+        return [sys.executable, SELF]
+
+    def parse(code: int, events: list[dict], stderr: str, timed_out: bool) -> Run:
+        part = Run("fake", code == 0 and not timed_out, session=session)
+        for event in events:
+            if event.get("type") == "tool":
+                part.tools.append((event["name"], event["ok"]))
+            elif event.get("type") == "final":
+                part.text = event.get("text", "")
+        if timed_out:
+            part.error = "cut off by FreeHands"
+        elif code != 0:
+            part.error = stderr[-1500:]
+        return part
+
+    return headless(first, "fake", [sys.executable, SELF], resume, parse)
+
+
+class Agent:
+    """What a scenario sees: the tool list, a way to call tools, the worktree, and its role."""
+
+    def __init__(self, server: subprocess.Popen, role: str, purpose: str):
+        self.server, self.role, self.purpose = server, role, purpose
+        self.cwd = os.getcwd()
+        self.session = os.environ.get("FREEHANDS_FAKE_SESSION", "")
+        self.nudge = os.environ.get("FREEHANDS_FAKE_NUDGE", "")  # set when the session is being resumed
+        self._id = 0
+        self.request("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                    "clientInfo": {"name": "fake", "version": "0"}})
+        self.tools = [t["name"] for t in self.request("tools/list", {})["tools"]]
+
+    def request(self, method: str, params: dict) -> dict:
+        self._id += 1
+        self.server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self._id, "method": method,
+                                            "params": params}) + "\n")
+        self.server.stdin.flush()
+        line = self.server.stdout.readline()
+        if not line:
+            raise RuntimeError("the MCP server went away")
+        reply = json.loads(line)
+        if "error" in reply:
+            raise RuntimeError(reply["error"])
+        return reply["result"]
+
+    def call(self, name: str, **args):
+        """Returns the parsed result, or raises Refused with the server's text."""
+        result = self.request("tools/call", {"name": name, "arguments": args})
+        body = result["content"][0]["text"]
+        print(json.dumps({"type": "tool", "name": name, "ok": not result["isError"]}), flush=True)
+        if result["isError"]:
+            raise Refused(body)
+        return json.loads(body)
+
+    def try_call(self, name: str, **args):
+        """Like call, but returns the refusal text instead of raising."""
+        try:
+            return self.call(name, **args)
+        except Refused as refusal:
+            return str(refusal)
+
+    def write(self, path: str, body: str) -> None:
+        full = os.path.join(self.cwd, path)
+        os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(body)
+
+    def read(self, path: str) -> str:
+        with open(os.path.join(self.cwd, path), encoding="utf-8") as f:
+            return f.read()
+
+
+class Refused(Exception):
+    pass
+
+
+def main() -> None:
+    for entry in os.environ.get("FREEHANDS_FAKE_PATH", "").split(os.pathsep):
+        if entry and entry not in sys.path:
+            sys.path.append(entry)
+    module, _, func = os.environ["FREEHANDS_FAKE_SCENARIO"].partition(":")
+    scenario = getattr(importlib.import_module(module), func)
+    command, args = server_spec()
+    server = subprocess.Popen([command, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                              env={**os.environ, **json.loads(os.environ["FREEHANDS_FAKE_MCP_ENV"])})
+    try:
+        agent = Agent(server, os.environ["FREEHANDS_FAKE_ROLE"], os.environ["FREEHANDS_FAKE_PURPOSE"])
+        text = scenario(agent) or ""
+        print(json.dumps({"type": "final", "text": text}, ensure_ascii=False), flush=True)
+    finally:
+        server.stdin.close()
+        server.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()
