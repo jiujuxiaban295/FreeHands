@@ -1,18 +1,27 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FreeHands</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <div class="app">
+  <div class="app" id="app">
     <aside class="rail" aria-label="需求">
-      <div class="brand">
-        <span class="mark" aria-hidden="true"></span>
-        <span class="word">FreeHands</span>
+      <div class="brand-row">
+        <div class="brand">
+          <svg class="mark" id="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M24 8 A16 16 0 0 1 39.76 26.78" class="logo-plan" fill="none" stroke="#7c8cff" stroke-width="5" stroke-linecap="round"/>
+            <path d="M37.86 32 A16 16 0 0 1 13.72 36.26" class="logo-impl" fill="none" stroke="#3fb97a" stroke-width="5" stroke-linecap="round"/>
+            <path d="M10.14 32 A16 16 0 0 1 18.53 8.96" class="logo-review" fill="none" stroke="#e56b6f" stroke-width="5" stroke-linecap="round"/>
+            <path d="M18 24.5 L22.5 29 L30.5 19.5" class="logo-check" fill="none" stroke="#e6eaf0" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="word">FreeHands</span>
+        </div>
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换深色或浅色主题" aria-pressed="false">浅色</button>
       </div>
       <div class="project" id="project"></div>
       <button type="button" class="new-req" id="new-req" hidden>新需求</button>
@@ -22,11 +31,24 @@
 
     <main class="thread" id="thread">
       <header class="thread-head" id="head"></header>
+      <section class="progress-bar" id="progress-bar" aria-label="多部分进度" hidden></section>
       <div class="scroller" id="scroller">
         <ol class="items" id="items" aria-live="polite"></ol>
       </div>
       <form class="composer" id="composer" autocomplete="off"></form>
     </main>
+
+    <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+    <aside class="drawer" id="drawer" aria-label="工作记录" hidden>
+      <header class="drawer-head">
+        <h2 class="drawer-title">工作记录</h2>
+        <span class="drawer-meta" id="drawer-meta"></span>
+        <button type="button" class="drawer-close" id="drawer-close" aria-label="关闭工作记录">关闭</button>
+      </header>
+      <div class="drawer-body" id="drawer-scroller">
+        <ol class="drawer-items" id="drawer-items"></ol>
+      </div>
+    </aside>
   </div>
   <dialog id="picker" aria-label="选一个项目文件夹"></dialog>
 </body>

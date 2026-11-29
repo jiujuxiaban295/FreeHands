@@ -6,6 +6,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -15,11 +16,20 @@ from http.server import ThreadingHTTPServer
 
 from freehands import cli
 from freehands.scheduler import Paths
-from freehands.store import Store
+from freehands.store import ROUND_LIMIT, Store
 from freehands.web import projects, server, timeline
 
 FAKE = {role: f"fake:tests.scenarios:{role}" for role in ("planner", "implementer", "reviewer")}
 REQ = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开始，参数不合法时要报错。\n第二行原样保留。"
+LOGO_PATHS = (
+    "M24 8 A16 16 0 0 1 39.76 26.78",
+    "M37.86 32 A16 16 0 0 1 13.72 36.26",
+    "M10.14 32 A16 16 0 0 1 18.53 8.96",
+    "M18 24.5 L22.5 29 L30.5 19.5",
+)
+DARK_LOGO_INKS = ("#7c8cff", "#3fb97a", "#e56b6f", "#e6eaf0")
+LIGHT_LOGO_INKS = ("#4353c9", "#1f8a52", "#c83a3f", "#18202c")
+
 
 
 class WebCase(unittest.TestCase):
@@ -264,6 +274,224 @@ class Ordering(WebCase):
 class ComposerUnit(unittest.TestCase):
     def test_new_when_nothing_is_selected(self):
         self.assertEqual(timeline.composer(None, None, False), {"mode": "new"})
+
+
+PARTS = [
+    {"name": "base", "title": "数据和接口", "spec": "Write base.py.", "files": ["base.py"],
+     "checks": ["base.py exists.", "base.py says done."], "depends_on": [], "review_first": True},
+    {"name": "ui", "title": "界面", "spec": "Write ui.py.", "files": ["ui.py"],
+     "checks": ["ui.py exists.", "ui.py says done."], "depends_on": ["base"]},
+    {"name": "report", "title": "报告", "spec": "Write report.py.", "files": ["report.py"],
+     "checks": ["report.py exists.", "report.py says done."], "depends_on": ["base", "ui"]},
+]
+PLAN_SUMMARY = "先搭好数据和接口，再写界面，最后整理成报告。"
+
+
+class ProgressData(WebCase):
+    """The multi-part progress the page gets beside the conversation: plain words, no internal ids."""
+
+    def make_plan(self, parts=PARTS):
+        store = Store(self.paths.db)
+        try:
+            rid = store.act("human", "human", "submit_requirement", text="分几部分做。")["requirement_id"]
+            made = store.act("planner", "planner", "create_plan", requirement_id=rid,
+                             summary=PLAN_SUMMARY, tasks=list(parts))
+            return rid, made["parts"]
+        finally:
+            store.close()
+
+    def set_statuses(self, rid, statuses, requirement=None, integration=None):
+        store = Store(self.paths.db)
+        try:
+            for tid, status in statuses.items():
+                store.db.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, tid))
+            if requirement:
+                store.db.execute("UPDATE requirements SET status = ? WHERE id = ?", (requirement, rid))
+            if integration:
+                store.db.execute("UPDATE tasks SET status = ? WHERE kind = 'integration' AND requirement_id = ?",
+                                 (integration, rid))
+        finally:
+            store.close()
+
+    def test_a_draft_and_a_v1_single_task_have_no_progress(self):
+        store = Store(self.paths.db)
+        try:
+            draft = store.act("human", "human", "submit_requirement", text="还没拆计划。")["requirement_id"]
+            single = store.act("human", "human", "submit_requirement", text="一个任务。")["requirement_id"]
+            store.act("planner", "planner", "create_task", requirement_id=single, title="分页函数",
+                      spec="Write pager.py.", files=["pager.py"],
+                      checks=["pager.py exists.", "pager.py raises ValueError."])
+        finally:
+            store.close()
+        self.assertIsNone(self.detail(draft)["progress"])
+        self.assertIsNone(self.detail(single)["progress"], "v0.1's single task has no parts")
+
+    def test_the_progress_of_a_plan_from_approval_to_delivery(self):
+        rid, ids = self.make_plan()
+        p = self.detail(rid)["progress"]
+        self.assertEqual((p["total"], p["done"]), (3, 0))
+        self.assertEqual([part["title"] for part in p["parts"]], ["数据和接口", "界面", "报告"])
+        self.assertEqual([part["status"] for part in p["parts"]], ["todo", "todo", "todo"])
+        self.assertEqual([part["review_first"] for part in p["parts"]], [True, False, False])
+        self.assertEqual([part["after"] for part in p["parts"]], [[], ["数据和接口"], ["数据和接口", "界面"]])
+        self.assertEqual([part["round"] for part in p["parts"]], [0, 0, 0])
+        self.assertIsNone(p["integration"])
+        self.assertEqual(set(p), {"total", "done", "parts", "integration"})
+        self.assertEqual(set(p["parts"][0]), {"title", "status", "review_first", "after", "round"})
+
+        # one part done, one waiting for the person, one still to start
+        self.set_statuses(rid, {ids["base"]: "merged", ids["ui"]: "escalated"})
+        p = self.detail(rid)["progress"]
+        self.assertEqual((p["done"], [part["status"] for part in p["parts"]]), (1, ["merged", "escalated", "todo"]))
+
+        store = Store(self.paths.db)
+        try:
+            store.act("human", "human", "approve_plan", requirement_id=rid)
+            for tid in ids.values():
+                store.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (tid,))
+            store.act("system", "system", "create_integration", requirement_id=rid, sha="abc123")
+        finally:
+            store.close()
+        p = self.detail(rid)["progress"]
+        self.assertEqual(p["done"], 3)
+        self.assertEqual(p["integration"], {"title": "整体检查", "status": "in_review", "round": 0,
+                                            "round_limit": ROUND_LIMIT})
+
+        self.set_statuses(rid, {}, requirement="delivered", integration="merged")
+        p = self.detail(rid)["progress"]
+        self.assertEqual(p["integration"]["status"], "merged")
+        self.assertEqual(set(p["integration"]), {"title", "status", "round", "round_limit"})
+
+    def test_progress_names_no_internal_ids_or_session_tokens(self):
+        rid, _ = self.make_plan()
+        raw = json.dumps(self.detail(rid)["progress"], ensure_ascii=False)
+        self.assertNotRegex(raw, r"\b[TCD]-\d")
+        self.assertNotIn("T-", raw)
+        store = Store(self.paths.db)
+        try:
+            tokens = [session["token"] for session in store.sessions()]
+        finally:
+            store.close()
+        for token in tokens:
+            self.assertNotIn(token, raw)
+
+
+class WorkbenchAssets(WebCase):
+    """The page is one local workbench, warm and editorial, and nothing fetched from elsewhere."""
+
+    def fetch(self, path):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        conn.request("GET", path, headers={"Host": f"127.0.0.1:{self.port}"})
+        response = conn.getresponse()
+        body = response.read().decode()
+        result = (response.status, response.getheader("Content-Type"),
+                  response.getheader("Content-Security-Policy"), body)
+        conn.close()
+        return result
+
+    def test_the_page_has_the_workbench_shell_and_no_inline_style(self):
+        status, _, csp, body = self.fetch("/")
+        self.assertEqual(status, 200)
+        self.assertEqual(csp, "default-src 'self'; style-src 'self'; script-src 'self'")
+        for marker in ('id="theme-toggle"', 'id="progress-bar"', 'id="drawer"', 'id="drawer-close"',
+                       'id="drawer-items"'):
+            self.assertIn(marker, body)
+        self.assertNotIn("<style", body.lower())
+        self.assertNotIn("style=", body)
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
+
+    def test_the_page_links_the_tab_icon_and_draws_the_closed_loop_logo(self):
+        status, kind, _, body = self.fetch("/")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", kind)
+        self.assertIn('<link rel="icon" type="image/svg+xml" href="/static/logo.svg">', body)
+        self.assertRegex(body, r'<svg[^>]*viewBox="0 0 48 48"')
+        self.assertIn('id="brand-mark"', body)
+        for path in LOGO_PATHS:
+            self.assertIn(f'<path d="{path}"', body)
+        for cls in ("logo-plan", "logo-impl", "logo-review", "logo-check"):
+            self.assertIn(f'class="{cls}"', body)
+        self.assertNotIn("xmlns", body, "HTML5 already puts an inline <svg> in the SVG namespace")
+        self.assertNotIn("<style", body.lower())
+        self.assertNotIn("style=", body)
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
+
+    def test_the_tab_icon_is_the_same_local_closed_loop_svg(self):
+        status, kind, _, body = self.fetch("/static/logo.svg")
+        self.assertEqual(status, 200)
+        self.assertIn("image/svg+xml", kind)
+        self.assertIn('xmlns="http://www.w3.org/2000/svg"', body)
+        self.assertRegex(body, r'viewBox="0 0 48 48"')
+        for path in LOGO_PATHS:
+            self.assertIn(f'<path d="{path}"', body)
+        for ink in DARK_LOGO_INKS:
+            self.assertIn(ink, body)
+        self.assertNotIn("<style", body.lower())
+
+    def test_the_css_is_one_local_dark_first_workbench(self):
+        status, body = self.request("GET", "/static/app.css")
+        self.assertEqual(status, 200)
+        for marker in (":root", '[data-theme="light"]', ".status-badge", ".progress-bar", ".drawer", "1100px", "760px"):
+            self.assertIn(marker, body)
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
+
+    def test_the_css_carries_warm_editorial_type_and_the_two_theme_logo_inks(self):
+        _, body = self.request("GET", "/static/app.css")
+        self.assertRegex(body, r"--serif:[^;]*serif;")
+        self.assertRegex(body, r"font:\s*400\s+0\.9375rem/1\.7\s+var\(--sans\)")
+        for selector in (".brand .word", ".thread-head h1", ".empty h2", ".plan h3", ".plan h4",
+                         ".md .md-h", ".drawer-title", ".picker h2"):
+            self.assertRegex(body, rf"{re.escape(selector)}[^{{]*\{{[^}}]*font-family:\s*var\(--serif\)")
+        dark, rest = body.split(':root[data-theme="light"]', 1)
+        light = rest.split("}", 1)[0]
+        for ink in DARK_LOGO_INKS:
+            self.assertIn(ink, dark)
+        for ink in LIGHT_LOGO_INKS:
+            self.assertIn(ink, light)
+        self.assertIn("--bg-canvas: #161412;", dark)
+        self.assertIn("--bg-surface: #221f1b;", dark)
+        self.assertIn("--slip-bg: #25211b;", dark)
+        self.assertIn("--bg-canvas: #f8f5ef;", light)
+        self.assertIn("--bg-surface: #fdfbf7;", light)
+        self.assertIn("--slip-bg: #f2ece0;", light)
+        self.assertNotIn("linear-gradient", body, "the old three-bar mark is gone")
+        for token, rule in (("logo-plan", "--logo-plan"), ("logo-impl", "--logo-impl"),
+                            ("logo-review", "--logo-review"), ("logo-check", "--logo-check")):
+            self.assertRegex(body, rf"\.mark \.{token}\s*\{{\s*stroke:\s*var\({rule}\);\s*\}}")
+
+    def test_the_conversation_and_composer_keep_their_rows_without_a_progress_bar(self):
+        """The progress bar is hidden for drafts and single-task requirements; the scroller must
+        still take the flexible row and the composer must stay on the last row."""
+        status, body = self.request("GET", "/static/app.css")
+        self.assertEqual(status, 200)
+        self.assertRegex(body, r'grid-template-areas:\s*"head"\s*"progress"\s*"talk"\s*"composer"')
+        for selector, area in ((".thread-head", "head"), (".progress-bar", "progress"),
+                               (".scroller", "talk"), (".composer", "composer")):
+            self.assertRegex(body, rf"{re.escape(selector)}\s*\{{[^}}]*grid-area:\s*{area};")
+
+    def test_the_script_wires_theme_progress_and_a_drawer(self):
+        status, body = self.request("GET", "/static/app.js")
+        self.assertEqual(status, 200)
+        for marker in ("freehands-theme", "progress-bar", "drawer", "theme-toggle"):
+            self.assertIn(marker, body)
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
+        self.assertNotIn('setAttribute("style"', body)
+        self.assertNotIn(".style.", body)
+
+    def test_the_script_clones_the_closed_loop_logo_for_freehands_turns(self):
+        _, body = self.request("GET", "/static/app.js")
+        self.assertIn("function logoMark()", body)
+        self.assertIn('document.getElementById("brand-mark").cloneNode(true)', body)
+        self.assertIn('removeAttribute("id")', body)
+        self.assertIn("logoMark()", body)
+        self.assertNotIn('h("span", { class: "mark" })', body, "the three-bar placeholder is gone")
+        self.assertNotIn("innerHTML", body, "every dynamic string still goes in through textContent")
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
 
 
 if __name__ == "__main__":
