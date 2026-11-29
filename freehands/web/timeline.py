@@ -162,6 +162,29 @@ def _session_n(store: Store, token) -> int | None:
     return row["n"] if row else None
 
 
+def progress(store: Store, rid: str) -> dict | None:
+    """How far a plan of several parts has got, said in plain words and without internal ids.
+
+    Only a plan of `dev` parts has progress: a draft has no tasks, a voided plan has none active,
+    and v0.1's single task has no `kind`. The parts keep the order the planner made them in."""
+    active = store._active_tasks(rid)
+    dev_parts = [t for t in active if t["kind"] == "dev"]
+    if not dev_parts:
+        return None
+    integration = next((t for t in active if t["kind"] == "integration"), None)
+    titles = {t["id"]: t["title"] for t in dev_parts}
+    return {
+        "total": len(dev_parts),
+        "done": sum(1 for t in dev_parts if t["status"] == "merged"),
+        "parts": [{"title": t["title"], "status": t["status"], "review_first": bool(t["review_first"]),
+                   "after": [titles[d] for d in json.loads(t["depends_on"] or "[]") if d in titles],
+                   "round": t["round"]} for t in dev_parts],
+        "integration": None if integration is None else {
+            "title": integration["title"], "status": integration["status"], "round": integration["round"],
+            "round_limit": integration["round_limit"]},
+    }
+
+
 def composer(store: Store, rid: str | None, running: bool) -> dict:
     """What the person can do now, and what their words will be stored as."""
     if rid is None:

@@ -9,15 +9,32 @@ const ROLE = {
   reviewer: { name: "验收者", glyph: "验" },
   system: { name: "系统", glyph: "系" },
 };
-const REQ_STATUS = { draft: "规划中", awaiting_approval: "等你确认计划", approved: "进行中", delivered: "已交付", aborted: "已终止" };
-const PLAIN_TASK = {
-  todo: "准备开工", in_progress: "正在写代码", in_review: "正在检查", rework: "正在修改", accepted: "检查通过，正在合并",
-  merged: "正在写交付报告", escalated: "等你回答", developed: "写好了",
+const REQ_STATUS = {
+  draft: ["规划中", "active"], awaiting_approval: ["等你确认计划", "waiting"], approved: ["进行中", "active"],
+  delivered: ["已交付", "done"], aborted: ["已终止", "danger"],
 };
+// A task inside a requirement: what the person is told FreeHands is doing now.
 const TASK_STATUS = {
-  todo: "待开始", in_progress: "进行中", in_review: "待验收", rework: "返工中", accepted: "已通过",
-  merged: "已合并", escalated: "等你回答", aborted: "已终止", void: "已作废", developed: "已写好",
+  todo: ["待开始", "muted"], in_progress: ["正在写代码", "active"], in_review: ["正在检查", "active"],
+  rework: ["正在修改", "active"], accepted: ["检查通过，正在合并", "active"], merged: ["正在写交付报告", "active"],
+  escalated: ["等你回答", "waiting"], aborted: ["已终止", "danger"], developed: ["写好了", "done"],
+  void: ["已作废", "muted"],
 };
+// A part of a plan, in the top progress bar and its chips.
+const PART_STATUS = {
+  todo: ["待开始", "muted"], in_progress: ["写代码中", "active"], in_review: ["检查中", "active"],
+  rework: ["修改中", "active"], accepted: ["已通过，待合并", "active"], merged: ["已完成", "done"],
+  escalated: ["等你回答", "waiting"], aborted: ["已终止", "danger"], developed: ["已写好", "done"],
+  void: ["已作废", "muted"],
+};
+const INTEGRATION_STATUS = {
+  todo: ["待开始", "muted"], in_progress: ["整体检查中", "active"], in_review: ["整体检查中", "active"],
+  rework: ["整体修改中", "active"], accepted: ["整体检查通过", "active"], merged: ["已合并", "done"],
+  escalated: ["等你回答", "waiting"], aborted: ["已终止", "danger"], developed: ["整体已写好", "done"],
+  void: ["已作废", "muted"],
+};
+// The work log names a task by its own state, not by what the requirement as a whole is doing.
+const LOG_TASK_STATUS = { ...TASK_STATUS, merged: ["已合并", "done"], developed: ["已写好", "done"] };
 
 const state = {
   project: null,         // the open project folder's id
@@ -25,11 +42,13 @@ const state = {
   selected: null,        // requirement id, or null for "new requirement"
   list: [],
   detail: null,
-  listKey: "", detailKey: "", composerKey: "",
+  listKey: "", detailKey: "", composerKey: "", drawerKey: "",
   edits: freshEdits(),   // the person's changes to the plan before approving it
   error: "",
-  showLog: false,        // the work log: which agent did what; hidden from the conversation by default
+  showLog: false,        // the work log drawer: which agent did what, beside the conversation
 };
+
+const THEME_KEY = "freehands-theme";
 
 function freshEdits(task = null) { return { task, drop: new Set(), edit: {}, add: [], addTo: {} }; }
 
@@ -53,6 +72,28 @@ function h(tag, attrs = {}, ...children) {
 const id = (s) => h("span", { class: "id", text: s });
 const when = (ts) => new Date(ts * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 function tokens(n) { return n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : n >= 1000 ? `${(n / 1000).toFixed(1)} 千` : `${n}`; }
+
+// --- states, badges and the theme ------------------------------------------------------------
+
+function statusOf(table, status) { return table[status] || [status || "", "muted"]; }
+
+function badge(label, tone, live = false) {
+  return h("span", { class: `status-badge tone-${tone}${live ? " live" : ""}`, text: label });
+}
+
+function readTheme() {
+  try { return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark"; } catch { return "dark"; }
+}
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  const button = document.getElementById("theme-toggle");
+  if (button) {
+    button.textContent = theme === "dark" ? "浅色" : "深色";
+    button.setAttribute("aria-pressed", theme === "light" ? "true" : "false");
+  }
+  try { localStorage.setItem(THEME_KEY, theme); } catch { /* private mode: the default still applies */ }
+}
 
 // --- talking to the server -------------------------------------------------------------------
 
@@ -82,11 +123,18 @@ async function refresh() {
     if (state.selected) {
       const detail = await get(api(`/requirements/${state.selected}${state.showLog ? "?log=1" : ""}`));
       state.detail = detail;
-      const dkey = JSON.stringify([detail.items, detail.log, detail.requirement, state.showLog]);
+      const dkey = JSON.stringify([detail.items, detail.progress, detail.requirement, state.list]);
       if (dkey !== state.detailKey) { state.detailKey = dkey; renderThread(); }
+      if (state.showLog) {
+        const drawerKey = JSON.stringify([detail.log, detail.requirement.id]);
+        if (drawerKey !== state.drawerKey) { state.drawerKey = drawerKey; renderDrawer(); }
+      }
       const ckey = JSON.stringify([detail.composer, detail.running]);
       if (ckey !== state.composerKey) { state.composerKey = ckey; renderComposer(); }
       else if (detail.composer.mode === "working") updateWorking();
+    } else {
+      state.detail = null;
+      renderProgress();
     }
   } catch (e) {
     document.getElementById("rail-foot").textContent = `连不上 FreeHands：${e.message}`;
@@ -94,12 +142,18 @@ async function refresh() {
 }
 
 function select(rid) {
+  if (!rid) closeDrawer();
   state.selected = rid;
   state.detail = null;
-  state.detailKey = state.composerKey = state.listKey = "";
+  state.detailKey = state.composerKey = state.listKey = state.drawerKey = "";
   state.edits = freshEdits();
   state.error = "";
-  if (!rid) { renderList({ requirements: state.list }); renderEmpty(); renderComposer(); }
+  if (!rid) {
+    document.getElementById("progress-bar").hidden = true;
+    renderList({ requirements: state.list });
+    renderEmpty();
+    renderComposer();
+  }
   history.replaceState(null, "", `#${state.project}${rid ? "/" + rid : ""}`);
   refresh();
 }
@@ -109,13 +163,21 @@ function select(rid) {
 function renderList(list) {
   const nav = document.getElementById("list");
   nav.replaceChildren(...list.requirements.map((r) => {
-    const waiting = r.waiting;
-    const status = waiting ? (r.status === "awaiting_approval" ? "等你确认计划" : "等你回答")
-      : r.task && r.status === "approved" ? (PLAIN_TASK[r.task.status] || "进行中") : REQ_STATUS[r.status];
+    const t = r.task;
+    let label, tone;
+    if (r.waiting) {
+      label = r.status === "awaiting_approval" ? "等你确认计划" : "等你回答";
+      tone = "waiting";
+    } else if (r.status === "approved" && t) {
+      [label, tone] = statusOf(TASK_STATUS, t.status);
+    } else {
+      [label, tone] = statusOf(REQ_STATUS, r.status);
+    }
     return h("button", { type: "button", class: "req-link", "aria-current": r.id === state.selected ? "true" : null,
       onclick: () => select(r.id) },
       h("span", { class: "excerpt", text: r.text.replace(/\s+/g, " ") }),
-      h("span", { class: `state${waiting ? " waiting" : ""}`, text: status }));
+      h("span", { class: "state" }, badge(label, tone, tone === "active"),
+        t && t.parts ? h("span", { class: "count-chip", text: `${t.parts_done}/${t.parts}` }) : null));
   }));
   const foot = document.getElementById("rail-foot");
   foot.classList.toggle("error", Boolean(list.error));
@@ -133,38 +195,136 @@ function renderEmpty() {
 }
 
 function renderThread() {
-  const { requirement: req } = state.detail;
-  const log = state.showLog && state.detail.log;
-  const items = log || state.detail.items;
+  const req = state.detail.requirement;
+  const items = state.detail.items;
   const lastTask = [...items].reverse().find((i) => i.kind === "plan");
   const summary = state.list.find((r) => r.id === req.id);
   const t = summary && summary.task;
-  const now = req.status === "approved" && t ? (PLAIN_TASK[t.status] || "进行中") : REQ_STATUS[req.status] || req.status;
-  const facts = [h("span", { text: now })];
-  if (t && t.parts) facts.push(h("span", { text: `${t.parts} 部分，写好 ${t.parts_done} 部分` }));
+  const asked = items.some((i) => i.kind === "decision" && i.status === "open");
+  const [nowLabel, nowTone] = asked
+    ? (req.status === "awaiting_approval" ? ["等你确认计划", "waiting"] : ["等你回答", "waiting"])
+    : req.status === "approved" && t ? statusOf(TASK_STATUS, t.status) : statusOf(REQ_STATUS, req.status);
+  const facts = [badge(nowLabel, nowTone, nowTone === "active")];
+  if (t && t.parts) facts.push(h("span", { class: "count-chip", text: `${t.parts_done}/${t.parts}` }));
   if (t && t.round) facts.push(h("span", { text: `已经修改了 ${t.round} 轮` }));
-  const toggle = h("button", { type: "button", class: "mini log-toggle", "aria-pressed": state.showLog ? "true" : "false",
-    onclick: () => { state.showLog = !state.showLog; state.detailKey = ""; refresh(); } },
-    state.showLog ? "回到对话" : "工作记录");
+  const toggle = h("button", { type: "button", class: `btn-quiet log-toggle${state.showLog ? " active" : ""}`,
+    "aria-expanded": state.showLog ? "true" : "false", "aria-controls": "drawer",
+    onclick: () => setDrawerOpen(!state.showLog) }, "工作记录");
   const title = req.text.split("\n")[0];
   document.getElementById("head").replaceChildren(
     h("h1", { title: req.text, text: title.length > 48 ? title.slice(0, 48) + "…" : title }),
     h("div", { class: "facts" }, facts), toggle);
 
+  // The main column is always the two-voice conversation: the work log lives in its own drawer.
   const scroller = document.getElementById("scroller");
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   let prev = null;
   const nodes = items.map((item) => {
-    const node = log ? renderItem(item, false) : renderTalk(item, item === lastTask);
-    // A run of messages from the same agent reads as one turn: only the first shows who it is.
+    const node = renderTalk(item, item === lastTask);
+    // A run of messages from the same voice reads as one turn: only the first shows who it is.
     if (node.classList.contains("turn") && prev && prev.who === item.who && prev.agent === item.agent
         && prev.turn && item.ts - prev.ts < 600) node.classList.add("cont");
     prev = { who: item.who, agent: item.agent, ts: item.ts, turn: node.classList.contains("turn") };
     return node;
   });
-  document.getElementById("items").replaceChildren(...(log ? nodes : fold(items, nodes)));
+  document.getElementById("items").replaceChildren(...fold(items, nodes));
+  if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+  renderProgress();
+  if (state.showLog) renderDrawer();
+}
+
+// --- the multi-part progress bar --------------------------------------------------------------
+
+function renderProgress() {
+  const bar = document.getElementById("progress-bar");
+  if (!bar) return;
+  const p = state.detail && state.detail.progress;
+  if (!state.selected || !p) { bar.hidden = true; bar.replaceChildren(); return; }
+  bar.hidden = false;
+  const parts = p.parts || [];
+  const segments = parts.map((part) => {
+    const [label] = statusOf(PART_STATUS, part.status);
+    return h("span", { class: `progress-seg seg-${part.status}`, title: `${part.title}：${label}` });
+  });
+  const integration = p.integration;
+  if (integration) {
+    const [label] = statusOf(INTEGRATION_STATUS, integration.status);
+    segments.push(h("span", { class: `progress-seg seg-${integration.status}`, title: `整体检查：${label}` }));
+  }
+  const [integrationLabel, integrationTone] = integration
+    ? statusOf(INTEGRATION_STATUS, integration.status) : ["", "muted"];
+  const head = h("div", { class: "progress-head" },
+    h("span", { class: "progress-label", text: "多部分进度" }),
+    h("span", { class: "progress-count", text: `已完成 ${p.done} / ${p.total} 部分` }),
+    integration ? badge(`整体检查：${integrationLabel}`, integrationTone, integrationTone === "active") : null);
+  const chips = parts.map((part) => {
+    const [label, tone] = statusOf(PART_STATUS, part.status);
+    const hint = [
+      part.after && part.after.length ? `等「${part.after.join("」「")}」做好后开始` : "",
+      part.review_first ? "先单独检查" : "",
+    ].filter(Boolean).join("；");
+    return h("span", { class: "part-chip", title: hint || null },
+      h("span", { class: "part-title", text: part.title }),
+      badge(label, tone, tone === "active"));
+  });
+  if (integration) {
+    chips.push(h("span", { class: "part-chip integration" },
+      h("span", { class: "part-title", text: "整体检查" }),
+      badge(integrationLabel, integrationTone, integrationTone === "active")));
+  }
+  bar.replaceChildren(head, h("div", { class: "progress-track" }, segments),
+    h("div", { class: "progress-parts" }, chips));
+}
+
+// --- the work log drawer -----------------------------------------------------------------------
+
+function setDrawerOpen(open) {
+  state.showLog = Boolean(open);
+  const app = document.getElementById("app");
+  app.classList.toggle("drawer-open", state.showLog);
+  document.getElementById("drawer").hidden = !state.showLog;
+  document.getElementById("drawer-backdrop").hidden = !state.showLog;
+  const toggle = document.querySelector("#head .log-toggle");
+  if (toggle) {
+    toggle.setAttribute("aria-expanded", state.showLog ? "true" : "false");
+    toggle.classList.toggle("active", state.showLog);
+  }
+  if (state.showLog && state.selected) {
+    if (!state.detail || !state.detail.log) {
+      document.getElementById("drawer-meta").textContent = "";
+      document.getElementById("drawer-items").replaceChildren(
+        h("li", { class: "drawer-empty", text: "正在读取工作记录…" }));
+    }
+    state.drawerKey = "";
+    refresh();
+  }
+}
+
+function closeDrawer() {
+  state.showLog = false;
+  document.getElementById("app").classList.remove("drawer-open");
+  document.getElementById("drawer").hidden = true;
+  document.getElementById("drawer-backdrop").hidden = true;
+  const toggle = document.querySelector("#head .log-toggle");
+  if (toggle) {
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.classList.remove("active");
+  }
+}
+
+function renderDrawer() {
+  const items = state.detail && state.detail.log;
+  if (!state.showLog || !items) return;
+  const scroller = document.getElementById("drawer-scroller");
+  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+  const list = document.getElementById("drawer-items");
+  list.replaceChildren(...(items.length ? items.map((item) => renderItem(item, false))
+    : [h("li", { class: "drawer-empty", text: "还没有记录。" })]));
+  document.getElementById("drawer-meta").textContent = `${items.length} 条记录`;
+  state.drawerKey = JSON.stringify([items, state.detail.requirement.id]);
   if (atBottom) scroller.scrollTop = scroller.scrollHeight;
 }
+
 
 // A long run of progress lines (many rounds of fixing) folds into one line, so the plan, the questions
 // and the latest state stay easy to find. Only plain progress folds; questions, rulings and the
@@ -230,31 +390,42 @@ function renderItem(item, isCurrentPlan) {
       return slip(item, `回答 ${item.decision}`, h("p", { class: "verbatim", text: `选择：${item.choice}` }),
         item.text ? h("p", { class: "verbatim", text: item.text }) : null,
         item.check ? h("p", { class: "extra" }, "追加检查项 ", item.check_id ? id(item.check_id) : null, `：${item.check}`) : null);
-    case "plan":
-      return turn(item, h("p", { text: "拆好了计划，确认后才会开工。" }), renderPlan(item, isCurrentPlan));
+    case "plan": {
+      const [label, tone] = statusOf(LOG_TASK_STATUS, item.task_status);
+      return turn(item, h("div", { class: "log-meta" }, badge(label, tone, tone === "active")),
+        h("p", { text: "拆好了计划，确认后才会开工。" }), renderPlan(item, isCurrentPlan));
+    }
     case "say":
       return turn(item, h("p", {}, h("span", { class: "verb", text: item.verb }), item.text ? "：" : ""),
         item.text ? h("p", { class: "text", text: item.text }) : null);
     case "defect":
-      return turn(item, h("div", { class: "defect" },
+      return turn(item, h("div", { class: "log-meta" }, badge("缺陷", "danger")),
+        h("div", { class: "defect" },
         h("p", { class: "defect-head" }, h("span", { class: "verb", text: "缺陷" }), id(item.defect || ""),
           h("span", { class: "file" }, id(item.file || ""))),
         h("p", { class: "cite" }, "违反 ", id(item.check || ""), item.check_text ? h("q", { text: item.check_text }) : null),
         h("p", { class: "text", text: item.text })));
     case "verify":
-      return turn(item, h("p", {}, id(item.defect), item.passed ? h("span", { class: "verdict-pass", text: " 复验通过" })
+      return turn(item, h("div", { class: "log-meta" }, badge(item.passed ? "复验通过" : "复验没通过",
+        item.passed ? "done" : "danger")),
+        h("p", {}, id(item.defect), item.passed ? h("span", { class: "verdict-pass", text: " 复验通过" })
         : h("span", { class: "verb", text: " 复验没通过" })), item.text ? h("p", { class: "text", text: item.text }) : null);
     case "verdict":
-      return turn(item, item.verdict === "approve" ? h("p", { class: "verdict-pass", text: "验收通过" })
+      return turn(item, h("div", { class: "log-meta" }, badge(item.verdict === "approve" ? "验收通过" : "要求修改",
+        item.verdict === "approve" ? "done" : "danger")),
+        item.verdict === "approve" ? h("p", { class: "verdict-pass", text: "验收通过" })
         : h("p", {}, h("span", { class: "verb", text: "要求修改" }), "：", ...item.open.flatMap((d, i) => [i ? "、" : "", id(d)])));
     case "ruling":
       return turn(item, h("p", {}, h("span", { class: "verb", text: item.verdict === "uphold" ? "维持" : "驳回" }), " ", id(item.defect)),
         h("p", { class: "text", text: item.text }),
         item.quote ? h("blockquote", { class: "quote" }, h("span", { class: "quote-label", text: "依据的原话：" }), h("span", { class: "quoted", text: item.quote })) : null);
     case "report":
-      return turn(item, h("p", { text: "交付报告" }), h("div", { class: "report text", text: item.text }));
+      return turn(item, h("div", { class: "log-meta" }, badge("交付报告", "done")),
+        h("p", { text: "交付报告" }), h("div", { class: "report text", text: item.text }));
     case "decision":
-      return turn(item, h("div", { class: `question${item.status === "open" ? "" : " answered"}` },
+      return turn(item, h("div", { class: "log-meta" },
+        badge(item.status === "open" ? "等你回答" : "已回答", item.status === "open" ? "waiting" : "muted")),
+        h("div", { class: `question${item.status === "open" ? "" : " answered"}` },
         h("p", {}, h("span", { class: "id", text: item.decision }), item.status === "open" ? " 需要你决定" : " 已回答"),
         h("p", { class: "text", text: item.question }),
         item.status === "open" ? h("p", { class: "status-line", text: "在下面选一个回答。" })
@@ -268,10 +439,13 @@ function renderItem(item, isCurrentPlan) {
         + (item.tokens_cached ? `（缓存 ${tokens(item.tokens_cached)}）` : "") + `，输出 ${tokens(item.tokens_out)}`
         + (stall ? "。没有推动状态" : "") + (item.ok ? "" : "。会话不正常");
       const more = [item.final_text && `最后说：\n${item.final_text}`, item.error && `说明：${item.error}`].filter(Boolean).join("\n\n");
-      return sys(item, stall ? "stall" : "", more ? h("details", {}, h("summary", { text: line }), h("pre", { text: more })) : line);
+      const [label, tone] = item.ok ? (stall ? ["没有进展", "waiting"] : ["已完成", "done"]) : ["会话出错", "danger"];
+      return sys(item, stall ? "stall" : "", h("span", { class: "log-meta" }, badge(label, tone)),
+        more ? h("details", {}, h("summary", { text: line }), h("pre", { text: more })) : line);
     }
     case "refused":
-      return sys(item, "refused", `${ROLE[item.who]?.name || item.who} ${item.agent} 的 ${item.action} 被规则拒绝：${item.reason}`);
+      return sys(item, "refused", h("span", { class: "log-meta" }, badge("规则拒绝", "danger")),
+        `${ROLE[item.who]?.name || item.who} ${item.agent} 的 ${item.action} 被规则拒绝：${item.reason}`);
     default:
       return sys(item, "", item.text || item.kind);
   }
@@ -283,11 +457,18 @@ function workingText(item) {
   return item.doing ? `正在${item.doing}，已经 ${took}` : `${item.agent} 正在${item.purpose}${item.task ? " " + item.task : ""}，已 ${took}`;
 }
 function updateWorking() {
-  document.querySelectorAll(".working .status-line").forEach((el) => {
-    const started = Number(el.dataset.started);
-    const item = state.detail.items.find((i) => i.kind === "working");
-    if (item && started) el.textContent = workingText(item);
-  });
+  const views = [
+    ["items", state.detail ? state.detail.items : []],
+    ["drawer-items", state.detail ? state.detail.log : null],
+  ];
+  for (const [root, items] of views) {
+    const item = items && items.find((i) => i.kind === "working");
+    if (!item) continue;
+    document.querySelectorAll(`#${root} .working .status-line`).forEach((el) => {
+      const started = Number(el.dataset.started);
+      if (started) el.textContent = workingText(item);
+    });
+  }
 }
 
 function renderPlan(item, editable) {
@@ -380,9 +561,15 @@ function md(text) {
   return h("div", { class: "md" }, out);
 }
 
+function logoMark() {  // the closed-loop emblem, cloned from the page so it follows the theme
+  const clone = document.getElementById("brand-mark").cloneNode(true);
+  clone.removeAttribute("id");  // every copy gets its own element, never a duplicate id
+  return clone;
+}
+
 function fh(item, ...content) {  // FreeHands speaking
   return h("li", { class: `turn freehands${item.kind === "working" ? " working" : ""}` },
-    h("span", { class: "glyph", "aria-hidden": "true" }, h("span", { class: "mark" })),
+    h("span", { class: "glyph", "aria-hidden": "true" }, logoMark()),
     h("div", { class: "body" }, h("div", { class: "who" }, h("b", { text: "FreeHands" }), h("span", { text: when(item.ts) })),
       ...content));
 }
@@ -425,6 +612,8 @@ function renderTalk(item, isCurrentPlan) {
         item.reason ? h("details", { class: "aside" }, h("summary", { text: "我的理由" }), md(item.reason)) : null);
     case "decision":
       return fh(item, h("div", { class: `question${item.status === "open" ? "" : " answered"}` },
+        h("p", { class: "question-state" },
+          badge(item.status === "open" ? "等你回答" : "已回答", item.status === "open" ? "waiting" : "muted")),
         md(item.question),
         item.status === "open" ? h("p", { class: "status-line", text: "在下面选一个回答。" })
           : h("p", { class: "aside-line", text: `你选了：${item.choice}` }),
@@ -700,6 +889,8 @@ async function pickFolder(from) {
 }
 
 function renderNoProject() {
+  closeDrawer();
+  document.getElementById("progress-bar").hidden = true;
   document.getElementById("head").replaceChildren(h("h1", { text: "FreeHands" }));
   const recent = state.projects.filter((p) => p.exists);
   document.getElementById("items").replaceChildren(h("li", { class: "empty" },
@@ -715,6 +906,18 @@ function renderNoProject() {
 
 // --- start -------------------------------------------------------------------------------------
 
+applyTheme(readTheme());
+document.getElementById("theme-toggle").addEventListener("click", () => {
+  applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+});
+document.getElementById("drawer-close").addEventListener("click", () => setDrawerOpen(false));
+document.getElementById("drawer-backdrop").addEventListener("click", () => setDrawerOpen(false));
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && state.showLog && !document.getElementById("picker").open) {
+    ev.preventDefault();
+    setDrawerOpen(false);
+  }
+});
 document.getElementById("new-req").addEventListener("click", () => select(null));
 function fromHash() {
   const [pid, rid] = location.hash.slice(1).split("/");
