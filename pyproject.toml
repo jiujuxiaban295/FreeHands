@@ -17,4 +17,4 @@ freehands = "freehands.cli:main"
 packages = ["freehands", "freehands.adapters", "freehands.web"]
 
 [tool.setuptools.package-data]
-"freehands.web" = ["static/*"]
+"freehands.web" = ["static/*", "static/**/*"]  # the built page, with its nested folders

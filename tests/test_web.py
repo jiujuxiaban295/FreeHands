@@ -3,6 +3,7 @@ point, and that only this page, on this machine, can write to the store. Fake ha
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -115,9 +116,11 @@ class PageAndGuards(WebCase):
     def test_the_page_and_its_files_are_served(self):
         status, body = self.request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn("/static/app.js", body)
-        for name in ("app.js", "app.css"):
-            self.assertEqual(self.request("GET", f"/static/{name}")[0], 200)
+        linked = re.findall(r'(?:src|href)="(/static/[^"]+)"', body)
+        self.assertTrue(any(name.endswith(".js") for name in linked), "the page loads its scripts")
+        self.assertTrue(any(name.endswith(".css") for name in linked), "the page loads its stylesheet")
+        for name in linked:
+            self.assertEqual(self.request("GET", name)[0], 200, name)
 
     def test_files_outside_the_static_folder_are_not_served(self):
         for path in ("/static/../server.py", "/static/..%2fserver.py", "/static/../../store.py"):
@@ -348,7 +351,15 @@ class PlanForThePerson(WebCase):
 
 
 class WorkbenchAssets(WebCase):
-    """The page is one local workbench, warm and editorial, and nothing fetched from elsewhere."""
+    """The page is one local workbench, warm paper and ink, with nothing fetched from elsewhere.
+
+    The page is built from web/ (Next.js, exported to plain files) and committed under
+    freehands/web/static/. What is checked here is what the server hands out, plus the sources the
+    build was made from: no Node is needed to run these tests."""
+
+    WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+    SOURCES = ("src", "public", "package.json", "package-lock.json", "next.config.mjs", "postcss.config.mjs",
+               "tsconfig.json")
 
     def fetch(self, path):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
@@ -360,34 +371,50 @@ class WorkbenchAssets(WebCase):
         conn.close()
         return result
 
-    def test_the_page_has_the_workbench_shell_and_no_inline_style(self):
-        status, _, csp, body = self.fetch("/")
-        self.assertEqual(status, 200)
-        self.assertEqual(csp, "default-src 'self'; style-src 'self'; script-src 'self'")
-        for marker in ('id="theme-toggle"', 'id="drawer"', 'id="drawer-close"', 'id="drawer-items"'):
-            self.assertIn(marker, body)
-        self.assertNotIn('id="progress-bar"', body, "the page names the stage, not the parts")
-        self.assertNotIn("<style", body.lower())
-        self.assertNotIn("style=", body)
-        self.assertNotIn("http://", body)
-        self.assertNotIn("https://", body)
+    def linked(self, body):
+        return re.findall(r'(?:src|href)="([^"]+)"', body)
 
-    def test_the_page_links_the_tab_icon_and_draws_the_closed_loop_logo(self):
-        status, kind, _, body = self.fetch("/")
+    def source(self, *parts):
+        with open(os.path.join(self.WEB, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def source_files(self, *suffixes):
+        for root, _, names in os.walk(os.path.join(self.WEB, "src")):
+            for name in sorted(names):
+                if name.endswith(suffixes):
+                    yield os.path.join(root, name)
+
+    def test_the_page_runs_under_the_strict_policy_with_nothing_inline(self):
+        status, kind, csp, body = self.fetch("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", kind)
-        self.assertIn('<link rel="icon" type="image/svg+xml" href="/static/logo.svg">', body)
-        self.assertRegex(body, r'<svg[^>]*viewBox="0 0 48 48"')
-        self.assertIn('id="brand-mark"', body)
-        for path in LOGO_PATHS:
-            self.assertIn(f'<path d="{path}"', body)
-        for cls in ("logo-plan", "logo-impl", "logo-review", "logo-check"):
-            self.assertIn(f'class="{cls}"', body)
-        self.assertNotIn("xmlns", body, "HTML5 already puts an inline <svg> in the SVG namespace")
+        self.assertEqual(csp, "default-src 'self'; style-src 'self'; script-src 'self'")
+        for attrs, inner in re.findall(r"<script([^>]*)>(.*?)</script>", body, re.S):
+            # every script is a file of ours; the one block with content is data, not code
+            self.assertTrue('src="/static/' in attrs or 'type="application/json"' in attrs, attrs)
+            if "src=" in attrs:
+                self.assertEqual(inner.strip(), "")
         self.assertNotIn("<style", body.lower())
         self.assertNotIn("style=", body)
         self.assertNotIn("http://", body)
         self.assertNotIn("https://", body)
+        self.assertNotIn('id="progress-bar"', body, "the page names the stage, not the parts")
+
+    def test_everything_the_page_links_is_ours_and_served_with_its_type(self):
+        _, _, _, body = self.fetch("/")
+        names = self.linked(body)
+        self.assertTrue(names)
+        kinds = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
+        for name in names:
+            self.assertTrue(name.startswith("/static/"), f"{name} is not served from this machine")
+            status, kind, csp, _ = self.fetch(name)
+            self.assertEqual(status, 200, name)
+            self.assertIn(kinds[os.path.splitext(name)[1]], kind, name)
+            self.assertEqual(csp, "default-src 'self'; style-src 'self'; script-src 'self'")
+
+    def test_the_page_links_the_tab_icon(self):
+        _, _, _, body = self.fetch("/")
+        self.assertRegex(body, r'<link rel="icon" href="/static/logo\.svg" type="image/svg\+xml"\s*/?>')
 
     def test_the_tab_icon_is_the_same_local_closed_loop_svg(self):
         status, kind, _, body = self.fetch("/static/logo.svg")
@@ -401,66 +428,92 @@ class WorkbenchAssets(WebCase):
             self.assertIn(ink, body)
         self.assertNotIn("<style", body.lower())
 
-    def test_the_css_is_one_local_dark_first_workbench(self):
-        status, body = self.request("GET", "/static/app.css")
-        self.assertEqual(status, 200)
-        for marker in (":root", '[data-theme="light"]', ".status-badge", ".drawer", "1100px", "760px"):
-            self.assertIn(marker, body)
-        self.assertNotIn("http://", body)
-        self.assertNotIn("https://", body)
-
-    def test_the_css_carries_warm_editorial_type_and_the_two_theme_logo_inks(self):
-        _, body = self.request("GET", "/static/app.css")
-        self.assertRegex(body, r"--serif:[^;]*serif;")
-        self.assertRegex(body, r"font:\s*400\s+0\.9375rem/1\.7\s+var\(--sans\)")
-        for selector in (".brand .word", ".thread-head h1", ".empty h2", ".plan h3", ".plan h4",
-                         ".md .md-h", ".drawer-title", ".picker h2"):
-            self.assertRegex(body, rf"{re.escape(selector)}[^{{]*\{{[^}}]*font-family:\s*var\(--serif\)")
-        dark, rest = body.split(':root[data-theme="light"]', 1)
+    def test_the_page_draws_the_closed_loop_logo_in_the_theme_inks(self):
+        logo = self.source("src", "components", "app", "Logo.tsx")
+        self.assertIn('viewBox="0 0 48 48"', logo)
+        for path in LOGO_PATHS:
+            self.assertIn(f'd="{path}"', logo)
+        for ink in ("--ink-plan", "--ink-impl", "--ink-rev", "--ink-check"):
+            self.assertIn(f"var({ink})", logo)
+        css = self.source("src", "styles", "globals.css")
+        dark, rest = css.split(':root[data-theme="light"]', 1)
         light = rest.split("}", 1)[0]
         for ink in DARK_LOGO_INKS:
             self.assertIn(ink, dark)
         for ink in LIGHT_LOGO_INKS:
             self.assertIn(ink, light)
-        self.assertIn("--bg-canvas: #161412;", dark)
-        self.assertIn("--bg-surface: #221f1b;", dark)
-        self.assertIn("--slip-bg: #25211b;", dark)
-        self.assertIn("--bg-canvas: #f8f5ef;", light)
-        self.assertIn("--bg-surface: #fdfbf7;", light)
-        self.assertIn("--slip-bg: #f2ece0;", light)
-        self.assertNotIn("linear-gradient", body, "the old three-bar mark is gone")
-        for token, rule in (("logo-plan", "--logo-plan"), ("logo-impl", "--logo-impl"),
-                            ("logo-review", "--logo-review"), ("logo-check", "--logo-check")):
-            self.assertRegex(body, rf"\.mark \.{token}\s*\{{\s*stroke:\s*var\({rule}\);\s*\}}")
 
-    def test_the_conversation_and_composer_keep_their_rows(self):
-        """The scroller must take the flexible row and the composer must stay on the last row."""
-        status, body = self.request("GET", "/static/app.css")
+    def test_the_css_is_one_local_dark_first_workbench_in_warm_paper_and_ink(self):
+        css = self.source("src", "styles", "globals.css")
+        dark, rest = css.split(':root[data-theme="light"]', 1)
+        light = rest.split("}", 1)[0]
+        self.assertIn("--background: #161412;", dark)
+        self.assertIn("--card: #221f1b;", dark)
+        self.assertIn("--background: #f8f5ef;", light)
+        self.assertIn("--card: #fdfbf7;", light)
+        self.assertRegex(css, r"--head:[^;]*serif;", "headings are set in a serif")
+        self.assertRegex(css, r"--sans:[^;]*PingFang SC", "system fonts, Chinese first")
+        self.assertNotIn("linear-gradient", css)
+        # and the stylesheet the server hands out is built from it
+        _, _, _, page = self.fetch("/")
+        sheets = [name for name in self.linked(page) if name.endswith(".css")]
+        built = "".join(self.fetch(name)[3] for name in sheets)
+        for value in ("#161412", "#f8f5ef", "Songti SC", "1100px", "760px"):
+            self.assertIn(value, built)
+        self.assertNotIn("@import", built)
+        self.assertNotRegex(built, r"url\(\s*['\"]?(?:https?:)?//", "no font or image is fetched from elsewhere")
+
+    def test_amber_means_waiting_on_the_person_and_the_page_shows_no_progress_bar(self):
+        chip = self.source("src", "components", "app", "StatusChip.tsx")
+        self.assertIn("text-wait", chip)
+        for path in self.source_files(".tsx"):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            self.assertNotIn("progressbar", text, path)
+            self.assertNotIn("<Progress", text, f"{path}: the page names the stage, not the parts")
+
+    def test_the_sources_fetch_nothing_and_never_build_html_from_strings(self):
+        for path in self.source_files(".ts", ".tsx", ".css"):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            self.assertNotIn("http://", text, path)
+            self.assertNotIn("https://", text, path)
+            self.assertNotIn("dangerouslySetInnerHTML", text, f"{path}: every dynamic string goes in as text")
+            self.assertNotIn("innerHTML", text, path)
+            self.assertNotIn("next/font", text, f"{path}: fonts are the system's own")
+
+    def test_the_theme_is_set_before_the_first_paint_by_a_file_of_ours(self):
+        _, _, _, page = self.fetch("/")
+        self.assertIn('data-theme="dark"', page, "dark is the default")
+        self.assertIn('src="/static/theme.js"', page)
+        status, kind, _, script = self.fetch("/static/theme.js")
         self.assertEqual(status, 200)
-        self.assertRegex(body, r'grid-template-areas:\s*"head"\s*"talk"\s*"composer"')
-        for selector, area in ((".thread-head", "head"), (".scroller", "talk"), (".composer", "composer")):
-            self.assertRegex(body, rf"{re.escape(selector)}\s*\{{[^}}]*grid-area:\s*{area};")
+        self.assertIn("text/javascript", kind)
+        self.assertIn("freehands-theme", script)
+        self.assertIn("freehands-theme", self.source("src", "components", "app", "App.tsx"))
 
-    def test_the_script_wires_the_theme_and_a_drawer(self):
-        status, body = self.request("GET", "/static/app.js")
-        self.assertEqual(status, 200)
-        for marker in ("freehands-theme", "drawer", "theme-toggle"):
-            self.assertIn(marker, body)
-        self.assertNotIn("http://", body)
-        self.assertNotIn("https://", body)
-        self.assertNotIn('setAttribute("style"', body)
-        self.assertNotIn(".style.", body)
+    def test_the_committed_build_was_made_from_the_sources_in_this_checkout(self):
+        """web/tools/publish.mjs stamps the build with a hash of its sources; the same walk here."""
+        digest = hashlib.sha256()
 
-    def test_the_script_clones_the_closed_loop_logo_for_freehands_turns(self):
-        _, body = self.request("GET", "/static/app.js")
-        self.assertIn("function logoMark()", body)
-        self.assertIn('document.getElementById("brand-mark").cloneNode(true)', body)
-        self.assertIn('removeAttribute("id")', body)
-        self.assertIn("logoMark()", body)
-        self.assertNotIn('h("span", { class: "mark" })', body, "the three-bar placeholder is gone")
-        self.assertNotIn("innerHTML", body, "every dynamic string still goes in through textContent")
-        self.assertNotIn("http://", body)
-        self.assertNotIn("https://", body)
+        def files(path):
+            if os.path.isfile(path):
+                return [path]
+            if not os.path.isdir(path):
+                return []
+            return [f for name in sorted(os.listdir(path)) for f in files(os.path.join(path, name))]
+
+        for entry in self.SOURCES:
+            for path in files(os.path.join(self.WEB, entry)):
+                digest.update(os.path.relpath(path, self.WEB).replace(os.sep, "/").encode())
+                digest.update(b"\0")
+                with open(path, "rb") as f:
+                    digest.update(f.read())
+                digest.update(b"\0")
+        with open(os.path.join(server.STATIC, "build.json"), encoding="utf-8") as f:
+            stamped = json.load(f)["sources"]
+        self.assertEqual(stamped, digest.hexdigest(),
+                         "web/ changed after the last build: run `npm run build` in web/ and commit the result")
 
 
 if __name__ == "__main__":
