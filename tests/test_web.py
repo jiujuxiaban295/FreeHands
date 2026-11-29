@@ -21,6 +21,15 @@ from freehands.web import projects, server, timeline
 
 FAKE = {role: f"fake:tests.scenarios:{role}" for role in ("planner", "implementer", "reviewer")}
 REQ = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开始，参数不合法时要报错。\n第二行原样保留。"
+LOGO_PATHS = (
+    "M24 8 A16 16 0 0 1 39.76 26.78",
+    "M37.86 32 A16 16 0 0 1 13.72 36.26",
+    "M10.14 32 A16 16 0 0 1 18.53 8.96",
+    "M18 24.5 L22.5 29 L30.5 19.5",
+)
+DARK_LOGO_INKS = ("#7c8cff", "#3fb97a", "#e56b6f", "#e6eaf0")
+LIGHT_LOGO_INKS = ("#4353c9", "#1f8a52", "#c83a3f", "#18202c")
+
 
 
 class WebCase(unittest.TestCase):
@@ -368,17 +377,22 @@ class ProgressData(WebCase):
 
 
 class WorkbenchAssets(WebCase):
-    """The page is one local workbench: dark-first, badge-driven, and nothing fetched from elsewhere."""
+    """The page is one local workbench, warm and editorial, and nothing fetched from elsewhere."""
 
-    def test_the_page_has_the_workbench_shell_and_no_inline_style(self):
+    def fetch(self, path):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        conn.request("GET", "/", headers={"Host": f"127.0.0.1:{self.port}"})
+        conn.request("GET", path, headers={"Host": f"127.0.0.1:{self.port}"})
         response = conn.getresponse()
         body = response.read().decode()
-        self.assertEqual(response.status, 200)
-        self.assertEqual(response.getheader("Content-Security-Policy"),
-                         "default-src 'self'; style-src 'self'; script-src 'self'")
+        result = (response.status, response.getheader("Content-Type"),
+                  response.getheader("Content-Security-Policy"), body)
         conn.close()
+        return result
+
+    def test_the_page_has_the_workbench_shell_and_no_inline_style(self):
+        status, _, csp, body = self.fetch("/")
+        self.assertEqual(status, 200)
+        self.assertEqual(csp, "default-src 'self'; style-src 'self'; script-src 'self'")
         for marker in ('id="theme-toggle"', 'id="progress-bar"', 'id="drawer"', 'id="drawer-close"',
                        'id="drawer-items"'):
             self.assertIn(marker, body)
@@ -387,6 +401,35 @@ class WorkbenchAssets(WebCase):
         self.assertNotIn("http://", body)
         self.assertNotIn("https://", body)
 
+    def test_the_page_links_the_tab_icon_and_draws_the_closed_loop_logo(self):
+        status, kind, _, body = self.fetch("/")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", kind)
+        self.assertIn('<link rel="icon" type="image/svg+xml" href="/static/logo.svg">', body)
+        self.assertRegex(body, r'<svg[^>]*viewBox="0 0 48 48"')
+        self.assertIn('id="brand-mark"', body)
+        for path in LOGO_PATHS:
+            self.assertIn(f'<path d="{path}"', body)
+        for cls in ("logo-plan", "logo-impl", "logo-review", "logo-check"):
+            self.assertIn(f'class="{cls}"', body)
+        self.assertNotIn("xmlns", body, "HTML5 already puts an inline <svg> in the SVG namespace")
+        self.assertNotIn("<style", body.lower())
+        self.assertNotIn("style=", body)
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
+
+    def test_the_tab_icon_is_the_same_local_closed_loop_svg(self):
+        status, kind, _, body = self.fetch("/static/logo.svg")
+        self.assertEqual(status, 200)
+        self.assertIn("image/svg+xml", kind)
+        self.assertIn('xmlns="http://www.w3.org/2000/svg"', body)
+        self.assertRegex(body, r'viewBox="0 0 48 48"')
+        for path in LOGO_PATHS:
+            self.assertIn(f'<path d="{path}"', body)
+        for ink in DARK_LOGO_INKS:
+            self.assertIn(ink, body)
+        self.assertNotIn("<style", body.lower())
+
     def test_the_css_is_one_local_dark_first_workbench(self):
         status, body = self.request("GET", "/static/app.css")
         self.assertEqual(status, 200)
@@ -394,6 +437,30 @@ class WorkbenchAssets(WebCase):
             self.assertIn(marker, body)
         self.assertNotIn("http://", body)
         self.assertNotIn("https://", body)
+
+    def test_the_css_carries_warm_editorial_type_and_the_two_theme_logo_inks(self):
+        _, body = self.request("GET", "/static/app.css")
+        self.assertRegex(body, r"--serif:[^;]*serif;")
+        self.assertRegex(body, r"font:\s*400\s+0\.9375rem/1\.7\s+var\(--sans\)")
+        for selector in (".brand .word", ".thread-head h1", ".empty h2", ".plan h3", ".plan h4",
+                         ".md .md-h", ".drawer-title", ".picker h2"):
+            self.assertRegex(body, rf"{re.escape(selector)}[^{{]*\{{[^}}]*font-family:\s*var\(--serif\)")
+        dark, rest = body.split(':root[data-theme="light"]', 1)
+        light = rest.split("}", 1)[0]
+        for ink in DARK_LOGO_INKS:
+            self.assertIn(ink, dark)
+        for ink in LIGHT_LOGO_INKS:
+            self.assertIn(ink, light)
+        self.assertIn("--bg-canvas: #161412;", dark)
+        self.assertIn("--bg-surface: #221f1b;", dark)
+        self.assertIn("--slip-bg: #25211b;", dark)
+        self.assertIn("--bg-canvas: #f8f5ef;", light)
+        self.assertIn("--bg-surface: #fdfbf7;", light)
+        self.assertIn("--slip-bg: #f2ece0;", light)
+        self.assertNotIn("linear-gradient", body, "the old three-bar mark is gone")
+        for token, rule in (("logo-plan", "--logo-plan"), ("logo-impl", "--logo-impl"),
+                            ("logo-review", "--logo-review"), ("logo-check", "--logo-check")):
+            self.assertRegex(body, rf"\.mark \.{token}\s*\{{\s*stroke:\s*var\({rule}\);\s*\}}")
 
     def test_the_conversation_and_composer_keep_their_rows_without_a_progress_bar(self):
         """The progress bar is hidden for drafts and single-task requirements; the scroller must
@@ -414,6 +481,17 @@ class WorkbenchAssets(WebCase):
         self.assertNotIn("https://", body)
         self.assertNotIn('setAttribute("style"', body)
         self.assertNotIn(".style.", body)
+
+    def test_the_script_clones_the_closed_loop_logo_for_freehands_turns(self):
+        _, body = self.request("GET", "/static/app.js")
+        self.assertIn("function logoMark()", body)
+        self.assertIn('document.getElementById("brand-mark").cloneNode(true)', body)
+        self.assertIn('removeAttribute("id")', body)
+        self.assertIn("logoMark()", body)
+        self.assertNotIn('h("span", { class: "mark" })', body, "the three-bar placeholder is gone")
+        self.assertNotIn("innerHTML", body, "every dynamic string still goes in through textContent")
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
 
 
 if __name__ == "__main__":
