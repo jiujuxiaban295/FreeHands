@@ -273,8 +273,10 @@ export default function App() {
         {reading && rid ? (
           <BookletReader title={title} kept={kept} onClose={() => setReading(false)} />
         ) : (
-          <div className="flex min-h-0 flex-1 justify-center px-6 pt-4 pb-6 max-[760px]:px-3 max-[760px]:pb-3">
-            <div className="flex w-full max-w-[760px] min-w-0 flex-col gap-5">
+          // The desk takes whatever height the composer leaves. In a window too short for both, the
+          // two scroll together: the pad must never slide over what the person is typing into.
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-6 max-[760px]:px-3 max-[760px]:pb-3">
+            <div className="mx-auto flex min-h-full w-full max-w-[760px] min-w-0 flex-col gap-5">
               <Desk
                 session={session}
                 page={page}

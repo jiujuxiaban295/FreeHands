@@ -2,10 +2,12 @@
    before, and the booklet opened for reading. Shapes that Tailwind utilities would only obscure. */
 
 /* ---- the pad ---- */
+/* It grows to fill the room above the composer and gives way when the composer is tall; a long page
+   scrolls inside it. Below this height the whole column scrolls instead. */
 .pad {
   position: relative;
   flex: 1 1 0;
-  min-height: 260px;
+  min-height: 150px;
 }
 .pad-under {
   position: absolute;

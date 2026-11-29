@@ -240,7 +240,8 @@ export function Desk({ session, page, kept, working, aborted, dark, onOpenBookle
   const top = last ? excerpt(last) : null
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    // no min-h-0 here: the desk may not be squeezed below the pad's own minimum height
+    <div className="relative flex flex-1 flex-col">
       <div className="relative h-[158px] shrink-0 max-[760px]:h-[124px]">
         {kept.length > 0 && top && (
           <button type="button" className="bk" onClick={onOpenBooklet} aria-label={`翻看前面的对话，共 ${kept.length} 页`}>
