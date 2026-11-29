@@ -547,12 +547,17 @@ class Store:
                 raise RuleError("an edited check needs text; drop it instead")
             self.db.execute("UPDATE checks SET text = ?, source = 'human' WHERE id = ?", (text, check_id))
         added = []
+        # A person who approves from the summary does not see the parts (2026-11-29). A line they add to a plan
+        # of parts goes to the last part nothing else waits for: it is built after the others, and the review
+        # of the whole answers to every part's checks, so the line is checked across all the files.
+        needed = {d for t in tasks for d in json.loads(t["depends_on"] or "[]")}
+        last = next((t["id"] for t in reversed(tasks) if t["id"] not in needed), tasks[-1]["id"] if tasks else None)
         for text in add or []:
             if not text.strip():
                 raise RuleError("an added check needs text")
-            target = ctx.task_id or (tasks[0]["id"] if len(tasks) == 1 else None)
+            target = ctx.task_id or last
             if target not in task_ids:
-                raise RuleError("the plan has several parts: say which part (task) the new check belongs to")
+                raise RuleError(f"{target} is not a part of this plan")
             cid = self._next_id("C", "checks")
             self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'human')", (cid, target, text))
             added.append(cid)

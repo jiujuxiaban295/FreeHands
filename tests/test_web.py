@@ -170,16 +170,17 @@ class Conversation(WebCase):
         # The conversation has two voices only: the person and FreeHands. No agent, no session.
         self.assertEqual({i["who"] for i in d["items"]}, {"human", "freehands"})
         self.assertFalse(any("agent" in i for i in d["items"]), "which harness did what stays in the work log")
+        # FreeHands speaks only when the person has to read or do something (2026-11-29): the plan they
+        # approve and the report. The review that found a defect and the rework stay in the work log.
         kinds = [i["kind"] for i in d["items"]]
-        for kind in ("requirement", "plan", "approval", "progress", "report"):
-            self.assertIn(kind, kinds)
+        self.assertEqual(kinds, ["requirement", "plan", "approval", "report"])
         plan = next(i for i in d["items"] if i["kind"] == "plan")
         self.assertIn("pager.py", plan["summary"], "the planner explains the plan to the person")
+        self.assertFalse({"checks", "parts", "spec", "files"} & plan.keys(),
+                         "the person approves from the summary: checks, parts and specs are the work log's")
         approval = next(i for i in d["items"] if i["kind"] == "approval")
         self.assertEqual(approval["add"], ["错误信息要写明参数"])
-        found = next(i for i in d["items"] if i["kind"] == "progress" and i.get("points"))
-        self.assertIn("ValueError", found["points"][0], "progress names the unmet requirement in its own words")
-        talk = [i for i in d["items"] if i["kind"] in ("progress", "ruling", "decision", "report")]
+        talk = [i for i in d["items"] if i["who"] == "freehands"]
         self.assertNotRegex(json.dumps(talk, ensure_ascii=False), r"\b[TCD]-\d", "no internal ids in what is said")
         # The work log still has everything, agents included.
         log = self.log()
@@ -220,7 +221,7 @@ class Conversation(WebCase):
         items = self.detail()["items"]
         replan = next(i for i in items if i["kind"] == "replan")
         self.assertEqual(replan["text"], note)
-        self.assertEqual([i["task"] for i in items if i["kind"] == "plan"], ["T-1", "T-2"])
+        self.assertEqual([i["voided"] for i in items if i["kind"] == "plan"], [True, False])
         self.assertEqual(next(i for i in self.log() if i["kind"] == "replan")["voided"], ["T-1"])
         self.assertEqual(self.detail()["composer"]["task"], "T-2")
 
@@ -287,8 +288,9 @@ PARTS = [
 PLAN_SUMMARY = "先搭好数据和接口，再写界面，最后整理成报告。"
 
 
-class ProgressData(WebCase):
-    """The multi-part progress the page gets beside the conversation: plain words, no internal ids."""
+class PlanForThePerson(WebCase):
+    """2026-11-29: the person approves from the planner's summary alone, and between that and the report
+    the page says only which stage the work is in. Parts, checks and progress stay in the work log."""
 
     def make_plan(self, parts=PARTS):
         store = Store(self.paths.db)
@@ -300,80 +302,49 @@ class ProgressData(WebCase):
         finally:
             store.close()
 
-    def set_statuses(self, rid, statuses, requirement=None, integration=None):
-        store = Store(self.paths.db)
-        try:
-            for tid, status in statuses.items():
-                store.db.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, tid))
-            if requirement:
-                store.db.execute("UPDATE requirements SET status = ? WHERE id = ?", (requirement, rid))
-            if integration:
-                store.db.execute("UPDATE tasks SET status = ? WHERE kind = 'integration' AND requirement_id = ?",
-                                 (integration, rid))
-        finally:
-            store.close()
+    def test_the_plan_the_person_sees_is_the_summary_only(self):
+        rid, _ = self.make_plan()
+        d = self.detail(rid)
+        self.assertNotIn("progress", d, "no multi-part progress reaches the page")
+        plan = next(i for i in d["items"] if i["kind"] == "plan")
+        self.assertEqual(plan["summary"], PLAN_SUMMARY)
+        self.assertFalse({"parts", "checks", "spec", "files", "title"} & plan.keys())
+        self.assertEqual(d["composer"]["mode"], "approve")
+        log = [i for i in self.log(rid) if i["kind"] == "plan"]
+        self.assertEqual([i["title"] for i in log], ["数据和接口", "界面", "报告"], "the parts are in the work log")
+        self.assertTrue(all(i["checks"] for i in log))
 
-    def test_a_draft_and_a_v1_single_task_have_no_progress(self):
-        store = Store(self.paths.db)
-        try:
-            draft = store.act("human", "human", "submit_requirement", text="还没拆计划。")["requirement_id"]
-            single = store.act("human", "human", "submit_requirement", text="一个任务。")["requirement_id"]
-            store.act("planner", "planner", "create_task", requirement_id=single, title="分页函数",
-                      spec="Write pager.py.", files=["pager.py"],
-                      checks=["pager.py exists.", "pager.py raises ValueError."])
-        finally:
-            store.close()
-        self.assertIsNone(self.detail(draft)["progress"])
-        self.assertIsNone(self.detail(single)["progress"], "v0.1's single task has no parts")
-
-    def test_the_progress_of_a_plan_from_approval_to_delivery(self):
+    def test_a_line_added_to_a_plan_of_parts_goes_to_the_part_nothing_waits_for(self):
         rid, ids = self.make_plan()
-        p = self.detail(rid)["progress"]
-        self.assertEqual((p["total"], p["done"]), (3, 0))
-        self.assertEqual([part["title"] for part in p["parts"]], ["数据和接口", "界面", "报告"])
-        self.assertEqual([part["status"] for part in p["parts"]], ["todo", "todo", "todo"])
-        self.assertEqual([part["review_first"] for part in p["parts"]], [True, False, False])
-        self.assertEqual([part["after"] for part in p["parts"]], [[], ["数据和接口"], ["数据和接口", "界面"]])
-        self.assertEqual([part["round"] for part in p["parts"]], [0, 0, 0])
-        self.assertIsNone(p["integration"])
-        self.assertEqual(set(p), {"total", "done", "parts", "integration"})
-        self.assertEqual(set(p["parts"][0]), {"title", "status", "review_first", "after", "round"})
+        status, data = self.post(f"/api/requirements/{rid}/approve", {"add": ["报告里要有总计"]})
+        self.assertEqual(status, 200, data)
+        store = Store(self.paths.db)
+        try:
+            added = [c for c in store.checks(ids["report"]) if c["source"] == "human"]
+        finally:
+            store.close()
+        self.assertEqual([c["text"] for c in added], ["报告里要有总计"])
+        approval = next(i for i in self.detail(rid)["items"] if i["kind"] == "approval")
+        self.assertEqual(approval["add"], ["报告里要有总计"])
 
-        # one part done, one waiting for the person, one still to start
-        self.set_statuses(rid, {ids["base"]: "merged", ids["ui"]: "escalated"})
-        p = self.detail(rid)["progress"]
-        self.assertEqual((p["done"], [part["status"] for part in p["parts"]]), (1, ["merged", "escalated", "todo"]))
-
+    def test_while_it_works_the_page_names_the_stage_only(self):
+        rid, ids = self.make_plan()
         store = Store(self.paths.db)
         try:
             store.act("human", "human", "approve_plan", requirement_id=rid)
-            for tid in ids.values():
-                store.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (tid,))
-            store.act("system", "system", "create_integration", requirement_id=rid, sha="abc123")
+            store.act("system", "system", "start_work", requirement_id=rid, task_id=ids["base"])
+            for tid in (ids["base"], ids["ui"]):
+                store.act("system", "system", "begin_session", requirement_id=rid, task_id=tid, agent="dsh",
+                          role="implementer", purpose="implement")
         finally:
             store.close()
-        p = self.detail(rid)["progress"]
-        self.assertEqual(p["done"], 3)
-        self.assertEqual(p["integration"], {"title": "整体检查", "status": "in_review", "round": 0,
-                                            "round_limit": ROUND_LIMIT})
-
-        self.set_statuses(rid, {}, requirement="delivered", integration="merged")
-        p = self.detail(rid)["progress"]
-        self.assertEqual(p["integration"]["status"], "merged")
-        self.assertEqual(set(p["integration"]), {"title", "status", "round", "round_limit"})
-
-    def test_progress_names_no_internal_ids_or_session_tokens(self):
-        rid, _ = self.make_plan()
-        raw = json.dumps(self.detail(rid)["progress"], ensure_ascii=False)
-        self.assertNotRegex(raw, r"\b[TCD]-\d")
-        self.assertNotIn("T-", raw)
-        store = Store(self.paths.db)
-        try:
-            tokens = [session["token"] for session in store.sessions()]
-        finally:
-            store.close()
-        for token in tokens:
-            self.assertNotIn(token, raw)
+        items = self.detail(rid)["items"]
+        self.assertEqual([i["kind"] for i in items], ["requirement", "plan", "approval", "working"])
+        working = items[-1]
+        self.assertEqual(working["doing"], "写代码")
+        raw = json.dumps(items, ensure_ascii=False)
+        for title in ("数据和接口", "界面"):
+            self.assertNotIn(f"「{title}」", raw, "no part is named while the work goes on")
 
 
 class WorkbenchAssets(WebCase):
@@ -393,9 +364,9 @@ class WorkbenchAssets(WebCase):
         status, _, csp, body = self.fetch("/")
         self.assertEqual(status, 200)
         self.assertEqual(csp, "default-src 'self'; style-src 'self'; script-src 'self'")
-        for marker in ('id="theme-toggle"', 'id="progress-bar"', 'id="drawer"', 'id="drawer-close"',
-                       'id="drawer-items"'):
+        for marker in ('id="theme-toggle"', 'id="drawer"', 'id="drawer-close"', 'id="drawer-items"'):
             self.assertIn(marker, body)
+        self.assertNotIn('id="progress-bar"', body, "the page names the stage, not the parts")
         self.assertNotIn("<style", body.lower())
         self.assertNotIn("style=", body)
         self.assertNotIn("http://", body)
@@ -433,7 +404,7 @@ class WorkbenchAssets(WebCase):
     def test_the_css_is_one_local_dark_first_workbench(self):
         status, body = self.request("GET", "/static/app.css")
         self.assertEqual(status, 200)
-        for marker in (":root", '[data-theme="light"]', ".status-badge", ".progress-bar", ".drawer", "1100px", "760px"):
+        for marker in (":root", '[data-theme="light"]', ".status-badge", ".drawer", "1100px", "760px"):
             self.assertIn(marker, body)
         self.assertNotIn("http://", body)
         self.assertNotIn("https://", body)
@@ -462,20 +433,18 @@ class WorkbenchAssets(WebCase):
                             ("logo-review", "--logo-review"), ("logo-check", "--logo-check")):
             self.assertRegex(body, rf"\.mark \.{token}\s*\{{\s*stroke:\s*var\({rule}\);\s*\}}")
 
-    def test_the_conversation_and_composer_keep_their_rows_without_a_progress_bar(self):
-        """The progress bar is hidden for drafts and single-task requirements; the scroller must
-        still take the flexible row and the composer must stay on the last row."""
+    def test_the_conversation_and_composer_keep_their_rows(self):
+        """The scroller must take the flexible row and the composer must stay on the last row."""
         status, body = self.request("GET", "/static/app.css")
         self.assertEqual(status, 200)
-        self.assertRegex(body, r'grid-template-areas:\s*"head"\s*"progress"\s*"talk"\s*"composer"')
-        for selector, area in ((".thread-head", "head"), (".progress-bar", "progress"),
-                               (".scroller", "talk"), (".composer", "composer")):
+        self.assertRegex(body, r'grid-template-areas:\s*"head"\s*"talk"\s*"composer"')
+        for selector, area in ((".thread-head", "head"), (".scroller", "talk"), (".composer", "composer")):
             self.assertRegex(body, rf"{re.escape(selector)}\s*\{{[^}}]*grid-area:\s*{area};")
 
-    def test_the_script_wires_theme_progress_and_a_drawer(self):
+    def test_the_script_wires_the_theme_and_a_drawer(self):
         status, body = self.request("GET", "/static/app.js")
         self.assertEqual(status, 200)
-        for marker in ("freehands-theme", "progress-bar", "drawer", "theme-toggle"):
+        for marker in ("freehands-theme", "drawer", "theme-toggle"):
             self.assertIn(marker, body)
         self.assertNotIn("http://", body)
         self.assertNotIn("https://", body)

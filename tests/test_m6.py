@@ -367,7 +367,7 @@ class CreatePlan(StoreCase):
         with self.assertRaisesRegex(RuleError, "already waiting"):
             self.do("implementer", "escalate", task_id=ids["a"], question="又一个？", options=["是", "否"])
 
-    def test_the_page_says_by_part_which_parts_are_being_written_at_once(self):
+    def test_the_page_says_only_the_stage_while_parts_are_written_at_once(self):
         from freehands.web import timeline
         rid, ids = self.approved_graph()
         self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (ids["base"],))
@@ -377,10 +377,10 @@ class CreatePlan(StoreCase):
                     role="implementer", purpose="implement")
         items = timeline.conversation(self.s, rid)
         working = [i for i in items if i["kind"] == "working"]
-        self.assertEqual(working[0]["doing"], "同时写 2 部分：「模型 A」、「模型 B」")
-        lines = [i["text"] for i in items if i["kind"] == "progress"]
-        self.assertIn("「模型 A」开始写了。", lines)
-        self.assertFalse(any("T-" in t for t in lines), "no ids in what the person reads")
+        # 2026-11-29: the person sees the stage, not which parts run or start (they are in the work log).
+        self.assertEqual(working[0]["doing"], "写代码")
+        self.assertEqual([i["kind"] for i in items if i["who"] == "freehands"], ["plan", "working"])
+        self.assertNotIn("模型 A", json.dumps(items, ensure_ascii=False))
 
     def test_a_report_needs_the_whole_reviewed_and_merged(self):
         rid, ids = self.approved_graph()

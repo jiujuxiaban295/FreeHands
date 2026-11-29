@@ -288,7 +288,6 @@ def make_handler(open_projects: Projects):
                                                             "report": req["report"]},
                                             "items": timeline.conversation(store, rid, auto=runner.resume_at),
                                             "log": timeline.timeline(store, rid) if log else None,
-                                            "progress": timeline.progress(store, rid),
                                             "composer": timeline.composer(store, rid, runner.running),
                                             "running": runner.running, "error": runner.error})
                 return self._json(404, {"error": "no such page"})
