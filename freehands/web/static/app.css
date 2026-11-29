@@ -163,9 +163,17 @@ button { background: none; }
 .rail-foot.error { color: var(--danger); }
 
 .thread {
-  display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "head" "progress" "talk" "composer";
   min-height: 0; height: 100vh; background: var(--bg-canvas);
 }
+/* Each region keeps its own row even when #progress-bar is hidden, so the conversation scroller
+   always gets the flexible row and the composer always stays on the last row. */
+.thread-head { grid-area: head; }
+.progress-bar { grid-area: progress; }
+.scroller { grid-area: talk; }
+.composer { grid-area: composer; }
 .thread-head {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1rem;
   padding: 0.9rem 1.5rem 0.7rem;
