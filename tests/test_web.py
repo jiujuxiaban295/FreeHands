@@ -15,7 +15,7 @@ from http.server import ThreadingHTTPServer
 
 from freehands import cli
 from freehands.scheduler import Paths
-from freehands.store import Store
+from freehands.store import ROUND_LIMIT, Store
 from freehands.web import projects, server, timeline
 
 FAKE = {role: f"fake:tests.scenarios:{role}" for role in ("planner", "implementer", "reviewer")}
@@ -264,6 +264,145 @@ class Ordering(WebCase):
 class ComposerUnit(unittest.TestCase):
     def test_new_when_nothing_is_selected(self):
         self.assertEqual(timeline.composer(None, None, False), {"mode": "new"})
+
+
+PARTS = [
+    {"name": "base", "title": "数据和接口", "spec": "Write base.py.", "files": ["base.py"],
+     "checks": ["base.py exists.", "base.py says done."], "depends_on": [], "review_first": True},
+    {"name": "ui", "title": "界面", "spec": "Write ui.py.", "files": ["ui.py"],
+     "checks": ["ui.py exists.", "ui.py says done."], "depends_on": ["base"]},
+    {"name": "report", "title": "报告", "spec": "Write report.py.", "files": ["report.py"],
+     "checks": ["report.py exists.", "report.py says done."], "depends_on": ["base", "ui"]},
+]
+PLAN_SUMMARY = "先搭好数据和接口，再写界面，最后整理成报告。"
+
+
+class ProgressData(WebCase):
+    """The multi-part progress the page gets beside the conversation: plain words, no internal ids."""
+
+    def make_plan(self, parts=PARTS):
+        store = Store(self.paths.db)
+        try:
+            rid = store.act("human", "human", "submit_requirement", text="分几部分做。")["requirement_id"]
+            made = store.act("planner", "planner", "create_plan", requirement_id=rid,
+                             summary=PLAN_SUMMARY, tasks=list(parts))
+            return rid, made["parts"]
+        finally:
+            store.close()
+
+    def set_statuses(self, rid, statuses, requirement=None, integration=None):
+        store = Store(self.paths.db)
+        try:
+            for tid, status in statuses.items():
+                store.db.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, tid))
+            if requirement:
+                store.db.execute("UPDATE requirements SET status = ? WHERE id = ?", (requirement, rid))
+            if integration:
+                store.db.execute("UPDATE tasks SET status = ? WHERE kind = 'integration' AND requirement_id = ?",
+                                 (integration, rid))
+        finally:
+            store.close()
+
+    def test_a_draft_and_a_v1_single_task_have_no_progress(self):
+        store = Store(self.paths.db)
+        try:
+            draft = store.act("human", "human", "submit_requirement", text="还没拆计划。")["requirement_id"]
+            single = store.act("human", "human", "submit_requirement", text="一个任务。")["requirement_id"]
+            store.act("planner", "planner", "create_task", requirement_id=single, title="分页函数",
+                      spec="Write pager.py.", files=["pager.py"],
+                      checks=["pager.py exists.", "pager.py raises ValueError."])
+        finally:
+            store.close()
+        self.assertIsNone(self.detail(draft)["progress"])
+        self.assertIsNone(self.detail(single)["progress"], "v0.1's single task has no parts")
+
+    def test_the_progress_of_a_plan_from_approval_to_delivery(self):
+        rid, ids = self.make_plan()
+        p = self.detail(rid)["progress"]
+        self.assertEqual((p["total"], p["done"]), (3, 0))
+        self.assertEqual([part["title"] for part in p["parts"]], ["数据和接口", "界面", "报告"])
+        self.assertEqual([part["status"] for part in p["parts"]], ["todo", "todo", "todo"])
+        self.assertEqual([part["review_first"] for part in p["parts"]], [True, False, False])
+        self.assertEqual([part["after"] for part in p["parts"]], [[], ["数据和接口"], ["数据和接口", "界面"]])
+        self.assertEqual([part["round"] for part in p["parts"]], [0, 0, 0])
+        self.assertIsNone(p["integration"])
+        self.assertEqual(set(p), {"total", "done", "parts", "integration"})
+        self.assertEqual(set(p["parts"][0]), {"title", "status", "review_first", "after", "round"})
+
+        # one part done, one waiting for the person, one still to start
+        self.set_statuses(rid, {ids["base"]: "merged", ids["ui"]: "escalated"})
+        p = self.detail(rid)["progress"]
+        self.assertEqual((p["done"], [part["status"] for part in p["parts"]]), (1, ["merged", "escalated", "todo"]))
+
+        store = Store(self.paths.db)
+        try:
+            store.act("human", "human", "approve_plan", requirement_id=rid)
+            for tid in ids.values():
+                store.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (tid,))
+            store.act("system", "system", "create_integration", requirement_id=rid, sha="abc123")
+        finally:
+            store.close()
+        p = self.detail(rid)["progress"]
+        self.assertEqual(p["done"], 3)
+        self.assertEqual(p["integration"], {"title": "整体检查", "status": "in_review", "round": 0,
+                                            "round_limit": ROUND_LIMIT})
+
+        self.set_statuses(rid, {}, requirement="delivered", integration="merged")
+        p = self.detail(rid)["progress"]
+        self.assertEqual(p["integration"]["status"], "merged")
+        self.assertEqual(set(p["integration"]), {"title", "status", "round", "round_limit"})
+
+    def test_progress_names_no_internal_ids_or_session_tokens(self):
+        rid, _ = self.make_plan()
+        raw = json.dumps(self.detail(rid)["progress"], ensure_ascii=False)
+        self.assertNotRegex(raw, r"\b[TCD]-\d")
+        self.assertNotIn("T-", raw)
+        store = Store(self.paths.db)
+        try:
+            tokens = [session["token"] for session in store.sessions()]
+        finally:
+            store.close()
+        for token in tokens:
+            self.assertNotIn(token, raw)
+
+
+class WorkbenchAssets(WebCase):
+    """The page is one local workbench: dark-first, badge-driven, and nothing fetched from elsewhere."""
+
+    def test_the_page_has_the_workbench_shell_and_no_inline_style(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        conn.request("GET", "/", headers={"Host": f"127.0.0.1:{self.port}"})
+        response = conn.getresponse()
+        body = response.read().decode()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader("Content-Security-Policy"),
+                         "default-src 'self'; style-src 'self'; script-src 'self'")
+        conn.close()
+        for marker in ('id="theme-toggle"', 'id="progress-bar"', 'id="drawer"', 'id="drawer-close"',
+                       'id="drawer-items"'):
+            self.assertIn(marker, body)
+        self.assertNotIn("<style", body.lower())
+        self.assertNotIn("style=", body)
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
+
+    def test_the_css_is_one_local_dark_first_workbench(self):
+        status, body = self.request("GET", "/static/app.css")
+        self.assertEqual(status, 200)
+        for marker in (":root", '[data-theme="light"]', ".status-badge", ".progress-bar", ".drawer", "1100px", "760px"):
+            self.assertIn(marker, body)
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
+
+    def test_the_script_wires_theme_progress_and_a_drawer(self):
+        status, body = self.request("GET", "/static/app.js")
+        self.assertEqual(status, 200)
+        for marker in ("freehands-theme", "progress-bar", "drawer", "theme-toggle"):
+            self.assertIn(marker, body)
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
+        self.assertNotIn('setAttribute("style"', body)
+        self.assertNotIn(".style.", body)
 
 
 if __name__ == "__main__":
