@@ -34,7 +34,7 @@ DESIGN_MATRIX = {
     "create_integration": {"system"},
     "approve_plan": {"human"},
     "replan": {"human"},
-    "get_requirement": {"planner", "system"},
+    "get_requirement": {"planner", "reviewer", "system"},  # the reviewer: in the plan check (design 5.10)
     "get_task": {"planner", "implementer", "reviewer", "system"},
     "start_work": {"system"},
     "record_change": {"system"},
@@ -64,6 +64,13 @@ DESIGN_MATRIX = {
     "void_check": {"planner"},
     "record_main_merged": {"system"},
     "record_conflict": {"system"},
+    # Direction 2 (design 5.7, 5.10)
+    "begin_alignment": {"system"},
+    "flag_issue": {"reviewer"},
+    "finish_alignment": {"reviewer"},
+    "revise_spec": {"planner"},
+    "answer_flag": {"planner"},
+    "end_alignment": {"system"},
 }
 
 

@@ -103,6 +103,9 @@ def implementer(agent) -> str:
 
 
 def reviewer(agent) -> str:
+    if agent.purpose == "align":  # a plan's check before work starts (design 5.10): nothing to raise
+        agent.call("finish_alignment")
+        return "nothing to raise"
     task = agent.call("get_task")
     m = mode("FH_REVIEW_MODE", "strict")
     code = agent.read("pager.py") if os.path.exists(os.path.join(agent.cwd, "pager.py")) else ""

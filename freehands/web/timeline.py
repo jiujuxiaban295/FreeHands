@@ -20,7 +20,7 @@ QUIET = {"get_task", "get_requirement", "set_session_process", "revoke_sessions"
 ROLE_OF = {"human": "human", "planner": "planner", "implementer": "implementer", "reviewer": "reviewer",
            "system": "system"}
 PURPOSE = {"plan": "拆计划", "ruling": "裁定", "report": "写交付报告", "implement": "实现", "review": "验收",
-           "intake": "看打回的意见", "resolve": "解决合并冲突"}
+           "intake": "看打回的意见", "resolve": "解决合并冲突", "align": "开工前核对计划", "settle": "处理核对意见"}
 
 
 def _checks(store: Store, task_id: str) -> dict[str, dict]:
@@ -63,8 +63,11 @@ def timeline(store: Store, rid: str) -> list[dict]:
         elif a == "create_plan":
             for tid_ in (result.get("parts") or {}).values():
                 task = store.task(tid_)
+                revised = len(store.spec_revisions(tid_))
+                spec = task["spec"] + (f"\n\n（这是开工前核对后改过 {revised} 处的版本，改了哪里见下面的修改记录。）"
+                                       if revised else "")
                 items.append({**base, "id": f"{base['id']}-{tid_}", "kind": "plan", "task": task["id"],
-                              "title": task["title"], "spec": task["spec"], "files": json.loads(task["files"]),
+                              "title": task["title"], "spec": spec, "files": json.loads(task["files"]),
                               "task_status": task["status"], "checks": store.checks(task["id"], active_only=False)})
         elif a == "approve_plan":
             items.append({**base, "kind": "approval", "drop": args.get("drop") or [], "edit": args.get("edit") or {},
@@ -139,6 +142,19 @@ def timeline(store: Store, rid: str) -> list[dict]:
         elif a == "record_conflict":
             items.append({**base, "kind": "system",
                           "text": f"把主分支合进来时有冲突：{', '.join(args.get('files') or [])}，交给实现者处理，处理完再验收"})
+        elif a == "begin_alignment":
+            items.append({**base, "kind": "system", "text": "开工前先核对计划"})
+        elif a == "flag_issue":
+            items.append({**base, "kind": "say", "verb": f"对 {args.get('part')} 提出{'冲突' if args.get('kind') == 'conflict' else '歧义'}",
+                          "text": args.get("text", "") + (f"（原文：「{args.get('quote')}」）" if args.get("quote") else "")})
+        elif a == "revise_spec":
+            items.append({**base, "kind": "say", "verb": f"修改 {args.get('part')} 的任务说明",
+                          "text": f"「{args.get('old', '')}」→「{args.get('new', '')}」"})
+        elif a == "answer_flag":
+            items.append({**base, "kind": "say", "verb": f"{'采纳' if args.get('adopt') else '不采纳'} {args.get('flag_id')}",
+                          "text": args.get("note", "")})
+        elif a == "end_alignment":
+            items.append({**base, "kind": "system", "text": "核对计划没有正常结束，按原来的任务说明开工"})
         elif a == "record_main_merged" and result.get("change_id"):
             items.append({**base, "kind": "system", "text": "主分支已合进需求分支"})
 
@@ -235,7 +251,7 @@ def summary(store: Store) -> list[dict]:
 # rounds, rulings, merges) is the work log's (`timeline`), not here; a live line names only the stage.
 
 DOING = {"plan": "拆计划", "ruling": "检查代码", "report": "写交付说明", "implement": "写代码", "review": "检查代码",
-         "intake": "看你说的问题", "resolve": "合并别的改动"}
+         "intake": "看你说的问题", "resolve": "合并别的改动", "align": "核对计划", "settle": "核对计划"}
 
 
 def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict]:

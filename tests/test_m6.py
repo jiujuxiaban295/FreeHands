@@ -89,7 +89,12 @@ def implementer(agent) -> str:
 
 
 def reviewer(agent) -> str:
-    """A review_first part passes. The whole: round 0 files a defect on top.py; later rounds verify and pass."""
+    """A review_first part passes. The whole: round 0 files a defect on top.py; later rounds verify and pass.
+    Before work starts (design 5.10) it checks the plan and raises nothing."""
+    if agent.purpose == "align":
+        agent.call("get_requirement")
+        agent.call("finish_alignment")
+        return "nothing to raise"
     view = agent.call("get_task")
     for d in view["defects"]:
         if d["status"] == "fixed":
@@ -206,7 +211,7 @@ class Graph(PlanFlow):
     def test_sessions(self):
         purposes = [s["purpose"] for s in self.store().sessions()]
         # plan; 5 parts; the foundation's review; the whole's review, rework, review; report
-        self.assertEqual(sorted(purposes), sorted(["plan"] + ["implement"] * 5 + ["review"]
+        self.assertEqual(sorted(purposes), sorted(["plan", "align"] + ["implement"] * 5 + ["review"]
                                                   + ["review", "implement", "review"] + ["report"]))
 
 
@@ -241,7 +246,8 @@ class OnePart(PlanFlow):
         self.assertEqual(code, 3, out)
         code, out = self.accept_all()
         self.assertEqual(code, 0, out)
-        self.assertEqual([s["purpose"] for s in self.store().sessions()], ["plan", "implement", "review", "report"])
+        # One session more than v0.1: the plan check before work starts (design 5.10), with nothing raised.
+        self.assertEqual([s["purpose"] for s in self.store().sessions()], ["plan", "align", "implement", "review", "report"])
         self.assertIn("only.py", self.main_files())
 
 

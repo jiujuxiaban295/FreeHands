@@ -32,6 +32,10 @@ their own words, which reopen the integration task in the same requirement: the 
 (`intake`) and files defects that quote them; the store copies the words into a check of source `human`.
 Merging main into the requirement branch may conflict (design 7.3): the integration task then goes to rework
 with the conflicted files marked, an implementer resolves them (`resolve`), and the result is reviewed again.
+
+Before the first part of a plan starts (direction 2, design 5.10): an aligner (a reviewer's session, `align`)
+flags conflicts and ambiguities in the parts' specs; the planner (`settle`) adopts each, revising the spec by
+exact replacement, or keeps it. Only opinions: checks are never touched, and nobody asks the person.
 """
 
 from __future__ import annotations
@@ -113,6 +117,15 @@ CREATE TABLE IF NOT EXISTS follows (requirement_id TEXT PRIMARY KEY REFERENCES r
 CREATE TABLE IF NOT EXISTS reports (
     requirement_id TEXT NOT NULL REFERENCES requirements(id), n INTEGER NOT NULL, text TEXT NOT NULL, ts REAL NOT NULL,
     PRIMARY KEY (requirement_id, n));
+CREATE TABLE IF NOT EXISTS alignments (
+    requirement_id TEXT PRIMARY KEY REFERENCES requirements(id), status TEXT NOT NULL, started REAL NOT NULL,
+    ended REAL, note TEXT);
+CREATE TABLE IF NOT EXISTS align_flags (
+    id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL REFERENCES requirements(id), task_id TEXT NOT NULL REFERENCES tasks(id),
+    kind TEXT NOT NULL, text TEXT NOT NULL, quote TEXT, check_id TEXT, status TEXT NOT NULL, answer TEXT, ts REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS spec_revisions (
+    task_id TEXT NOT NULL REFERENCES tasks(id), n INTEGER NOT NULL, old TEXT NOT NULL, new TEXT NOT NULL,
+    flags TEXT NOT NULL, ts REAL NOT NULL, PRIMARY KEY (task_id, n));
 CREATE TABLE IF NOT EXISTS events (
     n INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL,
     action TEXT NOT NULL, ok INTEGER NOT NULL, session INTEGER, detail TEXT NOT NULL);
@@ -124,7 +137,7 @@ ALLOWED = {
     "approve_plan": {"human"},
     "replan": {"human"},
     "answer_decision": {"human"},
-    "get_requirement": {"planner", "system"},
+    "get_requirement": {"planner", "reviewer", "system"},
     "create_task": {"planner"},
     "create_plan": {"planner"},
     "create_integration": {"system"},
@@ -156,6 +169,13 @@ ALLOWED = {
     "void_check": {"planner"},
     "record_main_merged": {"system"},
     "record_conflict": {"system"},
+    # Direction 2 (design 5.10).
+    "begin_alignment": {"system"},
+    "flag_issue": {"reviewer"},
+    "finish_alignment": {"reviewer"},
+    "revise_spec": {"planner"},
+    "answer_flag": {"planner"},
+    "end_alignment": {"system"},
 }
 READ_ONLY = {"get_requirement", "get_task"}
 # A handler may return facts for the event log alone under this key: the caller never sees them.
@@ -167,6 +187,9 @@ TERMINAL_TASK = {"merged", "aborted", "void"}
 TERMINAL_REQUIREMENT = {"delivered", "aborted"}
 AWAITING = "awaiting_acceptance"  # delivered, waiting for the person to accept or send it back (design 5.9)
 OPEN_FEEDBACK = ("open", "asked")  # a send-back not yet taken in: waiting for the planner, or for the person
+ALIGNING = ("aligning", "settling")  # an alignment under way: no part may start (design 5.10)
+MAX_FLAGS = 30
+MAX_REPLACED = 600  # characters revise_spec may replace at once, and at most a third of the spec
 
 
 class RuleError(Exception):
@@ -833,6 +856,13 @@ class Store:
                 self._open_decision(rid)),
             "plans": plans,
         }
+        row = self._one("SELECT status FROM alignments WHERE requirement_id = ?", rid)
+        if row:  # design 5.10: the points raised before work started, and what the planner made of them
+            view["alignment"] = {"status": row["status"], "points": self._all(
+                "SELECT id, task_id AS part, kind, text, quote, check_id, status, answer FROM align_flags "
+                "WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", rid), "revisions": self._all(
+                "SELECT r.task_id AS part, r.n, r.old, r.new, r.flags FROM spec_revisions r JOIN tasks t ON t.id = "
+                "r.task_id WHERE t.requirement_id = ? ORDER BY r.ts", rid)}
         reports = self._all("SELECT n, text FROM reports WHERE requirement_id = ? ORDER BY n", rid)
         if len(reports) > 1:
             view["earlier_reports"] = [r["text"] for r in reports[:-1]]
@@ -1167,6 +1197,149 @@ class Store:
         return {"check_id": check_id, "status": "void",
                 "note": "Now file the defects with file_feedback, citing `person` for the person's words."}
 
+    # --- before work starts: the aligner and the planner (direction 2, design 5.10) ---------------------
+
+    def _alignment_under_way(self, rid: str) -> bool:
+        row = self._one("SELECT status FROM alignments WHERE requirement_id = ?", rid)
+        return bool(row) and row["status"] in ALIGNING
+
+    def _alignment(self, ctx, *statuses: str) -> sqlite3.Row:
+        rid = self._req_of(ctx)
+        row = self._one("SELECT * FROM alignments WHERE requirement_id = ?", rid)
+        if row is None or row["status"] not in statuses:
+            raise RuleError("the plan is not being checked now" if row is None or row["status"] not in ALIGNING else
+                            f"this step of the check is over (it is `{row['status']}`); end your session")
+        return row
+
+    def _part(self, rid: str, part: str) -> sqlite3.Row:
+        task = self._one("SELECT * FROM tasks WHERE id = ? AND requirement_id = ? AND kind = 'dev' AND status != 'void'",
+                         part, rid)
+        if task is None:
+            raise RuleError(f"{part} is not a part of this plan; the parts are: "
+                            + ", ".join(t["id"] for t in self._plan_tasks(rid)))
+        return task
+
+    def _begin_alignment(self, ctx) -> dict:
+        rid = self._req_of(ctx)
+        if self._requirement(rid)["status"] != "approved":
+            raise RuleError(f"requirement {rid} is not approved")
+        parts = self._plan_tasks(rid)
+        if not parts:
+            raise RuleError(f"requirement {rid} has no plan of parts")
+        if any(t["status"] != "todo" for t in parts):
+            raise RuleError(f"work on {rid} has started; it is too late to check the plan")
+        if self._one("SELECT 1 FROM alignments WHERE requirement_id = ?", rid):
+            raise RuleError(f"{rid}'s plan was checked already")
+        self.db.execute("INSERT INTO alignments (requirement_id, status, started) VALUES (?, 'aligning', ?)",
+                        (rid, time.time()))
+        return {"requirement_id": rid, "status": "aligning"}
+
+    def _flag_issue(self, ctx, part: str, kind: str, text: str, quote: str = "", check_id: str = "") -> dict:
+        """The aligner's opinion on one part: a conflict (quote the spec) or an ambiguity. It binds nobody."""
+        self._alignment(ctx, "aligning")
+        rid = self._req_of(ctx)
+        task = self._part(rid, part)
+        if kind not in ("conflict", "ambiguity"):
+            raise RuleError("`kind` must be `conflict` or `ambiguity`")
+        if not text.strip():
+            raise RuleError("say what is wrong and what a user would see")
+        q = _norm(quote)
+        if q:
+            if len(q) < MIN_QUOTE or q not in _norm(task["spec"]):
+                raise RuleError(f"the quote must be copied exactly from {part}'s spec (at least {MIN_QUOTE} characters)")
+        elif kind == "conflict":
+            raise RuleError("a conflict quotes the words of the spec it is about, copied exactly")
+        for f in self._all("SELECT kind, text, quote FROM align_flags WHERE requirement_id = ? AND task_id = ?", rid, part):
+            if (q and _norm(f["quote"] or "") == q and f["kind"] == kind) or _norm(f["text"]) == _norm(text):
+                raise RuleError("this point is raised already (see `alignment.points`); raise only new ones")
+        if check_id and check_id not in {c["id"] for c in self._checks_of(task)}:
+            raise RuleError(f"{check_id} is not an acceptance check of {part}")
+        if self._one("SELECT COUNT(*) AS n FROM align_flags WHERE requirement_id = ?", rid)["n"] >= MAX_FLAGS:
+            raise RuleError(f"at most {MAX_FLAGS} points; keep the ones that would make the code wrong")
+        fid = self._next_id("F", "align_flags")
+        self.db.execute("INSERT INTO align_flags (id, requirement_id, task_id, kind, text, quote, check_id, status, ts) "
+                        "VALUES (?,?,?,?,?,?,?, 'open', ?)", (fid, rid, part, kind, text.strip(), quote.strip() or None,
+                                                              check_id or None, time.time()))
+        return {"flag_id": fid}
+
+    def _finish_alignment(self, ctx) -> dict:
+        self._alignment(ctx, "aligning")
+        rid = self._req_of(ctx)
+        flags = self._one("SELECT COUNT(*) AS n FROM align_flags WHERE requirement_id = ?", rid)["n"]
+        status = "settling" if flags else "done"
+        self.db.execute("UPDATE alignments SET status = ?, ended = CASE WHEN ? = 'done' THEN ? ELSE ended END "
+                        "WHERE requirement_id = ?", (status, status, time.time(), rid))
+        return {"status": status, "points": flags, "note": "End your session."}
+
+    def _revise_spec(self, ctx, part: str, old: str, new: str, flags: list[str] | None = None) -> dict:
+        """The planner changes the sentences at fault in one part's spec: an exact replacement, small, recorded."""
+        self._alignment(ctx, "settling")
+        rid = self._req_of(ctx)
+        task = self._part(rid, part)
+        spec = task["spec"]
+        if not old:
+            raise RuleError("`old` is the exact text to replace")
+        count = spec.count(old)
+        if count != 1:
+            raise RuleError(f"`old` must appear exactly once in {part}'s spec; it appears {count} times. Copy it exactly, "
+                            "with enough around it to be unique.")
+        if len(old) > MAX_REPLACED or len(old) > len(spec) / 3 or len(new) > MAX_REPLACED:
+            raise RuleError(f"replace only the sentences at fault: at most {MAX_REPLACED} characters, and a third of the "
+                            "spec, at once, and no more than that in their place")
+        earlier = self._all("SELECT old, new FROM spec_revisions WHERE task_id = ?", part)
+        original = len(spec) - sum(len(r["new"]) - len(r["old"]) for r in earlier)  # the spec as the person approved it
+        if sum(len(r["old"]) for r in earlier) + len(old) > max(MAX_REPLACED, original / 2):
+            raise RuleError(f"{part}'s spec has been changed enough before work starts; keep the rest as it is")
+        revised = spec.replace(old, new)
+        if not revised.strip():
+            raise RuleError("the spec cannot be left empty")
+        ids = list(dict.fromkeys(flags or []))
+        if not ids:
+            raise RuleError("say which points (`flags`, ids like F-1) this revision answers; change only what a point is "
+                            "about")
+        for fid in ids:
+            if not self._one("SELECT 1 FROM align_flags WHERE id = ? AND requirement_id = ? AND task_id = ?", fid, rid,
+                             part):
+                raise RuleError(f"{fid} is not a point raised on {part}")
+        n = self._one("SELECT COUNT(*) AS n FROM spec_revisions WHERE task_id = ?", part)["n"] + 1
+        self.db.execute("INSERT INTO spec_revisions (task_id, n, old, new, flags, ts) VALUES (?,?,?,?,?,?)",
+                        (part, n, old, new, json.dumps(ids), time.time()))
+        self.db.execute("UPDATE tasks SET spec = ? WHERE id = ?", (revised, part))
+        return {"part": part, "revision": n}
+
+    def _answer_flag(self, ctx, flag_id: str, adopt: bool, note: str) -> dict:
+        self._alignment(ctx, "settling")
+        rid = self._req_of(ctx)
+        flag = self._one("SELECT * FROM align_flags WHERE id = ? AND requirement_id = ?", flag_id, rid)
+        if flag is None:
+            raise RuleError(f"{flag_id} is not a point raised on this plan")
+        if flag["status"] != "open":
+            raise RuleError(f"{flag_id} was answered already")
+        if not note.strip():
+            raise RuleError("say in one sentence what you changed, or why you keep the spec as it is")
+        if adopt and not any(flag_id in json.loads(r["flags"]) for r in self._all(
+                "SELECT flags FROM spec_revisions WHERE task_id = ?", flag["task_id"])):
+            raise RuleError(f"to adopt {flag_id}, first revise the spec for it with revise_spec (listing {flag_id} in "
+                            "`flags`); otherwise answer with `adopt` false")
+        self.db.execute("UPDATE align_flags SET status = ?, answer = ? WHERE id = ?",
+                        ("adopted" if adopt else "kept", note.strip(), flag_id))
+        left = self._one("SELECT COUNT(*) AS n FROM align_flags WHERE requirement_id = ? AND status = 'open'", rid)["n"]
+        if not left:
+            self.db.execute("UPDATE alignments SET status = 'done', ended = ? WHERE requirement_id = ?", (time.time(), rid))
+        return {"flag_id": flag_id, "status": "adopted" if adopt else "kept", "left": left}
+
+    def _end_alignment(self, ctx, note: str) -> dict:
+        """A session of the check did not end as it should: the check failed, and work starts on the specs as
+        they are (design 5.10). Points nobody answered are kept as unanswered."""
+        rid = self._req_of(ctx)
+        row = self._one("SELECT * FROM alignments WHERE requirement_id = ?", rid)
+        if row is None or row["status"] not in ALIGNING:
+            raise RuleError(f"{rid}'s plan is not being checked")
+        self.db.execute("UPDATE align_flags SET status = 'unanswered' WHERE requirement_id = ? AND status = 'open'", (rid,))
+        self.db.execute("UPDATE alignments SET status = 'failed', ended = ?, note = ? WHERE requirement_id = ?",
+                        (time.time(), note[:500], rid))
+        return {"requirement_id": rid, "status": "failed"}
+
     # --- everyone who works on a task ----------------------------------------------------------
 
     def _answers(self, rid: str, task_id: str | None, every: bool = False) -> list[dict]:
@@ -1237,6 +1410,8 @@ class Store:
         waiting = self._waiting_on(task)
         if waiting:
             raise RuleError(f"{task['id']} waits for the parts it depends on: " + ", ".join(t["id"] for t in waiting))
+        if self._alignment_under_way(req["id"]):
+            raise RuleError(f"{req['id']}'s plan is being checked before work starts (design 5.10); wait for it")
         self.db.execute("UPDATE tasks SET status = 'in_progress' WHERE id = ?", (task["id"],))
         return {"status": "in_progress"}
 
@@ -1545,7 +1720,11 @@ class Store:
                             "WHERE t.requirement_id = ? ORDER BY d.id", rid)
         decisions = self._one("SELECT COUNT(*) AS n FROM decisions WHERE requirement_id = ?", rid)["n"]
         feedback = self._all("SELECT note_id, status, refreshed FROM feedback WHERE requirement_id = ? ORDER BY ts", rid)
-        return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions, feedback])
+        aligned = self._all("SELECT status FROM alignments WHERE requirement_id = ?", rid) + self._all(
+            "SELECT id, status FROM align_flags WHERE requirement_id = ? ORDER BY id", rid) + self._all(
+            "SELECT r.task_id, r.n FROM spec_revisions r JOIN tasks t ON t.id = r.task_id WHERE t.requirement_id = ? "
+            "ORDER BY r.task_id, r.n", rid)
+        return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions, feedback, aligned])
 
     def _begin_session(self, ctx, agent: str, role: str, purpose: str, harness: str = "") -> dict:
         """Issue a token for a new session and revoke the earlier ones on the same work: on the same task
@@ -1623,7 +1802,8 @@ class Store:
                             (s["harness"] or s["agent"], time.time()))
         stalls = self.stalls(rid, s["task_id"])
         result["stalls"] = stalls
-        if not limited and stalls >= MAX_STALLS and not self._open_on(rid, s["task_id"]) and \
+        if not limited and stalls >= MAX_STALLS and s["purpose"] not in ("align", "settle") and \
+                not self._open_on(rid, s["task_id"]) and \
                 not self._open_on(rid, None) and \
                 self._requirement(rid)["status"] not in TERMINAL_REQUIREMENT:
             # Counted per task, asked about that task: only it, and what waits on it, stops (design 6.3).
@@ -1810,6 +1990,16 @@ class Store:
             return self._all("SELECT * FROM decisions WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)",
                              rid)
         return self._all("SELECT * FROM decisions ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)")
+
+    def alignment(self, rid: str) -> dict | None:
+        row = self._one("SELECT * FROM alignments WHERE requirement_id = ?", rid)
+        return dict(row) if row else None
+
+    def align_flags(self, rid: str) -> list[dict]:
+        return self._all("SELECT * FROM align_flags WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", rid)
+
+    def spec_revisions(self, task_id: str) -> list[dict]:
+        return self._all("SELECT * FROM spec_revisions WHERE task_id = ? ORDER BY n", task_id)
 
     def open_feedback(self, rid: str) -> dict | None:
         row = self._open_feedback(rid)

@@ -112,7 +112,7 @@ class BeginSession(StoreCase):
                          ("dsh", "implementer", "implement", rid, tid))
         self.assertEqual(row["valid"], 1)
         self.assertIsNone(row["ended"])
-        self.assertEqual(row["state_before"], self.s.fingerprint(rid))
+        self.assertEqual(row["state_before"], self.s.fingerprint(rid, tid))  # a task-bound session: its task's
 
     def test_each_session_gets_a_different_token(self):
         rid = self.submit()

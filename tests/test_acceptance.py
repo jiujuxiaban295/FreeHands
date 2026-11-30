@@ -112,6 +112,9 @@ def implementer(agent) -> str:
 
 
 def reviewer(agent) -> str:
+    if agent.purpose == "align":  # the plan check before work starts (design 5.10): nothing to raise
+        agent.call("finish_alignment")
+        return "nothing to raise"
     view = agent.call("get_task")
     for d in view["defects"]:
         if d["status"] == "fixed":
