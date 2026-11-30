@@ -150,9 +150,9 @@ export default function App() {
   const summary = (list?.requirements || []).find((r) => r.id === rid) || null
 
   const actions: ComposerActions = {
-    submit: async (text) => {
+    submit: async (text, research) => {
       if (!pid) return
-      const created = await api.submit(pid, text)
+      const created = await api.submit(pid, text, research)
       go(pid, created)
       await refresh()
     },

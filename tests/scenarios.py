@@ -125,6 +125,13 @@ def reviewer(agent) -> str:
     return "reviewed"
 
 
+def researcher(agent) -> str:
+    """Research before the plan (design 5.11): finds nothing, and says so."""
+    agent.call("get_requirement")
+    agent.call("finish_research", note="没找到合适的。")
+    return "nothing"
+
+
 def sleepy_implementer(agent) -> str:
     """For crash tests (tests/test_recovery.py). With FH_IMPL_SLEEP=<seconds> set, the session reads its
     task, writes its own pid to the file FH_SLEEP_MARKER names, and then sleeps, so a test can leave the

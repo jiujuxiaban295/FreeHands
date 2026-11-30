@@ -181,6 +181,35 @@ TOOLS = {
         "Answer one point the aligner raised: `adopt` true once you revised the spec for it, false to keep the spec "
         "as it is. Say in one sentence what you changed or why you keep it.",
         {"flag_id": STR, "adopt": {"type": "boolean"}, "note": STR}, ("flag_id", "adopt", "note")),
+    "request_research": tool(
+        "request_research",
+        "Only when get_requirement shows `research` (the person asked to look for existing projects first), and only "
+        "once you have no more questions: a researcher searches the web for open-source projects and libraries to "
+        "borrow from, and you plan once it is done. Your session ends with this call.",
+        {"focus": {**STR, "description": "One sentence for the researcher, in the language of the requirement: what "
+                                         "the person settled in their answers and what is worth looking for. At most "
+                                         "300 characters."}}),
+    "add_reference": tool(
+        "add_reference",
+        "Record one existing project or library the planner could borrow from, from a page you opened in this session. "
+        "At most 5. `code` (copy its code, keeping its licence notice) and `library` (add it as a dependency) are "
+        "accepted only under a permissive licence: MIT, BSD, Apache-2.0, ISC and the like.",
+        {"url": {**STR, "description": "The page you opened: the repository or the package page (https)."},
+         "name": {**STR, "description": "The project's or library's name."},
+         "what": {**STR, "description": "One sentence: what it is."},
+         "borrow": {"type": "string", "enum": ["code", "library", "structure", "edge_cases"],
+                    "description": "code: copy named files or functions; library: use it as a dependency; structure: "
+                                   "follow how it is built; edge_cases: learn from the cases it handles."},
+         "detail": {**STR, "description": "Exactly what to take from it: the files or functions for `code`, the cases "
+                                          "for `edge_cases`."},
+         "license": {**STR, "description": "The licence as the page states it, or `unknown`."},
+         "last_activity": {**STR, "description": "The latest commit or release date the page shows, or `unknown`."},
+         "stars": {"type": "integer", "description": "The star count the page shows, if it shows one."}},
+        ("url", "name", "what", "borrow", "detail", "license", "last_activity")),
+    "finish_research": tool(
+        "finish_research",
+        "End the research. With no references, say in `note` why nothing fits.",
+        {"note": {**STR, "description": "One or two sentences for the planner. At most 400 characters."}}, ("note",)),
     "void_check": tool(
         "void_check",
         "While taking in a send-back: drop an acceptance check the person's words now contradict (they say the long "
@@ -197,7 +226,8 @@ TOOLS = {
 }
 
 BY_PURPOSE = {
-    ("planner", "plan"): ["get_requirement", "create_plan", "escalate"],
+    ("planner", "plan"): ["get_requirement", "create_plan", "escalate", "request_research"],
+    ("researcher", "research"): ["get_requirement", "add_reference", "finish_research"],
     ("planner", "ruling"): ["get_requirement", "get_task", "rule_dispute", "dismiss_defect", "extend_rounds",
                             "escalate"],
     ("planner", "report"): ["get_requirement", "get_task", "write_report", "escalate"],

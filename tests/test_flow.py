@@ -28,7 +28,7 @@ from freehands import cli, gitops  # noqa: E402
 from freehands.store import Store  # noqa: E402
 from tests import scenarios  # noqa: E402
 
-FAKE = {role: f"fake:tests.scenarios:{role}" for role in ("planner", "implementer", "reviewer")}
+FAKE = {role: f"fake:tests.scenarios:{role}" for role in ("planner", "implementer", "reviewer", "researcher")}
 REPORT_TEXT = "交付了 paginate，检查项都已覆盖。"
 
 
@@ -129,7 +129,7 @@ class FlowCase(unittest.TestCase):
         for spec in specs.values():  # never let a test reach a real, paid harness
             assert spec.startswith("fake:"), spec
         code, out = self.cli("init", "--planner", specs["planner"], "--implementer", specs["implementer"],
-                             "--reviewer", specs["reviewer"])
+                             "--reviewer", specs["reviewer"], "--researcher", specs["researcher"])
         self.assertEqual(code, 0, out)
         self.repo = self.store().config("repo")
 
@@ -141,7 +141,7 @@ class FlowCase(unittest.TestCase):
 
     def run_fh(self) -> tuple[int, str]:
         store = self.store()
-        for role in ("planner", "implementer", "reviewer"):
+        for role in ("planner", "implementer", "reviewer", "researcher"):
             assert store.config(f"harness.{role}").startswith("fake:")
         return self.cli("run")
 
@@ -922,7 +922,8 @@ class ExistingRepo(FlowCase):
         with open(os.path.join(self.project, ".git", "config"), encoding="utf-8") as f:
             self.config_before = f.read()
         code, out = self.cli("init", "--repo", self.project, "--planner", FAKE["planner"],
-                             "--implementer", FAKE["implementer"], "--reviewer", FAKE["reviewer"])
+                             "--implementer", FAKE["implementer"], "--reviewer", FAKE["reviewer"],
+                             "--researcher", FAKE["researcher"])
         self.assertEqual(code, 0, out)
         self.repo = self.store().config("repo")
 

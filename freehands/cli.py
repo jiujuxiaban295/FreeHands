@@ -1,7 +1,9 @@
 """The command line: the only way a person's words get into the store, exactly as typed.
 
-    freehands init [--repo PATH] [--planner SPEC] [--implementer SPEC] [--reviewer SPEC]
-    freehands submit TEXT | --file PATH          a new requirement
+    freehands init [--repo PATH] [--planner SPEC] [--implementer SPEC] [--reviewer SPEC] [--researcher SPEC]
+    freehands submit TEXT | --file PATH [--research]
+                                                 a new requirement; --research: look for existing open-source
+                                                 projects to borrow from before the plan (searches the web)
     freehands plan R-1                           show the plan waiting for approval
     freehands approve R-1 [--add TEXT]... [--task T-2] [--drop C-3]... [--edit C-2 TEXT]...
     freehands replan R-1 --note WHY              send the plan back, saying why
@@ -20,7 +22,8 @@
                                                  gate on (requirements on the same files wait for each other
                                                  instead of resolving conflicts when they merge; default off),
                                                  acceptance.auto_accept_s 86400 (accept a delivery nobody
-                                                 answered for this long; default never)
+                                                 answered for this long; default never),
+                                                 research.timeout 300 (seconds a research session may take)
     freehands web [--port 8765]                  the same in the browser; pick any project folder there
 
 The home directory (store, worktrees, raw harness logs) is --home, or $FREEHANDS_HOME, or
@@ -43,12 +46,13 @@ from .scheduler import Scheduler, open_home, plan_lines, report
 from .store import RuleError, Store
 
 HUMAN = ("human", "human")
+ROLES = ("planner", "implementer", "reviewer", "researcher")
 
 
 def cmd_init(args) -> int:
     try:
         _, repo, main = init_home(args.home, args.repo, args.main,
-                                  {role: getattr(args, role) for role in ("planner", "implementer", "reviewer")})
+                                  {role: getattr(args, role) for role in ROLES})
     except InitError as problem:
         print(problem)
         return 1
@@ -62,8 +66,9 @@ def cmd_submit(args) -> int:
         print("give the requirement either as text or as --file, not both", file=sys.stderr)
         return 2
     text = open(args.file, encoding="utf-8").read() if args.file else args.text
-    result = store.act(*HUMAN, "submit_requirement", text=text or "")
-    print(f"{result['requirement_id']} submitted. Run `freehands run` to have the planner draft a plan.")
+    result = store.act(*HUMAN, "submit_requirement", text=text or "", research=bool(args.research))
+    first = "look for existing projects and draft a plan" if args.research else "draft a plan"
+    print(f"{result['requirement_id']} submitted. Run `freehands run` to have the planner {first}.")
     return 0
 
 
@@ -213,13 +218,15 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("init")
     s.add_argument("--repo")
     s.add_argument("--main", help="the branch work is merged into (default: the repository's current branch)")
-    for role in ("planner", "implementer", "reviewer"):
+    for role in ROLES:
         s.add_argument(f"--{role}", help=f"harness for the {role} (default {adapters.DEFAULTS[role]})")
     s.set_defaults(func=cmd_init)
 
     s = sub.add_parser("submit")
     s.add_argument("text", nargs="?")
     s.add_argument("--file")
+    s.add_argument("--research", action="store_true",
+                   help="before the plan, look on the web for existing projects to borrow from")
     s.set_defaults(func=cmd_submit)
 
     s = sub.add_parser("plan")

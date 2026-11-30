@@ -1,0 +1,544 @@
+{
+ "requirement": "做个记账工具",
+ "research_asked": true,
+ "minutes": 33.7,
+ "status": "awaiting_acceptance",
+ "sessions": [
+  {
+   "n": 1,
+   "purpose": "plan",
+   "task": null,
+   "harness": "agy",
+   "ok": 1,
+   "seconds": 89,
+   "tokens_in": 75761,
+   "tokens_cached": 51584,
+   "tokens_out": 3954,
+   "error": ""
+  },
+  {
+   "n": 2,
+   "purpose": "plan",
+   "task": null,
+   "harness": "agy",
+   "ok": 1,
+   "seconds": 78,
+   "tokens_in": 59288,
+   "tokens_cached": 38468,
+   "tokens_out": 2950,
+   "error": ""
+  },
+  {
+   "n": 3,
+   "purpose": "plan",
+   "task": null,
+   "harness": "agy",
+   "ok": 1,
+   "seconds": 63,
+   "tokens_in": 60680,
+   "tokens_cached": 38881,
+   "tokens_out": 3888,
+   "error": ""
+  },
+  {
+   "n": 4,
+   "purpose": "research",
+   "task": null,
+   "harness": "dsh",
+   "ok": 1,
+   "seconds": 110,
+   "tokens_in": 124359,
+   "tokens_cached": 113024,
+   "tokens_out": 4062,
+   "error": ""
+  },
+  {
+   "n": 5,
+   "purpose": "plan",
+   "task": null,
+   "harness": "agy",
+   "ok": 1,
+   "seconds": 191,
+   "tokens_in": 76465,
+   "tokens_cached": 40549,
+   "tokens_out": 17528,
+   "error": ""
+  },
+  {
+   "n": 6,
+   "purpose": "align",
+   "task": null,
+   "harness": "codex@gpt-6.1-terra",
+   "ok": 1,
+   "seconds": 34,
+   "tokens_in": 149263,
+   "tokens_cached": 130560,
+   "tokens_out": 477,
+   "error": ""
+  },
+  {
+   "n": 7,
+   "purpose": "settle",
+   "task": null,
+   "harness": "agy",
+   "ok": 1,
+   "seconds": 180,
+   "tokens_in": 116914,
+   "tokens_cached": 79705,
+   "tokens_out": 14751,
+   "error": ""
+  },
+  {
+   "n": 8,
+   "purpose": "implement",
+   "task": "T-1",
+   "harness": "dsh",
+   "ok": 1,
+   "seconds": 896,
+   "tokens_in": 5173519,
+   "tokens_cached": 5140608,
+   "tokens_out": 84065,
+   "error": ""
+  },
+  {
+   "n": 9,
+   "purpose": "review",
+   "task": "T-2",
+   "harness": "codex@gpt-6.1-terra",
+   "ok": 1,
+   "seconds": 75,
+   "tokens_in": 630665,
+   "tokens_cached": 555264,
+   "tokens_out": 1696,
+   "error": ""
+  },
+  {
+   "n": 10,
+   "purpose": "implement",
+   "task": "T-2",
+   "harness": "dsh",
+   "ok": 1,
+   "seconds": 184,
+   "tokens_in": 939534,
+   "tokens_cached": 910976,
+   "tokens_out": 18973,
+   "error": ""
+  },
+  {
+   "n": 11,
+   "purpose": "review",
+   "task": "T-2",
+   "harness": "codex@gpt-6.1-terra",
+   "ok": 1,
+   "seconds": 62,
+   "tokens_in": 469123,
+   "tokens_cached": 406656,
+   "tokens_out": 1447,
+   "error": ""
+  },
+  {
+   "n": 12,
+   "purpose": "report",
+   "task": "T-2",
+   "harness": "agy",
+   "ok": 1,
+   "seconds": 85,
+   "tokens_in": 227620,
+   "tokens_cached": 152360,
+   "tokens_out": 4750,
+   "error": ""
+  }
+ ],
+ "totals": {
+  "agy": {
+   "sessions": 6,
+   "seconds": 686,
+   "tokens_in": 616728,
+   "tokens_cached": 401547,
+   "tokens_out": 47821
+  },
+  "dsh": {
+   "sessions": 3,
+   "seconds": 1190,
+   "tokens_in": 6237412,
+   "tokens_cached": 6164608,
+   "tokens_out": 107100
+  },
+  "codex@gpt-6.1-terra": {
+   "sessions": 3,
+   "seconds": 171,
+   "tokens_in": 1249051,
+   "tokens_cached": 1092480,
+   "tokens_out": 3620
+  }
+ },
+ "research": {
+  "requirement_id": "R-1",
+  "status": "done",
+  "focus": "用户确定做一个浏览器打开、数据保存在本地的极简日常收支网页记账工具（记录收支金额、分类、日期、备注，查看明细与统计图表），请调研轻量的开源网页记账项目以及适合本地网页使用的前端图表库和本地存储方案。",
+  "started": 1796048966.453459,
+  "ended": 1796049086.7731059,
+  "note": "找到 3 个可用参考：Cloud-Ledger（MIT，单文件本地优先中文记账，借鉴交易数据模型/localStorage/分类环形图/日期与分类筛选）；jovicalesevic/ExpenseTracker（MIT，无构建原生 JS，借鉴单键存储、余额汇总和导入数据清洗）；Chart.js（MIT，直接作为图表依赖画分类环形图、收支柱状图、月度折线图）。未推荐重型自托管项目，避免超出极简需求。"
+ },
+ "references": [
+  {
+   "id": "RF-1",
+   "url": "https://github.com/flanksfl/Cloud-Ledger",
+   "name": "Cloud Ledger（云端记账本，flanksfl）",
+   "what": "单文件、零后端的本地优先中文网页记账应用，数据默认存浏览器 localStorage。",
+   "borrow": "structure",
+   "detail": "参照它的单文件 index.html 组织方式：把交易数据模型（收入/支出、金额、分类、日期、备注）、localStorage 读写、明细列表和图表放在同一页面里；复制它的支出分类环形图、按日期范围/分类/关键词筛选、自定义收支分类这几处做法。不要引入它的云同步、加密、Excel 导入导出等用户没要的功能。",
+   "license": "MIT",
+   "last_activity": "2025-12-22",
+   "stars": null
+  },
+  {
+   "id": "RF-2",
+   "url": "https://github.com/jovicalesevic/ExpenseTracker",
+   "name": "ExpenseTracker（jovicalesevic）",
+   "what": "无构建、纯原生 JS 的客户端收支记账应用，localStorage 持久化，含分类、筛选和 JSON 备份恢复。",
+   "borrow": "structure",
+   "detail": "参照它无构建的原生 HTML/CSS/ES Modules 分层（页面、样式、js/ 逻辑分离），localStorage 单键存取交易列表，以及“余额 = 收入合计 − 支出合计”的汇总算法；重点借鉴导入 JSON 时的数据清洗（逐条校验字段、丢弃坏记录）和金额正负号/分类为空、列表为空时的处理。移除语言切换、PWA、暗色主题等超出需求的部分。",
+   "license": "MIT",
+   "last_activity": "2026-04-30",
+   "stars": null
+  },
+  {
+   "id": "RF-3",
+   "url": "https://github.com/chartjs/Chart.js",
+   "name": "Chart.js",
+   "what": "MIT 许可的 HTML5 canvas 图表库，内置环形图、柱状图、折线图，带 TypeScript 类型和成熟测试。",
+   "borrow": "library",
+   "detail": "直接作为依赖（CDN 或 npm 引入 chart.js v4）：画支出分类环形图（doughnut）、收入 vs 支出柱状图、按月趋势折线图；数据量大时用它的解析/简化配置。保留 MIT 版权声明。",
+   "license": "MIT",
+   "last_activity": "2026-11-29",
+   "stars": null
+  }
+ ],
+ "research_tools": {
+  "mcp__onto__get_requirement": 1,
+  "web_search": 2,
+  "web_fetch": 6,
+  "mcp__onto__add_reference": 3,
+  "mcp__onto__finish_research": 1
+ },
+ "summary": "完成后，你会得到一个在浏览器里直接打开就能用的中文日常记账网页，数据保存在浏览器本地，刷新或重新打开页面不会丢失。你可以在同一页面里记录收入和支出（金额、分类、日期、备注），查看收支明细与汇总金额，并通过基于 Chart.js 绘制的图表查看统计结果。\n\n## 需要确认的选择\n\n- **预设收支分类**：我默认提供常用分类（支出：餐饮、交通、购物、居住、娱乐、医疗、其他；收入：工资、奖金、兼职、理财、其他），暂不支持自定义增删分类。\n- **图表内容**：我计划使用开源图表库 Chart.js 展示两张图表——支出分类占比环形图和按月收支对比柱状图。\n- **明细筛选联动**：我额外加入了按收支类型、分类、日期范围和关键词筛选的功能，筛选时顶部的总收入、总支出、结余和图表会同步按筛选结果更新。\n- **修改与删除**：我额外支持修改已记账目和删除账目（删除前需在页面内二次确认，防止误删）。\n- **金额与日期默认显示**：我默认以人民币元（¥）显示金额并保留两位小数，记账表单的日期默认填当天。\n- **不含扩展功能**：我按极简日常收支定位，不加入数据导入导出、云同步、多账户或预算提醒功能。",
+ "tasks": [
+  {
+   "id": "T-1",
+   "kind": "dev",
+   "title": "本地网页极简记账工具",
+   "status": "merged",
+   "round": 0,
+   "files": [
+    "package.json",
+    "package-lock.json",
+    ".gitignore",
+    "THIRD_PARTY_LICENSES.md",
+    "index.html",
+    "styles.css",
+    "js/",
+    "tests/"
+   ],
+   "spec": "实现一个零构建、可在浏览器直接打开（兼容 `file://` 与本地静态 HTTP 服务）的中文极简日常收支本地网页记账工具。\n\n## 依赖与开源许可\n- 依赖图表库 Chart.js v4（仓库地址：`https://github.com/chartjs/Chart.js`，MIT 许可）：\n  - 在 `package.json` 的 `dependencies` 中添加 `\"chart.js\": \"^4.4.0\"`，执行 `npm install` 生成 `package-lock.json` 与 `node_modules/`（`.gitignore` 忽略 `node_modules/`）。\n  - 将 `./node_modules/chart.js/dist/chart.umd.js` 随项目交付至 `./js/vendor/chart.umd.js`（不被 `.gitignore` 忽略），并在 `index.html` 中直接引入 `./js/vendor/chart.umd.js`，用于绘制支出分类占比环形图（`doughnut`）与按月收支对比柱状图（`bar`），确保取得项目后无需额外安装依赖且离线直接打开页面即可正常显示图表。\n  - 在 `THIRD_PARTY_LICENSES.md` 中保留 Chart.js 的 MIT 许可与版权声明。\n- 不引入构建工具或额外前端框架；单元测试使用 Node.js 内置的 `node:test` 与 `node:assert/strict`，在 `package.json` 中配置 `\"scripts\": { \"test\": \"node --test tests/*.test.js\" }`。\n\n## 模块加载约定\n为同时支持浏览器直接双击 `index.html`（避免 `file://` 下的 ES Module CORS 限制）和 Node.js 直接 `require` 运行测试，`js/store.js`、`js/stats.js`、`js/charts.js` 均采用 UMD 双导出模式：\n- CommonJS 环境（`typeof module === 'object' && module.exports`）：通过 `module.exports` 导出。\n- 浏览器环境：分别挂载到全局对象 `LedgerStore`、`LedgerStats`、`LedgerCharts`。\n- `index.html` 按顺序用普通 `<script src=\"...\">` 标签加载：`./js/vendor/chart.umd.js`、`./js/store.js`、`./js/stats.js`、`./js/charts.js`、`./js/app.js`。\n\n## 数据格式与模块接口\n\n### 1. `js/store.js`（数据模型、校验、筛选与 localStorage 持久化）\n- 常量：\n  - `STORAGE_KEY = 'ledger_transactions_v1'`\n  - `CATEGORIES = { expense: ['餐饮', '交通', '购物', '居住', '娱乐', '医疗', '其他'], income: ['工资', '奖金', '兼职', '理财', '其他'] }`\n- 交易记录对象（`Transaction`）键名与格式：\n  - `id`: 非空字符串（唯一标识）\n  - `type`: `'income' | 'expense'`\n  - `amount`: 有限正数，以人民币“分”为最小单位精确到两位小数（`>= 0.01`）\n  - `category`: 非空字符串，属于对应 `type` 的 `CATEGORIES`\n  - `date`: `YYYY-MM-DD` 格式的真实公历日期字符串\n  - `note`: 字符串（去除首尾空白，可为空字符串 `\"\"`）\n  - `createdAt`: 整数毫秒时间戳（同一日期内用于倒序排序）\n- 筛选条件对象（`FilterCriteria`）键名：\n  - `type`: `'all' | 'income' | 'expense'`（缺省为 `'all'`）\n  - `category`: 字符串（缺省、`''` 或 `'all'` 表示不限分类）\n  - `startDate`: `YYYY-MM-DD` 字符串（可选，闭区间下限）\n  - `endDate`: `YYYY-MM-DD` 字符串（可选，闭区间上限）\n  - `keyword`: 字符串（可选，不区分大小写匹配 `note` 或 `category`）\n- 导出函数签名：\n  - `isValidDateString(dateStr) -> boolean`：严格校验 `YYYY-MM-DD` 格式及真实公历日期（例如拒绝 `2026-02-29`、`2026-02-30`、`2026-13-01`）。\n  - `validateTransactionInput(input) -> { valid: boolean, errors: string[], value: { type, amount, category, date, note } | null }`：校验输入并在不合法时返回明确中文错误信息（金额须为不少于 `0.01` 元的有限正数，小于 `0.01` 的正数同样视为不合法并提示明确中文错误）；合法时 `amount` 四舍五入保留两位小数（必 `>= 0.01`）、`note` 去除首尾空白。\n  - `sanitizeTransactions(raw) -> Transaction[]`：清洗反序列化后的任意数据，非数组返回 `[]`；逐条校验必要字段，丢弃损坏或非法记录（如缺少 `id`/非法 `type`/小于 `0.01` 或非有限数的 `amount`/非法 `category`/非法 `date`），并将合法记录的 `amount` 规范化为两位小数，补全合法记录缺省的 `note`（`\"\"`）和 `createdAt`（`0`），返回按 `date` 倒序、同日按 `createdAt` 倒序排列的新数组。\n  - `loadTransactions(storage = globalThis.localStorage) -> Transaction[]`：从 `STORAGE_KEY` 读取并经 `sanitizeTransactions` 清洗返回；键不存在、JSON 解析失败或存储不可用时均返回 `[]` 而不抛异常。\n  - `saveTransactions(transactions, storage = globalThis.localStorage) -> boolean`：序列化写入 `STORAGE_KEY`，成功返回 `true`，存储异常时返回 `false`。\n  - `addTransaction(input, storage = globalThis.localStorage) -> { ok: boolean, transaction?: Transaction, errors?: string[] }`：校验并新增记录持久化保存。\n  - `updateTransaction(id, input, storage = globalThis.localStorage) -> { ok: boolean, transaction?: Transaction, errors?: string[] }`：按 `id` 更新记录内容（保留原 `id` 与 `createdAt`）并持久化；找不到目标 `id` 时返回 `{ ok: false, errors: ['未找到该记录'] }`。\n  - `deleteTransaction(id, storage = globalThis.localStorage) -> { ok: boolean, deleted: boolean }`：按 `id` 移除记录并持久化。\n  - `filterTransactions(transactions, criteria = {}) -> Transaction[]`：按条件筛选并返回按 `date` 倒序、同日按 `createdAt` 倒序排列的新数组，不修改入参数组。\n\n### 2. `js/stats.js`（汇总与统计计算）\n- 所有金额汇总使用整数“分”计算，避免浮点数精度误差（如 `0.1 + 0.2`）。\n- 导出函数签名：\n  - `toCents(amount) -> number`：转换为整数分（`Math.round(Number(amount) * 100)`）。\n  - `fromCents(cents) -> number`：由整数分还原为最多两位小数的数值。\n  - `formatCurrency(amount) -> string`：格式化为人民币字符串，带千分位与两位小数（如 `1234.5` -> `'¥1,234.50'`，`-25.5` -> `'-¥25.50'`，`0` -> `'¥0.00'`）。\n  - `computeSummary(transactions) -> { totalIncome: number, totalExpense: number, balance: number, count: number }`：`balance` 恒等于 `totalIncome - totalExpense`。\n  - `computeCategoryBreakdown(transactions, type = 'expense') -> Array<{ category: string, amount: number, percentage: number }>`：按分类聚合指定收支类型的金额，按 `amount` 降序排列，`percentage` 保留 1 位小数（总和为 0 时返回空数组 `[]`）。\n  - `computeMonthlySeries(transactions) -> Array<{ month: string, income: number, expense: number, balance: number }>`：按 `YYYY-MM` 分组聚合每月收入、支出与结余，按月份升序排列。\n\n### 3. `js/charts.js`（Chart.js 图表配置与渲染）\n- 导出常量与函数签名：\n  - `CATEGORY_COLORS`: 不少于 7 种区分度清晰的十六进制配色数组。\n  - `buildExpenseDoughnutConfig(categoryStats) -> object`：构建 Chart.js v4 `doughnut` 配置，包含分类图例与悬浮提示（显示分类名、`¥` 金额与百分比）。\n  - `buildMonthlyBarConfig(monthlyStats) -> object`：构建 Chart.js v4 `bar` 配置，x 轴为月份（`YYYY-MM`），包含“收入”与“支出”两组柱状数据，y 轴与悬浮提示以 `¥` 格式化显示。\n  - `renderExpenseChart(canvas, categoryStats, existingChart = null, ChartCtor = globalThis.Chart) -> Chart | null`：存在 `existingChart` 时先销毁；`categoryStats` 为空或 `ChartCtor` 不可用时返回 `null`；否则实例化并返回新图表。\n  - `renderMonthlyChart(canvas, monthlyStats, existingChart = null, ChartCtor = globalThis.Chart) -> Chart | null`：存在 `existingChart` 时先销毁；`monthlyStats` 为空或 `ChartCtor` 不可用时返回 `null`；否则实例化并返回新图表。\n\n### 4. `index.html`、`styles.css` 与 `js/app.js`（中文界面与交互）\n- `js/app.js` 提供 `getTodayDateString(now = new Date()) -> string`，按本地时区年月日格式化为 `YYYY-MM-DD`（不可用 UTC 偏移的 `toISOString()`，避免东八区凌晨日期错位）。\n- 页面结构与可观察行为：\n  - 顶部标题与 3 张汇总卡片：总收入、总支出、结余（按当前筛选结果实时更新，收入绿色强调、支出红色强调、结余清晰区分正负）。\n  - 记账表单（记一笔）：\n    - 收支类型切换（默认选中“支出”），切换收支类型时分类下拉选项自动切换为对应列表。\n    - 金额输入（数字输入，最小值 `0.01`、步长 `0.01`）、分类下拉、日期选择（默认当天本地日期）、备注输入。\n    - 非法输入提交时阻止写入并在表单附近显示中文错误提示；提交成功后清空金额与备注（保留今天日期），刷新明细、汇总卡片和两张图表。\n    - 编辑模式下表单回填目标记录并展示“保存修改”和“取消编辑”按钮，保存或取消后退出编辑模式。\n  - 统计图表区：桌面端双列、窄屏单列展示“支出分类占比”环形图与“月度收支对比”柱状图；对应数据为空时隐藏画布并显示清晰中文空状态提示文案，不抛异常。\n  - 筛选栏与收支明细列表：\n    - 筛选控件包含收支类型、分类、开始日期、结束日期、关键词搜索和“重置筛选”按钮；任意筛选变化时明细、汇总卡片和两张图表同步联动更新。筛选条件不跨页面刷新保留，每次打开或刷新页面时均恢复为默认不筛选状态并展示全部已保存记录（在默认未筛选视图下新增或修改记录后刷新页面，明细列表、汇总卡片和两张图表与刷新前保持一致）。\n    - 每条明细展示日期、收支类型与分类标签、备注、带符号格式化金额（收入 `+¥...`、支出 `-¥...`）、“编辑”按钮与“删除”按钮。\n    - 点击“删除”后在该条记录行内切换为“确认删除”和“取消”按钮（不使用阻塞式的 `window.confirm`）；点击“确认删除”后删除记录并同步刷新界面，点击“取消”恢复原操作按钮。\n    - 列表为空或筛选无结果时显示对应中文空状态文案。\n    - 所有用户输入文本（如备注、分类）渲染到 DOM 时必须使用 `textContent`，防止 XSS。\n- 样式简洁清爽，采用浅色现代卡片布局，适配桌面与移动端屏幕。\n\n## 单元测试要求（`tests/`）\n- `tests/store.test.js`：覆盖 `isValidDateString`、`validateTransactionInput`、`sanitizeTransactions`、基于内存 mock `Storage` 的增删改查与重载持久化、`filterTransactions` 多条件筛选与排序。\n- `tests/stats.test.js`：覆盖 `computeSummary`（含空列表与浮点精度用例如 `0.1 + 0.2`）、`formatCurrency`、`computeCategoryBreakdown`、`computeMonthlySeries`。\n- `tests/charts.test.js`：覆盖 `buildExpenseDoughnutConfig`、`buildMonthlyBarConfig`，以及使用假 `Chart` 构造函数测试 `renderExpenseChart`、`renderMonthlyChart` 的销毁旧实例、空数据返回 `null` 与正常实例化行为。\n- 完成后运行 `npm test` 确认全部测试通过且退出码为 0。",
+   "checks": [
+    {
+     "id": "C-1",
+     "text": "在浏览器中打开记账页面后，可看到包含收支类型、金额、分类、日期和备注的记账表单，且日期默认填充为当天本地日期。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-2",
+     "text": "提交一笔金额大于 0 的收入或支出记录后，该记录立即出现在收支明细列表中并按日期倒序排列，顶部总收入、总支出和结余（总收入减去总支出）同步更新（金额保留两位小数并以 ¥ 显示）。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-3",
+     "text": "当金额为空、非数字、小于等于 0 或日期无效时提交表单，页面阻止新增记录并显示明确的中文错误提示，已有记录保持不变。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-4",
+     "text": "新增或修改记录后刷新浏览器页面，所有已保存的收入和支出记录仍完整保留，顶部汇总数值和统计图表与刷新前一致。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-5",
+     "text": "点击某条明细的编辑按钮后，表单回填该记录原有内容并可保存修改，保存后明细列表、汇总数值和统计图表同步更新。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-6",
+     "text": "点击某条明细的删除按钮并在页面内二次确认后，该记录从明细列表和本地存储中移除，汇总数值和图表同步更新（点击取消则保留原记录）。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-7",
+     "text": "在筛选栏按收支类型、分类、开始/结束日期或关键词（匹配备注或分类）筛选时，明细列表、顶部汇总数值和统计图表均只反映符合条件的记录，点击重置后恢复显示全部记录。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-8",
+     "text": "存在对应数据时，页面使用 Chart.js 渲染支出分类占比环形图与按月收支对比柱状图，且在增删改或筛选记录后两张图表同步更新。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-9",
+     "text": "当当前筛选范围内没有支出记录或没有任何收支记录时，对应图表区域显示中文空状态提示文案且浏览器控制台不报错。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-10",
+     "text": "当本地存储中的数据缺失或损坏（例如非法 JSON 或包含缺字段、负数金额的脏记录）时，打开页面不会报错白屏，合法记录仍可加载显示，损坏记录被自动忽略。",
+     "source": "planner",
+     "status": "active"
+    },
+    {
+     "id": "C-11",
+     "text": "执行 `npm test` 运行全部自动化单元测试，所有测试均通过且退出码为 0。",
+     "source": "planner",
+     "status": "active"
+    }
+   ],
+   "defects": [],
+   "spec_revisions": [
+    {
+     "task_id": "T-1",
+     "n": 1,
+     "old": "  - 在 `index.html` 中直接引入本地构建产物 `./node_modules/chart.js/dist/chart.umd.js`，用于绘制支出分类占比环形图（`doughnut`）与按月收支对比柱状图（`bar`），确保离线环境亦可运行。",
+     "new": "  - 将 `./node_modules/chart.js/dist/chart.umd.js` 随项目交付至 `./js/vendor/chart.umd.js`（不被 `.gitignore` 忽略），并在 `index.html` 中直接引入 `./js/vendor/chart.umd.js`，用于绘制支出分类占比环形图（`doughnut`）与按月收支对比柱状图（`bar`），确保取得项目后无需额外安装依赖且离线直接打开页面即可正常显示图表。",
+     "flags": "[\"F-1\"]",
+     "ts": 1796049438.2380009
+    },
+    {
+     "task_id": "T-1",
+     "n": 2,
+     "old": "- `index.html` 按顺序用普通 `<script src=\"...\">` 标签加载：`./node_modules/chart.js/dist/chart.umd.js`、`./js/store.js`、`./js/stats.js`、`./js/charts.js`、`./js/app.js`。",
+     "new": "- `index.html` 按顺序用普通 `<script src=\"...\">` 标签加载：`./js/vendor/chart.umd.js`、`./js/store.js`、`./js/stats.js`、`./js/charts.js`、`./js/app.js`。",
+     "flags": "[\"F-1\"]",
+     "ts": 1796049439.780146
+    },
+    {
+     "task_id": "T-1",
+     "n": 3,
+     "old": "  - `amount`: 有限正数，精确到两位小数（`> 0`）",
+     "new": "  - `amount`: 有限正数，以人民币“分”为最小单位精确到两位小数（`>= 0.01`）",
+     "flags": "[\"F-2\"]",
+     "ts": 1796049441.3896189
+    },
+    {
+     "task_id": "T-1",
+     "n": 4,
+     "old": "  - `validateTransactionInput(input) -> { valid: boolean, errors: string[], value: { type, amount, category, date, note } | null }`：校验输入并在不合法时返回明确中文错误信息；合法时 `amount` 四舍五入保留两位小数、`note` 去除首尾空白。",
+     "new": "  - `validateTransactionInput(input) -> { valid: boolean, errors: string[], value: { type, amount, category, date, note } | null }`：校验输入并在不合法时返回明确中文错误信息（金额须为不少于 `0.01` 元的有限正数，小于 `0.01` 的正数同样视为不合法并提示明确中文错误）；合法时 `amount` 四舍五入保留两位小数（必 `>= 0.01`）、`note` 去除首尾空白。",
+     "flags": "[\"F-2\"]",
+     "ts": 1796049443.183074
+    },
+    {
+     "task_id": "T-1",
+     "n": 5,
+     "old": "丢弃损坏或非法记录（如缺少 `id`/非法 `type`/非正数 `amount`/非法 `category`/非法 `date`）",
+     "new": "丢弃损坏或非法记录（如缺少 `id`/非法 `type`/小于 `0.01` 或非有限数的 `amount`/非法 `category`/非法 `date`），并将合法记录的 `amount` 规范化为两位小数",
+     "flags": "[\"F-2\"]",
+     "ts": 1796049444.494668
+    },
+    {
+     "task_id": "T-1",
+     "n": 6,
+     "old": "    - 金额输入（数字输入，步长 `0.01`）、分类下拉、日期选择（默认当天本地日期）、备注输入。",
+     "new": "    - 金额输入（数字输入，最小值 `0.01`、步长 `0.01`）、分类下拉、日期选择（默认当天本地日期）、备注输入。",
+     "flags": "[\"F-2\"]",
+     "ts": 1796049445.4308531
+    },
+    {
+     "task_id": "T-1",
+     "n": 7,
+     "old": "    - 筛选控件包含收支类型、分类、开始日期、结束日期、关键词搜索和“重置筛选”按钮；任意筛选变化时明细、汇总卡片和两张图表同步联动更新。",
+     "new": "    - 筛选控件包含收支类型、分类、开始日期、结束日期、关键词搜索和“重置筛选”按钮；任意筛选变化时明细、汇总卡片和两张图表同步联动更新。筛选条件不跨页面刷新保留，每次打开或刷新页面时均恢复为默认不筛选状态并展示全部已保存记录（在默认未筛选视图下新增或修改记录后刷新页面，明细列表、汇总卡片和两张图表与刷新前保持一致）。",
+     "flags": "[\"F-3\"]",
+     "ts": 1796049447.7034009
+    }
+   ]
+  },
+  {
+   "id": "T-2",
+   "kind": "integration",
+   "title": "整体检查",
+   "status": "merged",
+   "round": 1,
+   "files": [
+    "package.json",
+    "package-lock.json",
+    ".gitignore",
+    "THIRD_PARTY_LICENSES.md",
+    "index.html",
+    "styles.css",
+    "js/",
+    "tests/"
+   ],
+   "spec": "Integration of the whole plan: the parts were built separately and merged into one branch; make them work together. You may change any file of the plan.",
+   "checks": [],
+   "defects": [
+    {
+     "id": "D-1",
+     "status": "closed",
+     "check": "C-10",
+     "summary": "本地存储中手工编辑产生两条相同 id 的记录时，清洗会同时接受它们；例如两条不同金额、备注的记录均使用 id `same`，页面会显示两条，但确认删除其中一条会把两条一起删除，编辑也可能修改另一条。应处理重复标识的损坏数据，避免误改或误删其他记录。",
+     "round": null
+    }
+   ],
+   "spec_revisions": []
+  }
+ ],
+ "alignment": {
+  "requirement_id": "R-1",
+  "status": "done",
+  "started": 1796049282.4771788,
+  "ended": 1796049469.969109,
+  "note": null
+ },
+ "align_flags": [
+  {
+   "id": "F-1",
+   "requirement_id": "R-1",
+   "task_id": "T-1",
+   "kind": "conflict",
+   "text": "node_modules 被忽略，取得项目后直接打开页面或离线使用时该文件不存在，图表无法显示；规格没有提供随页面交付的图表库文件。",
+   "quote": "在 `index.html` 中直接引入本地构建产物 `./node_modules/chart.js/dist/chart.umd.js`",
+   "check_id": "C-8",
+   "status": "adopted",
+   "answer": "改为将 Chart.js 的 UMD 构建产物随项目交付至 ./js/vendor/chart.umd.js（不被 .gitignore 忽略），并让 index.html 直接加载该路径，确保取得项目后无需安装依赖且离线即可正常显示图表。",
+   "ts": 1796049303.405639
+  },
+  {
+   "id": "F-2",
+   "requirement_id": "R-1",
+   "task_id": "T-1",
+   "kind": "conflict",
+   "text": "大于零但小于 0.005 的金额会被舍入为零，与记录金额必须大于零矛盾；验收检查又要求大于零的金额能够提交，结果无法同时满足。",
+   "quote": "合法时 `amount` 四舍五入保留两位小数",
+   "check_id": "C-2",
+   "status": "adopted",
+   "answer": "明确金额以人民币“分”为最小单位且须不小于 0.01 元，validateTransactionInput、sanitizeTransactions 与表单最小值均统一拒绝小于 0.01 元的输入，避免极小正数四舍五入后变成 0。",
+   "ts": 1796049303.4215198
+  },
+  {
+   "id": "F-3",
+   "requirement_id": "R-1",
+   "task_id": "T-1",
+   "kind": "ambiguity",
+   "text": "刷新前如果筛选条件生效，检查要求汇总和图表与刷新前一致，但没有说明筛选条件是否需要跨刷新保留；保留与重置会产生不同结果。",
+   "quote": null,
+   "check_id": "C-4",
+   "status": "adopted",
+   "answer": "明确筛选条件不跨页面刷新保留，每次打开或刷新页面均恢复为默认不筛选状态并展示全部已保存记录，从而消除跨刷新状态歧义。",
+   "ts": 1796049303.434945
+  }
+ ],
+ "report": "你现在拥有一个中文极简日常记账网页，可以在同一页面里记录和管理日常收支，并实时查看汇总金额与统计图表。\n用浏览器直接打开 index.html 即可开始使用，无需额外安装，离线也能正常显示图表。\n账目会自动保存在当前浏览器本地，刷新或重新打开不会丢失，但清除浏览器数据或更换浏览器不会保留原记录。\n你的要求都已全部实现，目前无需额外操作或决定；如果以后需要自定义分类或数据导出等功能，随时可以再补充。",
+ "decisions": [
+  {
+   "id": "Q-1",
+   "question": "你希望以什么形式使用这个记账工具？",
+   "status": "answered",
+   "choice": "本地网页：在浏览器里打开使用，数据保存在本地，带统计图表",
+   "raised_by": "agy"
+  },
+  {
+   "id": "Q-2",
+   "question": "你希望这个记账工具重点支持哪些记账功能？",
+   "status": "answered",
+   "choice": "极简日常收支：记录收入和支出（金额、分类、日期、备注），查看明细和统计图表",
+   "raised_by": "agy"
+  }
+ ],
+ "refused": [],
+ "steps": [
+  {
+   "round": 0,
+   "exit": 3,
+   "status": "draft",
+   "minutes": 1.5,
+   "out": "scheduler process 30212 started\nstep 1: R-1 `draft`\n  [R-1 plan] agy: ok in 89s, 75,761 in (51,584 cached) / 3,954 out tokens, onto calls: get_requirement, escalate\nstep 2: R-1 `draft`\n  WAITING FOR A PERSON — Q-1 on R-1, raised by agy:\n    你希望以什么形式使用这个记账工具？\n      [0] 本地网页：在浏览器里打开使用，数据保存在本地，带统计图表\n      [1] 命令行工具：在终端里输入命令，快速记账和查统计\n      [2] 桌面应用：独立的电脑窗口软件，离线本地使用\n      [3] 终止这个需求\n  answer with: freehands answer Q-1 <choice> [--note TEXT] [--check TEXT]\n\n=== status ===\nR-1 `draft`: 做个记账工具\n  sessions: 1 | tokens in 75,761 (51,584 cached) / out 3,954 | questions to a person: 1\nrefused actions: 0\n"
+  },
+  {
+   "answer": "Q-1",
+   "question": "你希望以什么形式使用这个记账工具？",
+   "options": [
+    "本地网页：在浏览器里打开使用，数据保存在本地，带统计图表",
+    "命令行工具：在终端里输入命令，快速记账和查统计",
+    "桌面应用：独立的电脑窗口软件，离线本地使用",
+    "终止这个需求"
+   ],
+   "picked": 0,
+   "detail": ""
+  },
+  {
+   "round": 1,
+   "exit": 3,
+   "status": "draft",
+   "minutes": 2.8,
+   "out": "scheduler process 30567 started\nstep 1: R-1 `draft`\n  [R-1 plan] agy: ok in 78s, 59,288 in (38,468 cached) / 2,950 out tokens, onto calls: get_requirement, escalate\nstep 2: R-1 `draft`\n  WAITING FOR A PERSON — Q-2 on R-1, raised by agy:\n    你希望这个记账工具重点支持哪些记账功能？\n      [0] 极简日常收支：记录收入和支出（金额、分类、日期、备注），查看明细和统计图表\n      [1] 日常收支 + 预算与导出：在日常收支和图表的基础上，增加月度预算提醒和账单导入导出\n      [2] 多账户资产管理：除了日常收支、预算和图表，还管理微信、支付宝、银行卡等各账户余额与账户间转账\n      [3] 终止这个需求\n  answer with: freehands answer Q-2 <choice> [--note TEXT] [--check TEXT]\n\n=== status ===\nR-1 `draft`: 做个记账工具\n  sessions: 2 | tokens in 135,049 (90,052 cached) / out 6,904 | questions to a person: 2\nrefused actions: 0\n"
+  },
+  {
+   "answer": "Q-2",
+   "question": "你希望这个记账工具重点支持哪些记账功能？",
+   "options": [
+    "极简日常收支：记录收入和支出（金额、分类、日期、备注），查看明细和统计图表",
+    "日常收支 + 预算与导出：在日常收支和图表的基础上，增加月度预算提醒和账单导入导出",
+    "多账户资产管理：除了日常收支、预算和图表，还管理微信、支付宝、银行卡等各账户余额与账户间转账",
+    "终止这个需求"
+   ],
+   "picked": 0,
+   "detail": ""
+  },
+  {
+   "round": 2,
+   "exit": 3,
+   "status": "awaiting_approval",
+   "minutes": 8.9,
+   "out": "除”后删除记录并同步刷新界面，点击“取消”恢复原操作按钮。\n          - 列表为空或筛选无结果时显示对应中文空状态文案。\n          - 所有用户输入文本（如备注、分类）渲染到 DOM 时必须使用 `textContent`，防止 XSS。\n      - 样式简洁清爽，采用浅色现代卡片布局，适配桌面与移动端屏幕。\n      \n      ## 单元测试要求（`tests/`）\n      - `tests/store.test.js`：覆盖 `isValidDateString`、`validateTransactionInput`、`sanitizeTransactions`、基于内存 mock `Storage` 的增删改查与重载持久化、`filterTransactions` 多条件筛选与排序。\n      - `tests/stats.test.js`：覆盖 `computeSummary`（含空列表与浮点精度用例如 `0.1 + 0.2`）、`formatCurrency`、`computeCategoryBreakdown`、`computeMonthlySeries`。\n      - `tests/charts.test.js`：覆盖 `buildExpenseDoughnutConfig`、`buildMonthlyBarConfig`，以及使用假 `Chart` 构造函数测试 `renderExpenseChart`、`renderMonthlyChart` 的销毁旧实例、空数据返回 `null` 与正常实例化行为。\n      - 完成后运行 `npm test` 确认全部测试通过且退出码为 0。\n      C-1 (planner): 在浏览器中打开记账页面后，可看到包含收支类型、金额、分类、日期和备注的记账表单，且日期默认填充为当天本地日期。\n      C-2 (planner): 提交一笔金额大于 0 的收入或支出记录后，该记录立即出现在收支明细列表中并按日期倒序排列，顶部总收入、总支出和结余（总收入减去总支出）同步更新（金额保留两位小数并以 ¥ 显示）。\n      C-3 (planner): 当金额为空、非数字、小于等于 0 或日期无效时提交表单，页面阻止新增记录并显示明确的中文错误提示，已有记录保持不变。\n      C-4 (planner): 新增或修改记录后刷新浏览器页面，所有已保存的收入和支出记录仍完整保留，顶部汇总数值和统计图表与刷新前一致。\n      C-5 (planner): 点击某条明细的编辑按钮后，表单回填该记录原有内容并可保存修改，保存后明细列表、汇总数值和统计图表同步更新。\n      C-6 (planner): 点击某条明细的删除按钮并在页面内二次确认后，该记录从明细列表和本地存储中移除，汇总数值和图表同步更新（点击取消则保留原记录）。\n      C-7 (planner): 在筛选栏按收支类型、分类、开始/结束日期或关键词（匹配备注或分类）筛选时，明细列表、顶部汇总数值和统计图表均只反映符合条件的记录，点击重置后恢复显示全部记录。\n      C-8 (planner): 存在对应数据时，页面使用 Chart.js 渲染支出分类占比环形图与按月收支对比柱状图，且在增删改或筛选记录后两张图表同步更新。\n      C-9 (planner): 当当前筛选范围内没有支出记录或没有任何收支记录时，对应图表区域显示中文空状态提示文案且浏览器控制台不报错。\n      C-10 (planner): 当本地存储中的数据缺失或损坏（例如非法 JSON 或包含缺字段、负数金额的脏记录）时，打开页面不会报错白屏，合法记录仍可加载显示，损坏记录被自动忽略。\n      C-11 (planner): 执行 `npm test` 运行全部自动化单元测试，所有测试均通过且退出码为 0。\n  approve with: freehands approve R-1 [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]\n  or send back: freehands replan R-1 --note WHY\n\n=== status ===\nR-1 `awaiting_approval`: 做个记账工具\n  T-1 `todo` round 0/4: 本地网页极简记账工具\n  sessions: 5 | tokens in 396,553 (282,506 cached) / out 32,382 | questions to a person: 2\nrefused actions: 0\n"
+  },
+  {
+   "approve": "R-1"
+  },
+  {
+   "round": 3,
+   "exit": 3,
+   "status": "awaiting_acceptance",
+   "minutes": 33.7,
+   "out": "ached) / 84,065 out tokens, onto calls: get_task, get_task, submit_change\nstep 6: R-1 `approved`, T-1 `in_progress`\n  committed 90e193ad66 (developed)\nstep 7: R-1 `approved`, T-1 `developed`\n  merged T-1 into freehands/d57933/R-1 at 53e222ea87\nstep 8: R-1 `approved`, T-1 `merged`\n  every part is in: T-2 reviews the whole at 53e222ea87\nstep 9: R-1 `approved`, T-1 `merged`, T-2 `in_review`\n  [R-1 review] codex: ok in 75s, 630,665 in (555,264 cached) / 1,696 out tokens, onto calls: get_task, report_defect, finish_review\nstep 10: R-1 `approved`, T-1 `merged`, T-2 `rework`\n  [R-1 implement] dsh: ok in 184s, 939,534 in (910,976 cached) / 18,973 out tokens, onto calls: get_task, mark_fixed, submit_change\nstep 11: R-1 `approved`, T-1 `merged`, T-2 `rework`\n  committed 284c1e0827 and sent to review\nstep 12: R-1 `approved`, T-1 `merged`, T-2 `in_review`\n  [R-1 review] codex: ok in 62s, 469,123 in (406,656 cached) / 1,447 out tokens, onto calls: get_task, verify_fix, finish_review\nstep 13: R-1 `approved`, T-1 `merged`, T-2 `accepted`\n  merged freehands/d57933/R-1 into main at 284c1e0827\nstep 14: R-1 `approved`, T-1 `merged`, T-2 `merged`\n  [R-1 report] agy: ok in 85s, 227,620 in (152,360 cached) / 4,750 out tokens, onto calls: get_requirement, get_task, write_report\n\n=== delivery report ===\n你现在拥有一个中文极简日常记账网页，可以在同一页面里记录和管理日常收支，并实时查看汇总金额与统计图表。\n用浏览器直接打开 index.html 即可开始使用，无需额外安装，离线也能正常显示图表。\n账目会自动保存在当前浏览器本地，刷新或重新打开不会丢失，但清除浏览器数据或更换浏览器不会保留原记录。\n你的要求都已全部实现，目前无需额外操作或决定；如果以后需要自定义分类或数据导出等功能，随时可以再补充。\nstep 15: R-1 `awaiting_acceptance`\n  WAITING FOR A PERSON — R-1 is delivered; look at it, then\n    accept it with: freehands accept R-1\n    or send it back with: freehands rework R-1 --note WHAT-IS-WRONG\n\n=== status ===\nR-1 `awaiting_acceptance`: 做个记账工具\n  T-1 `merged` round 0/4: 本地网页极简记账工具\n  T-2 `merged` round 1/4: 整体检查 | defects: D-1=closed\n  sessions: 12 | tokens in 8,103,191 (7,658,635 cached) / out 158,541 | questions to a person: 2\ndefects relying on extreme input: 0/1\nrefused actions: 0\n"
+  }
+ ],
+ "files": [
+  ".gitignore",
+  "THIRD_PARTY_LICENSES.md",
+  "index.html",
+  "js/app.js",
+  "js/charts.js",
+  "js/stats.js",
+  "js/store.js",
+  "js/vendor/chart.umd.js",
+  "package-lock.json",
+  "package.json",
+  "styles.css",
+  "tests/app.test.js",
+  "tests/charts.test.js",
+  "tests/stats.test.js",
+  "tests/store.test.js"
+ ],
+ "tests": {
+  "command": "npm test",
+  "exit": 0,
+  "tail": "✔ toCents and fromCents convert between yuan and integer cents (0.341167ms)\n✔ formatCurrency adds the yuan sign, thousands separators and two decimals (0.125ms)\n✔ computeSummary sums with integer cents and keeps balance consistent (0.319334ms)\n✔ computeCategoryBreakdown aggregates, sorts and computes percentages (0.118417ms)\n✔ computeMonthlySeries groups by month in ascending order (0.446916ms)\n✔ constants expose storage key and category lists (0.673625ms)\n✔ isValidDateString accepts real dates and rejects invalid ones (0.126917ms)\n✔ validateTransactionInput accepts valid input and normalizes it (0.382708ms)\n✔ validateTransactionInput reports clear Chinese errors (0.147583ms)\n✔ sanitizeTransactions drops damaged records and sorts valid ones (0.169041ms)\n✔ sanitizeTransactions keeps only the first record of each duplicate id (0.069959ms)\n✔ duplicate ids in damaged storage cannot make delete or edit hit a sibling (0.226583ms)\n✔ loadTransactions tolerates missing, broken and unavailable storage (0.110666ms)\n✔ saveTransactions persists and reports storage failures (0.101125ms)\n✔ addTransaction validates, persists and reloads records (0.164917ms)\n✔ updateTransaction edits in place and preserves id and createdAt (0.096125ms)\n✔ deleteTransaction removes persisted records and is idempotent (0.096208ms)\n✔ filterTransactions filters by type, category, date range and keyword (0.183459ms)\nℹ tests 27\nℹ suites 0\nℹ pass 27\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 38.539375\n"
+ }
+}

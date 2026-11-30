@@ -79,6 +79,8 @@ class WebCase(unittest.TestCase):
         hdrs = {"Host": host or f"127.0.0.1:{self.port}"}
         if body is not None:
             hdrs.update({"Content-Type": "application/json", "X-FreeHands": "1"})
+        elif path.startswith("/api/"):
+            hdrs["X-FreeHands"] = "1"  # as the page sends it
         hdrs.update(headers or {})
         conn.request(method, path, body=None if body is None else json.dumps(body), headers=hdrs)
         resp = conn.getresponse()
@@ -130,6 +132,12 @@ class PageAndGuards(WebCase):
         status, _ = self.request("POST", "/api/requirements", body={"text": "x"}, headers={"X-FreeHands": ""})
         self.assertEqual(status, 403)
         self.assertEqual(Store(self.paths.db).requirements(), [], "nothing was written")
+
+    def test_a_get_to_the_api_without_the_page_header_is_refused(self):
+        # A fetcher on this machine that a web page steers (a researcher's web fetch, design 5.11) sends no header.
+        for path in ("/api/projects", "/api/fs", f"/api/p/{self.pid}/requirements"):
+            self.assertEqual(self.request("GET", path, headers={"X-FreeHands": ""})[0], 403, path)
+        self.assertEqual(self.request("GET", "/")[0], 200, "the page itself is still served")
 
     def test_a_request_for_another_host_name_is_refused(self):
         # A page on another site that resolves its own name to 127.0.0.1 (DNS rebinding) sends its own Host.

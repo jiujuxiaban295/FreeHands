@@ -69,7 +69,7 @@ export interface ComposerState {
 export interface LogItem {
   id: string
   ts: number
-  who: "human" | "planner" | "implementer" | "reviewer" | "system"
+  who: "human" | "planner" | "implementer" | "reviewer" | "researcher" | "system"
   kind: string
   agent?: string
   task?: string

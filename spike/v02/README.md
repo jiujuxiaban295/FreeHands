@@ -227,6 +227,8 @@ python3 spike/v02/replay_review.py --dry <输出目录> baseline spike/v02/repla
 | `acceptance_real.py`、`conflict_real.py` | M8 的两项真 harness 验证：在番茄钟副本上真实打回 A4；两个改同一批文件的需求在正式调度器下同时跑、冲突由 dsh 解、Codex 再验收。结果在 `results/m8-real-*.log`，见设计文档第 13 节"M8 的真 harness 验证"。**花真实 token（agy、dsh、Codex）** | `python3 spike/v02/acceptance_real.py <目录>`；`python3 spike/v02/conflict_real.py <目录>` |
 | `b3_plan.py` | 方向二 B3：规划者提示词加一句"写结果、不写步骤先后"，三个 agy 同时规划番茄钟（一个不加、两个加），看任务说明还写不写死步骤先后。结果在 `results/b3-plans.json`。**花真实 token（agy）** | `python3 spike/v02/b3_plan.py <目录>` |
 | `align_real.py` | M9 的真 harness 验证：番茄钟的存储和代码倒回到计划刚确认，只跑开工前对齐（Codex 对齐、agy 处理），同时跑几份。结果在 `results/m9-real-align.json`，见设计文档 5.10 末尾。**花真实 token（Codex、agy）** | `python3 spike/v02/align_real.py <目录> [份数]` |
+| `research_real.py` | M10 的真 harness 验证：正式调度器，空仓库，番茄钟需求加 `--research`，agy 规划、dsh 调研，一直跑到计划等人确认（不开工，不用 Codex），同时跑几份。结果在 `results/m10-real-research.json`，见设计文档 5.11 末尾。**花真实 token（agy、DeepSeek）** | `python3 spike/v02/research_real.py <目录> [--runs N]` |
+| `full_real.py` | 一条需求从提交到交付的全流程（正式调度器，agy、dsh、Codex），需要人的地方固定代答（问题选第一项、计划原样确认、交付后停在等人验收）。M10 的记账工具那次在 `results/m10-full-ledger.json`，存储和代码在 `replay-inputs/ledger-research/`。**花真实 token（agy、DeepSeek、Codex）** | `python3 spike/v02/full_real.py <目录> "<需求>" [--research] [--keep <目录>]` |
 
 ### 结论
 

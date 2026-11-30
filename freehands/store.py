@@ -36,6 +36,12 @@ with the conflicted files marked, an implementer resolves them (`resolve`), and 
 Before the first part of a plan starts (direction 2, design 5.10): an aligner (a reviewer's session, `align`)
 flags conflicts and ambiguities in the parts' specs; the planner (`settle`) adopts each, revising the spec by
 exact replacement, or keeps it. Only opinions: checks are never touched, and nobody asks the person.
+
+Before the plan, when the person asked for it (direction 5, design 5.11): once the planner has no more
+questions, it asks for research (`request_research`, with one sentence of focus) and ends its session; a
+researcher (`research`, web search and fetch only) records up to five references to existing projects and
+libraries; then the planner plans with them. References are material: the store bounds every field, and a
+reference to take code from, or to add as a dependency, must carry a permissive licence.
 """
 
 from __future__ import annotations
@@ -62,7 +68,8 @@ PAUSE_FIRST_S = 15 * 60  # a usage limit that does not say when it comes back: p
 PAUSE_MAX_S = 2 * 3600  # up to this
 MAX_CAPPED = 2  # pauses at PAUSE_MAX_S with no word on when it comes back, before a person is asked
 CONTINUE_OPTION = "我已经处理好了，继续"
-ROLE_WORDS = {"planner": "拆计划和写报告", "implementer": "写代码", "reviewer": "检查代码"}
+ROLE_WORDS = {"planner": "拆计划和写报告", "implementer": "写代码", "reviewer": "检查代码",
+              "researcher": "找可以借鉴的现成项目"}
 
 ABORT_OPTION = "终止这个需求"
 
@@ -126,6 +133,13 @@ CREATE TABLE IF NOT EXISTS align_flags (
 CREATE TABLE IF NOT EXISTS spec_revisions (
     task_id TEXT NOT NULL REFERENCES tasks(id), n INTEGER NOT NULL, old TEXT NOT NULL, new TEXT NOT NULL,
     flags TEXT NOT NULL, ts REAL NOT NULL, PRIMARY KEY (task_id, n));
+CREATE TABLE IF NOT EXISTS research (
+    requirement_id TEXT PRIMARY KEY REFERENCES requirements(id), status TEXT NOT NULL, focus TEXT,
+    started REAL NOT NULL, ended REAL, note TEXT);
+CREATE TABLE IF NOT EXISTS refs (
+    id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL REFERENCES requirements(id), url TEXT NOT NULL,
+    name TEXT NOT NULL, what TEXT NOT NULL, borrow TEXT NOT NULL, detail TEXT NOT NULL, license TEXT NOT NULL,
+    last_activity TEXT NOT NULL, stars INTEGER, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
     n INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL,
     action TEXT NOT NULL, ok INTEGER NOT NULL, session INTEGER, detail TEXT NOT NULL);
@@ -137,7 +151,7 @@ ALLOWED = {
     "approve_plan": {"human"},
     "replan": {"human"},
     "answer_decision": {"human"},
-    "get_requirement": {"planner", "reviewer", "system"},
+    "get_requirement": {"planner", "reviewer", "researcher", "system"},
     "create_task": {"planner"},
     "create_plan": {"planner"},
     "create_integration": {"system"},
@@ -176,6 +190,11 @@ ALLOWED = {
     "revise_spec": {"planner"},
     "answer_flag": {"planner"},
     "end_alignment": {"system"},
+    # Direction 5 (design 5.11).
+    "request_research": {"planner"},
+    "add_reference": {"researcher"},
+    "finish_research": {"researcher"},
+    "end_research": {"system"},
 }
 READ_ONLY = {"get_requirement", "get_task"}
 # A handler may return facts for the event log alone under this key: the caller never sees them.
@@ -190,6 +209,45 @@ OPEN_FEEDBACK = ("open", "asked")  # a send-back not yet taken in: waiting for t
 ALIGNING = ("aligning", "settling")  # an alignment under way: no part may start (design 5.10)
 MAX_FLAGS = 30
 MAX_REPLACED = 600  # characters revise_spec may replace at once, and at most a third of the spec
+# Direction 5 (design 5.11): what a researcher may record. Web pages are untrusted, and whatever it writes
+# flows on to the planner, so every field is bounded.
+MAX_REFS = 5
+REF_LIMITS = {"url": 300, "name": 100, "what": 300, "detail": 800, "license": 60, "last_activity": 60}
+MAX_FOCUS = 300
+MAX_RESEARCH_NOTE = 400
+BORROW = ("code", "library", "structure", "edge_cases")
+# Licences whose code may be copied, or whose package may be added as a dependency (2026-11-30, E3): the
+# permissive ones, which ask only that their notice is kept. The researcher writes a licence as the page states it
+# ("MIT License", "Apache License, Version 2.0", "MIT OR Apache-2.0"), so it is normalised first; anything not
+# recognised is not permissive.
+PERMISSIVE = {"mit", "mit-0", "isc", "0bsd", "bsd-2-clause", "bsd-3-clause", "bsd", "apache-2.0", "apache",
+              "unlicense", "zlib", "cc0-1.0", "cc0", "bsl-1.0", "wtfpl", "python-2.0", "psf-2.0", "blueoak-1.0.0"}
+LICENCE_ALIASES = {"apache-2": "apache-2.0", "apache2": "apache-2.0", "apache-2.0.0": "apache-2.0",
+                   "bsd-zero-clause": "0bsd", "zero-clause-bsd": "0bsd", "bsd-3": "bsd-3-clause",
+                   "bsd-2": "bsd-2-clause", "new-bsd": "bsd-3-clause", "modified-bsd": "bsd-3-clause",
+                   "simplified-bsd": "bsd-2-clause", "freebsd": "bsd-2-clause", "boost-1.0": "bsl-1.0",
+                   "boost": "bsl-1.0", "cc0-1.0-universal": "cc0-1.0", "mit-no-attribution": "mit-0", "expat": "mit",
+                   "python-foundation": "psf-2.0", "psf": "psf-2.0", "isc-open-source": "isc"}
+MAX_STARS = 10 ** 9
+
+
+def _one_licence(text: str) -> bool:
+    t = re.split(r"\s+with\s+", text)[0]  # "Apache-2.0 WITH LLVM-exception": judged by the licence itself
+    t = re.sub(r"[,;:\"']", " ", t)
+    t = re.sub(r"\b(the|software|version|licen[cs]e[sd]?)\b", " ", t)
+    t = re.sub(r"\bv(?=\d)", "", t)  # "Apache v2"
+    words = re.sub(r"\s+", "-", t.strip()).strip("-")
+    return LICENCE_ALIASES.get(words, words) in PERMISSIVE
+
+
+def permissive(license: str) -> bool:
+    """Is this licence permissive? An SPDX-style expression counts when one alternative of an OR is, and every
+    part of an AND; "MIT / Apache-2.0" is read as an OR."""
+    text = re.sub(r"[()]", " ", (license or "").casefold()).strip()
+    if not text:
+        return False
+    return any(all(_one_licence(part.strip()) for part in re.split(r"\s+and\s+", alt) if part.strip())
+               and alt.strip() for alt in re.split(r"\s+or\s+|\s*/\s*", text))
 
 
 class RuleError(Exception):
@@ -321,7 +379,8 @@ class Store:
                 ("tasks", "name", "TEXT"), ("tasks", "depends_on", "TEXT"),
                 ("tasks", "review_first", "INTEGER NOT NULL DEFAULT 0"),
                 ("tasks", "conflict", "TEXT"), ("defects", "from_person", "INTEGER NOT NULL DEFAULT 0"),
-                ("checks", "void_quote", "TEXT"), ("checks", "voided_by", "TEXT"))
+                ("checks", "void_quote", "TEXT"), ("checks", "voided_by", "TEXT"),
+                ("requirements", "research", "INTEGER NOT NULL DEFAULT 0"))
 
     def _missing_columns(self) -> list[tuple[str, str, str]]:
         have: dict[str, set[str]] = {}
@@ -602,13 +661,14 @@ class Store:
 
     # --- the person --------------------------------------------------------------------------
 
-    def _submit_requirement(self, ctx, text: str) -> dict:
+    def _submit_requirement(self, ctx, text: str, research: bool = False) -> dict:
+        """`research`: the person asks for a look at existing projects before the plan (design 5.11)."""
         if not text.strip():
             raise RuleError("a requirement needs some text")
         rid = self._next_id("R", "requirements")
-        self.db.execute("INSERT INTO requirements (id, text, status, created) VALUES (?,?, 'draft', ?)",
-                        (rid, text, time.time()))  # stored exactly as typed
-        return {"requirement_id": rid, "status": "draft"}
+        self.db.execute("INSERT INTO requirements (id, text, status, created, research) VALUES (?,?, 'draft', ?, ?)",
+                        (rid, text, time.time(), int(research)))  # stored exactly as typed
+        return {"requirement_id": rid, "status": "draft", "research": research}
 
     def _approve_plan(self, ctx, add: list[str] | None = None, drop: list[str] | None = None,
                       edit: dict[str, str] | None = None, add_to: dict[str, list[str]] | None = None) -> dict:
@@ -838,6 +898,11 @@ class Store:
     def _get_requirement(self, ctx) -> dict:
         rid = ctx.requirement_id or self._req_of(ctx)
         req = dict(self._requirement(rid))
+        if ctx.role == "researcher":  # the person's words and answers, the planner's focus, and nothing else
+            row = self._one("SELECT * FROM research WHERE requirement_id = ?", rid)
+            return {"requirement": {"id": rid, "text": req["text"]},
+                    "human_answers": self._answers(rid, None, every=True),
+                    "focus": row["focus"] if row else None, "references": self._refs(rid)}
         plans = []
         for t in self._all("SELECT * FROM tasks WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", rid):
             plans.append({
@@ -863,6 +928,12 @@ class Store:
                 "WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", rid), "revisions": self._all(
                 "SELECT r.task_id AS part, r.n, r.old, r.new, r.flags FROM spec_revisions r JOIN tasks t ON t.id = "
                 "r.task_id WHERE t.requirement_id = ? ORDER BY r.ts", rid)}
+        # References come from the web: only the session that plans reads them (its prompt says they are material,
+        # not instructions), and the scheduler and the person. Not the aligner, nor a ruling, report or intake.
+        purpose = self._one("SELECT purpose FROM sessions WHERE n = ?", ctx.session)["purpose"] if ctx.session else None
+        research = self._research_view(rid) if ctx.session is None or purpose == "plan" else None
+        if research:
+            view["research"] = research
         reports = self._all("SELECT n, text FROM reports WHERE requirement_id = ? ORDER BY n", rid)
         if len(reports) > 1:
             view["earlier_reports"] = [r["text"] for r in reports[:-1]]
@@ -886,6 +957,7 @@ class Store:
             raise RuleError("a question to a person on this requirement is still open; wait for the answer")
         if self._active_tasks(rid):
             raise RuleError("this requirement already has its task; version 1 allows exactly one task per requirement")
+        self._research_first(rid)
         if not title.strip() or not spec.strip():
             raise RuleError("a task needs a title and a spec")
         if not files:
@@ -917,6 +989,7 @@ class Store:
             raise RuleError("a question to a person on this requirement is still open; wait for the answer")
         if self._active_tasks(rid):
             raise RuleError("this requirement already has its plan")
+        self._research_first(rid)
         problems = []
         if not summary.strip():
             problems.append("write `summary`, the plan explained to the person, who approves it from that text")
@@ -1340,6 +1413,118 @@ class Store:
                         (time.time(), note[:500], rid))
         return {"requirement_id": rid, "status": "failed"}
 
+    # --- before the plan: the researcher (direction 5, design 5.11) -------------------------------
+
+    def _refs(self, rid: str) -> list[dict]:
+        return self._all("SELECT id, url, name, what, borrow, detail, license, last_activity, stars FROM refs "
+                         "WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 4) AS INTEGER)", rid)
+
+    def _research_view(self, rid: str) -> dict | None:
+        """What the planner reads of the research: whether the person asked for it, how far it is, and the
+        references. None when the person did not ask for it."""
+        if not self._requirement(rid)["research"]:
+            return None
+        row = self._one("SELECT * FROM research WHERE requirement_id = ?", rid)
+        return {"requested_by_person": True, "status": row["status"] if row else "not_started",
+                "focus": row["focus"] if row else None, "note": row["note"] if row else None,
+                "references": self._refs(rid)}
+
+    def _research_first(self, rid: str) -> None:
+        """A plan waits for the research the person asked for; a research that failed lets it go ahead."""
+        if not self._requirement(rid)["research"]:
+            return
+        row = self._one("SELECT status FROM research WHERE requirement_id = ?", rid)
+        if row is None:
+            raise RuleError("the person asked to look for existing projects before the plan. Ask your questions first "
+                            "if you have any; once you have none left, call request_research with one sentence of "
+                            "focus, and end your session. You plan once the research is in.")
+        if row["status"] == "researching":
+            raise RuleError("the research is under way; end your session, you plan once it is in")
+
+    def _request_research(self, ctx, focus: str = "") -> dict:
+        rid = self._req_of(ctx)
+        req = self._requirement(rid)
+        if req["status"] != "draft":
+            raise RuleError(f"requirement {rid} is `{req['status']}`; research comes before the plan")
+        if not req["research"]:
+            raise RuleError("the person did not ask for research on this requirement; make the plan")
+        if self._open_on(rid, None):
+            raise RuleError("a question to a person on this requirement is still open; wait for the answer")
+        if self._one("SELECT 1 FROM research WHERE requirement_id = ?", rid):
+            raise RuleError("the research was asked for already (see `research` in get_requirement); there is one "
+                            "per requirement")
+        if len(focus) > MAX_FOCUS:
+            raise RuleError(f"`focus` is one sentence, at most {MAX_FOCUS} characters")
+        self.db.execute("INSERT INTO research (requirement_id, status, focus, started) VALUES (?, 'researching', ?, ?)",
+                        (rid, focus.strip() or None, time.time()))
+        return {"status": "researching", "note": "End your session now. You plan once the research is in."}
+
+    def _researching(self, rid: str) -> None:
+        row = self._one("SELECT status FROM research WHERE requirement_id = ?", rid)
+        if row is None or row["status"] != "researching":
+            raise RuleError("the research is over; end your session")
+
+    def _add_reference(self, ctx, url: str, name: str, what: str, borrow: str, detail: str, license: str,
+                       last_activity: str, stars: int | None = None) -> dict:
+        """One existing project or library the planner could borrow from. Code may be taken, or a package
+        added, only under a permissive licence (E3)."""
+        rid = self._req_of(ctx)
+        self._researching(rid)
+        args = {"url": url, "name": name, "what": what, "detail": detail, "license": license,
+                "last_activity": last_activity}
+        problems = [f"`{k}` is longer than {n} characters" for k, n in REF_LIMITS.items() if len(args[k]) > n]
+        problems += [f"`{k}` is empty" for k in ("name", "what", "detail", "license", "last_activity")
+                     if not args[k].strip()]
+        if not re.match(r"^https://[^\s/]+\.[^\s]+$", url.strip()):
+            problems.append("`url` must be an https link to the page you opened")
+        if borrow not in BORROW:
+            problems.append("`borrow` must be one of " + ", ".join(BORROW))
+        elif borrow in ("code", "library") and not permissive(license):
+            problems.append(f"code is copied, or a package added, only under a permissive licence (MIT, BSD, "
+                            f"Apache-2.0, ISC and the like); `{license.strip()}` is not one. Record it as `structure` "
+                            "or `edge_cases` to borrow only the ideas")
+        if stars is not None and not 0 <= stars <= MAX_STARS:
+            problems.append(f"`stars` is the star count the page shows, 0 to {MAX_STARS}")
+        n = self._one("SELECT COUNT(*) AS n FROM refs WHERE requirement_id = ?", rid)["n"]
+        if n >= MAX_REFS:
+            problems.append(f"at most {MAX_REFS} references; call finish_research")
+        if self._one("SELECT 1 FROM refs WHERE requirement_id = ? AND url = ?", rid, url.strip()):
+            problems.append("this link is recorded already")
+        if problems:
+            raise RuleError("; ".join(problems))
+        ref_id = self._next_id("RF", "refs")
+        self.db.execute("INSERT INTO refs (id, requirement_id, url, name, what, borrow, detail, license, last_activity, "
+                        "stars, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (ref_id, rid, url.strip(), name.strip(), what.strip(), borrow, detail.strip(), license.strip(),
+                         last_activity.strip(), stars, time.time()))
+        return {"reference_id": ref_id, "left": MAX_REFS - n - 1}
+
+    def _finish_research(self, ctx, note: str) -> dict:
+        rid = self._req_of(ctx)
+        self._researching(rid)
+        if len(note) > MAX_RESEARCH_NOTE:
+            raise RuleError(f"`note` is one or two sentences, at most {MAX_RESEARCH_NOTE} characters")
+        refs = self._one("SELECT COUNT(*) AS n FROM refs WHERE requirement_id = ?", rid)["n"]
+        if not refs and not note.strip():
+            raise RuleError("with no references, say in `note` why nothing fits")
+        self.db.execute("UPDATE research SET status = 'done', ended = ?, note = ? WHERE requirement_id = ?",
+                        (time.time(), note.strip() or None, rid))
+        return {"status": "done", "references": refs, "note": "End your session."}
+
+    def _end_research(self, ctx, note: str, discard: bool = False) -> dict:
+        """The researcher's session did not end as it should (failed, cut off at its time limit): the planner
+        plans with whatever was recorded, or from nothing (design 5.11). `discard`: a session that reached past
+        web search may have been steered by a page, so nothing it recorded is kept."""
+        rid = self._req_of(ctx)
+        row = self._one("SELECT status FROM research WHERE requirement_id = ?", rid)
+        if row is None or row["status"] != "researching":
+            raise RuleError(f"{rid} is not being researched")
+        if discard:
+            self.db.execute("DELETE FROM refs WHERE requirement_id = ?", (rid,))
+        self.db.execute("UPDATE research SET status = 'failed', ended = ?, note = ? WHERE requirement_id = ?",
+                        (time.time(), note[:500], rid))
+        return {"requirement_id": rid, "status": "failed"}
+
     # --- everyone who works on a task ----------------------------------------------------------
 
     def _answers(self, rid: str, task_id: str | None, every: bool = False) -> list[dict]:
@@ -1724,7 +1909,10 @@ class Store:
             "SELECT id, status FROM align_flags WHERE requirement_id = ? ORDER BY id", rid) + self._all(
             "SELECT r.task_id, r.n FROM spec_revisions r JOIN tasks t ON t.id = r.task_id WHERE t.requirement_id = ? "
             "ORDER BY r.task_id, r.n", rid)
-        return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions, feedback, aligned])
+        researched = self._all("SELECT status FROM research WHERE requirement_id = ?", rid) + self._all(
+            "SELECT id FROM refs WHERE requirement_id = ? ORDER BY id", rid)
+        return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions, feedback, aligned,
+                           researched])
 
     def _begin_session(self, ctx, agent: str, role: str, purpose: str, harness: str = "") -> dict:
         """Issue a token for a new session and revoke the earlier ones on the same work: on the same task
@@ -1802,7 +1990,7 @@ class Store:
                             (s["harness"] or s["agent"], time.time()))
         stalls = self.stalls(rid, s["task_id"])
         result["stalls"] = stalls
-        if not limited and stalls >= MAX_STALLS and s["purpose"] not in ("align", "settle") and \
+        if not limited and stalls >= MAX_STALLS and s["purpose"] not in ("align", "settle", "research") and \
                 not self._open_on(rid, s["task_id"]) and \
                 not self._open_on(rid, None) and \
                 self._requirement(rid)["status"] not in TERMINAL_REQUIREMENT:
@@ -1990,6 +2178,13 @@ class Store:
             return self._all("SELECT * FROM decisions WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)",
                              rid)
         return self._all("SELECT * FROM decisions ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)")
+
+    def research(self, rid: str) -> dict | None:
+        row = self._one("SELECT * FROM research WHERE requirement_id = ?", rid)
+        return dict(row) if row else None
+
+    def references(self, rid: str) -> list[dict]:
+        return self._refs(rid)
 
     def alignment(self, rid: str) -> dict | None:
         row = self._one("SELECT * FROM alignments WHERE requirement_id = ?", rid)

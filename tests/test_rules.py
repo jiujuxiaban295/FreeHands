@@ -20,7 +20,8 @@ REQ = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开
 CHECKS = ["paginate returns the items of 1-based page `page`, `size` per page.",
           "paginate raises ValueError when page < 1 or size < 1."]
 FILES = ["pager.py", "tests/"]
-ACTOR = {"human": "person", "planner": "agy", "implementer": "dsh", "reviewer": "codex", "system": "scheduler"}
+ACTOR = {"human": "person", "planner": "agy", "implementer": "dsh", "reviewer": "codex", "researcher": "dsh",
+         "system": "scheduler"}
 ROLES = tuple(ACTOR)
 
 # Design 5.7, written out by hand so a drift in store.ALLOWED shows up here. Rows of the design
@@ -34,7 +35,7 @@ DESIGN_MATRIX = {
     "create_integration": {"system"},
     "approve_plan": {"human"},
     "replan": {"human"},
-    "get_requirement": {"planner", "reviewer", "system"},  # the reviewer: in the plan check (design 5.10)
+    "get_requirement": {"planner", "reviewer", "researcher", "system"},  # the reviewer: in the plan check (design 5.10)
     "get_task": {"planner", "implementer", "reviewer", "system"},
     "start_work": {"system"},
     "record_change": {"system"},
@@ -71,6 +72,11 @@ DESIGN_MATRIX = {
     "revise_spec": {"planner"},
     "answer_flag": {"planner"},
     "end_alignment": {"system"},
+    # Direction 5 (design 5.11).
+    "request_research": {"planner"},
+    "add_reference": {"researcher"},
+    "finish_research": {"researcher"},
+    "end_research": {"system"},
 }
 
 

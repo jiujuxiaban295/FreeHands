@@ -20,8 +20,10 @@ the work is done or waits for them again; the page polls for the result.
     POST /api/p/P/decisions/Q-1/answer            {choice, note, check}
     POST /api/p/P/run                             drive the work now
 
-Every POST must carry the header `X-FreeHands: 1` and a JSON body, and every request a local Host
-header, so another site open in the same browser cannot drive it or read the folder listing.
+Every POST must carry the header `X-FreeHands: 1` and a JSON body, every GET under /api/ the same header,
+and every request a local Host header, so another site open in the same browser cannot drive it or read the
+folder listing. The header on GET also keeps out a fetcher running on this machine that a web page steers
+(a researcher's web fetch, design 5.11): it asks for URLs, it does not set headers.
 """
 
 from __future__ import annotations
@@ -254,6 +256,8 @@ def make_handler(open_projects: Projects):
                 return self._json(403, {"error": "local requests only"})
             url = urlparse(self.path)
             path = url.path
+            if path.startswith("/api/") and self.headers.get("X-FreeHands") != "1":
+                return self._json(403, {"error": "requests to the API come from the FreeHands page"})
             if path in ("/", "/index.html"):
                 return self._static("index.html")
             if path.startswith("/static/"):
@@ -337,7 +341,8 @@ def make_handler(open_projects: Projects):
             store = Store(paths.db)
             try:
                 if rest == "/requirements":
-                    result = store.act(*HUMAN, "submit_requirement", text=body.get("text", ""))
+                    result = store.act(*HUMAN, "submit_requirement", text=body.get("text", ""),
+                                       research=body.get("research") is True)
                 elif m2 := re.fullmatch(r"/requirements/(R-\d+)/approve", rest):
                     result = store.act(*HUMAN, "approve_plan", requirement_id=m2.group(1), add=body.get("add") or [],
                                        drop=body.get("drop") or [], edit=body.get("edit") or {},
