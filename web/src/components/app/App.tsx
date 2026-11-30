@@ -168,6 +168,14 @@ export default function App() {
       if (pid) await api.answer(pid, decision, choice, note, check)
       await refresh()
     },
+    accept: async (note) => {
+      if (pid && rid) await api.accept(pid, rid, note)
+      await refresh()
+    },
+    rework: async (note) => {
+      if (pid && rid) await api.rework(pid, rid, note)
+      await refresh()
+    },
     run: async () => {
       if (pid) await api.run(pid)
       await refresh()

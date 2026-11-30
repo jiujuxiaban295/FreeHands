@@ -62,8 +62,8 @@ export function deskOf(detail: Detail): DeskState {
   // 3. work is going on: one line naming the stage
   if (!page && working) page = { key: "stage", kind: "stage", item: working }
 
-  // 4. delivered: the report
-  if (!page && status === "delivered") {
+  // 4. delivered (or delivered and waiting for the person to accept it): the report
+  if (!page && (status === "delivered" || status === "awaiting_acceptance")) {
     const report = [...said].reverse().find((i) => i.kind === "report")
     if (report) page = { key: report.id, kind: "report", item: report }
   }

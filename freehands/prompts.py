@@ -78,6 +78,20 @@ REPORT = ("You are the planner agent, and the only one who talks to the person. 
           "internal ids such as T-1, C-3 or D-2, and no file paths, commands or code unless they need one to use "
           "what was delivered: name things by what they are. Do not change any file and do not run shell commands.")
 
+# Direction 3 (design 5.9): the person sent a delivery back in their own words.
+INTAKE = ("You are the planner agent. The work you planned was delivered, and the person sent it back: their words "
+          "are `person_feedback` in get_requirement. " + COMMON + " Call get_requirement and get_task first, then "
+          "read the code in the current directory, which is the delivery they looked at. Their words are the last "
+          "word: take them as they meant them. Then do one of two things. If they point at something the delivery "
+          "does not do, or does wrong, or something they want changed in it, call file_feedback once with one defect "
+          "per problem: each cites `person` (their words, which become a check of their own) or an acceptance check "
+          "it breaks, names the file it is in, says what is wrong and how to see it, and quotes their words exactly; "
+          "set `add_file` for a file outside the plan they talk about. If their words contradict an acceptance check "
+          "(they want 20 minutes where a check says 15), first call void_check on that check, quoting them. If "
+          "instead they ask for something new, beyond what this requirement was about, and the person has not "
+          "already chosen to have it done here (`decided_to_rework_here`), call propose_new_requirement with one "
+          "sentence of reason; the person decides. Do not change any file and do not run shell commands.")
+
 IMPLEMENT = ("You are the implementer agent in a multi-agent workflow. " + COMMON + " Call get_task first; it "
              "returns your task, the files it owns, its acceptance checks, and any defect a reviewer filed; for one "
              "part of a larger plan, also the parts it builds on (their code is already here; use their interfaces "
@@ -88,6 +102,17 @@ IMPLEMENT = ("You are the implementer agent in a multi-agent workflow. " + COMMO
              "or outside the task, call dispute_defect once with your reason. When every acceptance check holds and "
              "no defect is open, call submit_change with a one-sentence summary. If a defect is under dispute, "
              "submit_change is refused: fix what you can, then end your session.")
+
+# Direction 3 (design 7.3): main was merged into the requirement branch and some files conflict.
+RESOLVE = ("You are the implementer agent in a multi-agent workflow. " + COMMON + " Call get_task first. Work that "
+           "other requirements brought into the main branch was merged into this branch, and git could not merge "
+           "the files listed in `merge_conflict`: they hold conflict markers (<<<<<<< ======= >>>>>>>). "
+           "`merged_meanwhile` says what those other requirements were about. Resolve every conflict so that both "
+           "sides' work is kept and works together: this task's acceptance checks still hold, and what came in from "
+           "main still works. Keep every test from both sides. Change only the conflicted files and, if needed to "
+           "make both work together, the task's own files; other files keep what git merged. Run the project's "
+           "tests. When no conflict marker is left and the tests pass, call submit_change with a one-sentence "
+           "summary of how you resolved it. If the two sides cannot both be kept, call escalate.")
 
 # What counts as a defect (design 5.4, 7.2). A standard, not task content: in the replays of design
 # 9.8 and 9.9 it alone took nitpick rejections from 12 to 1 and real problems found from 5/8 to 8/8.
@@ -116,4 +141,5 @@ CONTINUE = ("Your turn ended, but your session is not finished: the store does n
             "end with. Anything you started in the background has finished, or has run as long as the system waits "
             "for it. Check its results, then carry on from where you are and finish with that call.")
 
-BY_PURPOSE = {"plan": PLAN, "ruling": RULING, "report": REPORT, "implement": IMPLEMENT, "review": REVIEW}
+BY_PURPOSE = {"plan": PLAN, "ruling": RULING, "report": REPORT, "implement": IMPLEMENT, "review": REVIEW,
+              "intake": INTAKE, "resolve": RESOLVE}

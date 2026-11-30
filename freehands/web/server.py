@@ -15,6 +15,8 @@ the work is done or waits for them again; the page polls for the result.
     POST /api/p/P/requirements      {text}        a new requirement
     POST /api/p/P/requirements/R-1/approve        {add, drop, edit}
     POST /api/p/P/requirements/R-1/replan         {note}
+    POST /api/p/P/requirements/R-1/accept         {note}    accept what was delivered
+    POST /api/p/P/requirements/R-1/rework         {note}    send a delivery back, saying what is wrong
     POST /api/p/P/decisions/Q-1/answer            {choice, note, check}
     POST /api/p/P/run                             drive the work now
 
@@ -342,6 +344,10 @@ def make_handler(open_projects: Projects):
                                        add_to=body.get("add_to") or {})
                 elif m2 := re.fullmatch(r"/requirements/(R-\d+)/replan", rest):
                     result = store.act(*HUMAN, "replan", requirement_id=m2.group(1), note=body.get("note", ""))
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/accept", rest):
+                    result = store.act(*HUMAN, "accept_delivery", requirement_id=m2.group(1), note=body.get("note") or "")
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/rework", rest):
+                    result = store.act(*HUMAN, "send_back", requirement_id=m2.group(1), text=body.get("note", ""))
                 elif m2 := re.fullmatch(r"/decisions/(Q-\d+)/answer", rest):
                     result = store.act(*HUMAN, "answer_decision", decision_id=m2.group(1), choice=body.get("choice"),
                                        note=body.get("note") or "", new_check=body.get("check") or "")

@@ -257,6 +257,105 @@ def merge_into(tree: str, branch: str, message: str) -> str:
     return git(tree, "rev-parse", "HEAD")
 
 
+def merging(tree: str) -> bool:
+    """Is a merge in progress in this worktree (MERGE_HEAD exists)?"""
+    return ok(tree, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
+
+
+def unmerged(tree: str) -> list[str]:
+    """The paths git could not merge, while a merge is in progress."""
+    return [p for p in git(tree, "diff", "--name-only", "--diff-filter=U", "-z", strip=False).split("\0") if p]
+
+
+def merge_main_into(tree: str, main: str, message: str) -> tuple[str, list[str]]:
+    """Bring `main` into the requirement branch checked out in `tree` (design 7.3), so the branch can later go
+    into main as a fast-forward and the person's checkout never meets a conflict. Returns (tip, conflicted):
+    with no conflict, the new tip (the same one when main is already in) and an empty list; with a conflict,
+    the merge is left in progress, its markers in the files, for an implementer to resolve, and the list
+    names the conflicted paths. Safe to repeat: a merge already in progress is reported, not started again."""
+    if merging(tree):
+        left = unmerged(tree)
+        if left:
+            return git(tree, "rev-parse", "HEAD"), left
+        git(tree, *NO_HOOKS, "commit", "-q", "--no-verify", "--no-edit")  # resolved before a crash: conclude it
+        return git(tree, "rev-parse", "HEAD"), []
+    tip = git(tree, "rev-parse", main)
+    if ok(tree, "merge-base", "--is-ancestor", tip, "HEAD"):
+        return git(tree, "rev-parse", "HEAD"), []
+    # Nothing in this worktree is waiting to be committed now (the work is reviewed and recorded), but an
+    # implementer's edits outside its files are left here on purpose, and git would refuse to merge over them.
+    git(tree, "reset", "-q", "--hard", "HEAD")
+    git(tree, "clean", "-q", "-fd")
+    proc = subprocess.run(["git", "-C", tree, *NO_HOOKS, "merge", "-q", "--no-ff", "--no-verify", "-m", message,
+                           main], capture_output=True, text=True, env=_env())
+    if proc.returncode == 0:
+        return git(tree, "rev-parse", "HEAD"), []
+    left = unmerged(tree) if merging(tree) else []
+    if not left:  # it failed for another reason (an untracked file in the way, say): nothing of ours half done
+        subprocess.run(["git", "-C", tree, "merge", "--abort"], capture_output=True, env=_env())
+        raise GitError(f"merging {main} into the requirement branch failed", proc.stderr.strip() or proc.stdout.strip())
+    return git(tree, "rev-parse", "HEAD"), left
+
+
+MARKER = ("<<<<<<< ", ">>>>>>> ")
+
+
+def conflict_markers(tree: str, paths: list[str]) -> list[str]:
+    """Of `paths`, those that still hold a conflict marker at the start of a line."""
+    left = []
+    for path in paths:
+        try:
+            with open(os.path.join(tree, path), encoding="utf-8", errors="replace") as f:
+                if any(line.startswith(MARKER) for line in f):
+                    left.append(path)
+        except OSError:
+            pass  # deleted while resolving: a resolution like any other
+    return left
+
+
+def resolution_pending(tree: str, submission: str) -> bool:
+    """Is the merge an implementer resolved still there to commit (in progress, or committed by us already)?
+    False when the merge was undone or committed by someone else (an agent running git despite being told not
+    to): it has to be merged again."""
+    return merging(tree) or f"{TRAILER}: {submission}" in git(tree, "log", "-1", "--format=%B")
+
+
+def commit_merge(tree: str, allowed, message: str, submission: str) -> tuple[str, list[str]]:
+    """Commit a resolved merge of main (design 7.3). Returns (sha, paths left out). Only the conflicted files and
+    the requirement's own files (`allowed(path)`) keep the implementer's edits; every other path goes back to
+    what git merged by itself, worked out afresh (`merge-tree`), not read from the index, which an agent may have
+    staged things in: main's side must come in as it is. The commit has both parents.
+
+    Safe to repeat: a merge already committed with this submission's trailer is reused."""
+    if f"{TRAILER}: {submission}" in git(tree, "log", "-1", "--format=%B") and not merging(tree):
+        return git(tree, "rev-parse", "HEAD"), []
+    if not merging(tree):
+        raise GitError("the merge of main was undone before it was committed; it has to be merged again")
+    merged = subprocess.run(["git", "-C", tree, "merge-tree", "--write-tree", "--no-messages", "HEAD", "MERGE_HEAD"],
+                            capture_output=True, text=True, env=_env())
+    if merged.returncode not in (0, 1) or not merged.stdout.strip():
+        raise GitError("cannot work out what git merged by itself", merged.stderr.strip())
+    auto = merged.stdout.split()[0]  # the merged tree; conflicted paths in it hold markers, but those are allowed
+    touched = set(changed_paths(tree)) | {p for p in git(tree, "diff", "--name-only", "-z", "HEAD", auto,
+                                                         strip=False).split("\0") if p}
+    ours, ignored = [], []
+    for path in sorted(touched):
+        (ours if allowed(path) else ignored).append(path)
+    left_out = []
+    for path in ignored:
+        if ok(tree, "cat-file", "-e", f"{auto}:{path}"):
+            git(tree, "checkout", "-q", auto, "--", path)  # index and file: what git merged by itself
+        else:
+            if ok(tree, "ls-files", "--error-unmatch", "--", path):
+                git(tree, "rm", "-q", "--cached", "--ignore-unmatch", "--", path)
+            if os.path.lexists(os.path.join(tree, path)):
+                left_out.append(path)  # a file of the implementer's own outside the allowed ones: not committed
+    if ours:
+        git(tree, "add", "-A", "--", *ours)
+    git(tree, *NO_HOOKS, "commit", "-q", "--no-verify", "-m", f"{message}\n\n{TRAILER}: {submission}")
+    return git(tree, "rev-parse", "HEAD"), left_out
+
+
 def checkout_review(review: str, sha: str) -> None:
     git(review, "checkout", "-q", "--detach", "-f", sha)
     git(review, "clean", "-q", "-fdx")

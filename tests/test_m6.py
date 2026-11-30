@@ -116,6 +116,13 @@ class PlanFlow(FlowCase):
         self.assertEqual(code, 3, out)
         self.assertEqual(self.cli("approve", "R-1")[0], 0)
 
+    def accept_all(self) -> tuple[int, str]:
+        """Direction 3 (design 5.9, C11): a delivered plan waits for the person. Accept each, run again."""
+        for r in self.store().requirements():
+            if r["status"] == "awaiting_acceptance":
+                self.assertEqual(self.cli("accept", r["id"])[0], 0)
+        return self.run_fh()
+
     def evidence(self) -> list[dict]:
         with open(os.environ["FH_EVIDENCE"]) as f:
             return [json.loads(line) for line in f]
@@ -128,7 +135,10 @@ class Graph(PlanFlow):
         os.environ["FH_SLOW"] = "0.8"
         os.environ["FH_EVIDENCE"] = os.path.join(self.tmp, "evidence.jsonl")
         self.planned_and_approved()
-        self.code, self.out = self.run_fh()
+        first, out = self.run_fh()
+        assert first == 3, out  # delivered, waiting for the person to accept it
+        self.code, more = self.accept_all()
+        self.out = out + more
 
     def test_it_is_delivered_with_every_part_on_main(self):
         self.assertEqual(self.code, 0, self.out)
@@ -205,6 +215,7 @@ class CrossingPlans(PlanFlow):
         """The review's deadlock: R-1's A owns x.py and B y.py; R-2's C owns y.py and D x.py. R-2 is approved
         first. Gated per requirement, R-1 waits for R-2 to reach main, then starts from it."""
         os.environ["FH_PLAN"] = "cross"
+        self.cli("config", "gate", "on")  # the gate is what this tests; off by default since direction 3 (C14)
         self.cli("submit", "第一个计划。")
         self.cli("submit", "第二个计划。")
         self.assertEqual(self.run_fh()[0], 3)
@@ -215,7 +226,8 @@ class CrossingPlans(PlanFlow):
         self.assertEqual(self.cli("approve", "R-2")[0], 0)
         self.assertEqual(self.cli("approve", "R-1")[0], 0)
         code, out = self.run_fh()
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 3, out)
+        self.assertEqual(self.accept_all()[0], 0)
         self.assertRegex(out, r"R-\d waits for R-\d to reach main")  # one goes first, whole; the other after it
         self.assertEqual([r["status"] for r in self.store().requirements()], ["delivered", "delivered"])
         self.assertNotIn("git failed", out)
@@ -226,6 +238,8 @@ class OnePart(PlanFlow):
         os.environ["FH_PLAN"] = "one"
         self.planned_and_approved()
         code, out = self.run_fh()
+        self.assertEqual(code, 3, out)
+        code, out = self.accept_all()
         self.assertEqual(code, 0, out)
         self.assertEqual([s["purpose"] for s in self.store().sessions()], ["plan", "implement", "review", "report"])
         self.assertIn("only.py", self.main_files())
@@ -245,6 +259,8 @@ class PartAsks(PlanFlow):
         self.assertEqual(d["task_id"], "T-3")
         self.assertEqual(self.cli("answer", d["id"], "0")[0], 0)
         code, out = self.run_fh()
+        self.assertEqual(code, 3, out)
+        code, out = self.accept_all()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.store().requirement("R-1")["status"], "delivered")
 

@@ -1,0 +1,268 @@
+FreeHands home at <scratch>; repository <scratch>; work merges into `main`
+R-1 submitted. Run `freehands run` to have the planner draft a plan.
+R-2 submitted. Run `freehands run` to have the planner draft a plan.
+scheduler process 56015 started
+step 1: R-1 `draft`
+step 1: R-2 `draft`
+  [R-2 plan] agy: ok in 206s, 264,974 in (176,001 cached) / 21,786 out tokens, onto calls: get_requirement, create_plan
+step 2: R-2 `awaiting_approval`, T-1 `todo`
+  WAITING FOR A PERSON — the plan for R-2 needs approval:
+    设置面板里会新增中英文语言切换选项，切换后整个界面的文字（包括标题、阶段名、按钮、快捷键提示、完成提示、桌面通知和各项设置说明）都会同步切换为对应语言。你的语言选择会保存在本地，下次打开或刷新页面时自动保持上次选择的语言。
+    
+    ## 需要确认的细节
+    
+    - 我将默认语言设为中文，首次打开或清空本地数据后默认显示中文界面。
+    - 我设计为在设置里切换语言后立即生效并保存到本地，无需再点保存按钮（若希望点保存按钮后才切换，可改为后者）。
+    - 我设计为点设置里的“恢复默认”时只恢复时长与提醒设置，不把界面语言改回中文。
+    - 我把语言选项固定显示为“中文”和“English”，确保在两种语言下都能直接认出并切回。
+    
+    T-1: 中英文界面切换与本地保存  [files: index.html, styles.css, js/core.js, js/i18n.js, js/app.js, tests/core.test.js, tests/i18n.test.js, README.md]
+      为番茄钟应用实现完整的中英文界面切换与本地持久化，保持零依赖和传统 `<script defer>` 加载方式（支持 `file://` 直接打开）。
+      
+      ### 1. 核心设置与持久化 (`js/core.js`)
+      - 新增常量 `LANGUAGES = ['zh', 'en']`、`DEFAULT_LANGUAGE = 'zh'`，并将 `LANGUAGES` 导出到 `api`。
+      - 在 `sanitizeSettings(raw)` 中新增字段校验：`settings.language = LANGUAGES.indexOf(src.language) !== -1 ? src.language : DEFAULT_LANGUAGE`。`DEFAULT_SETTINGS` 自动包含 `language: 'zh'`。
+      - 继续沿用现有版本化存储键 `pomodoro_timer_state_v1` 与 `STORAGE_VERSION = 1`；旧版本存储数据中不含 `language` 字段时通过 `sanitizeSettings` 自动回退为 `'zh'`，不破坏已有用户数据。
+      - `updateSettings({ language })` 在计时器处于 `running` 或 `paused` 状态时不得重置 `status`、`remainingMs` 或 `endTimeMs`。
+      
+      ### 2. 多语言词典与辅助模块 (`js/i18n.js`)
+      - 采用与 `js/core.js` 相同的 IIFE 双环境导出：Node 环境下导出到 `module.exports`，浏览器环境下挂载到 `globalThis.PomodoroI18n`。
+      - 导出接口：
+        - `SUPPORTED_LANGUAGES`: `['zh', 'en']`
+        - `DEFAULT_LANGUAGE`: `'zh'`
+        - `HTML_LANG`: `{ zh: 'zh-CN', en: 'en' }`
+        - `MESSAGES`: `{ zh: { ... }, en: { ... } }`，中英文键集合必须完全一致。
+        - `resolveLanguage(lang)`: 若 `lang === 'en'` 返回 `'en'`，否则返回 `'zh'`。
+        - `getHtmlLang(lang)`: 返回 `'en'` 或 `'zh-CN'`。
+        - `t(lang, key, ...args)`: 根据规范化后的语言查表；若对应值为函数则传入 `args` 调用并返回结果，否则返回字符串；缺失时回退中文。
+        - `getModeLabel(lang, mode)` / `getModeRunningLabel(lang, mode)`: 返回阶段名（`focus`/`shortBreak`/`longBreak` 对应中文 `专注`/`短休息`/`长休息`，英文 `Focus`/`Short Break`/`Long Break`）及运行态标签（中文 `专注中`/`短休息中`/`长休息中`，英文 `Focusing`/`Short break`/`Long break`）。
+      - 词典必须覆盖界面上全部静态与动态文本：
+        - 静态文本：应用标题（`番茄钟` / `Pomodoro Timer`）、页面 meta 描述、设置按钮文案与 `aria-label`/`title`、模式标签容器 `aria-label`、三个阶段标签、圆环进度 `aria-label`、操作区 `aria-label`、重置与跳过按钮文案及 `aria-label`、底部快捷键文案（`空格`/`Space`、`开始/暂停`/`Start/Pause`、`重置`/`Reset`、`切换模式`/`Switch mode`）、设置弹窗标题与关闭按钮 `aria-label`、语言分组标题与标签、时长分组标题/各输入标签与范围提示、提醒与自动化分组标题/各开关标签与描述、设置底部四个按钮（`恢复默认`/`Reset defaults`、`试听提示音`/`Test sound`、`保存设置`/`Save`、`取消`/`Cancel`）。
+        - 动态文本与格式化函数：计时状态（`准备开始`/`Ready`、`已暂停`/`Paused`、运行中阶段）、主按钮文案及 `aria-label`（`开始`/`Start`、`暂停`/`Pause`、`继续`/`Resume`）、圆环 `aria-valuetext`（`剩余 MM:SS` / `MM:SS remaining`）、本轮圆点 `aria-label`、今日完成统计（英文按单复数区分 `1 pomodoro` 与 `0`/`2+ pomodoros`）、浏览器标签页标题、主题切换按钮 `aria-label`/`title` 与切换播报、计时控制无障碍播报（开始/暂停/重置/切模式/跳过）、阶段完成轻提示与无障碍播报（含自动开始提示）、设置恢复默认提示、设置保存成功/数值自动调整提示与播报（含各字段名、单位与分隔符 `、` / `, `）、通知权限各类提示与轻提示、试听提示音失败轻提示、桌面通知标题与正文。
+      
+      ### 3. 页面标记 (`index.html`)
+      - 给 `<meta name="description">` 增加 `id="meta-description"`。
+      - 在 `js/core.js` 之后、`js/app.js` 之前加载 `<script defer src="js/i18n.js"></script>`。
+      - 为页面与设置弹窗中的所有静态文案元素添加 `data-i18n`、`data-i18n-aria-label`、`data-i18n-title` 属性；将底部 `.shortcuts` 中的中文文字段放入带 `data-i18n` 的 `<span>` 中（保留 `<kbd>` 结构，避免使用 `innerHTML`）。
+      - 保持 HTML 初始文本为中文，避免首次加载出现空白闪烁。
+      - 在 `#settings-form` 的 `.dialog-body` 顶部新增语言设置分组 `<fieldset class="field-group">`，内含 `<legend data-i18n="sectionLanguage">语言</legend>`、`<label for="input-language" data-i18n="labelLanguage">界面语言</label>` 以及 `<select id="input-language" name="language">`，包含固定显示原语言名称的两个选项：`<option value="zh">中文</option>` 与 `<option value="en">English</option>`。
+      
+      ### 4. 样式适配 (`styles.css`)
+      - 为 `.field select` 添加与 `.field input[type="number"]` 视觉一致的样式（宽 100%、最小高 42px、圆角 12px、主题背景/文字色、悬停与聚焦环样式），并将 `select` 加入 `:where(button, input, select, [tabindex]):focus-visible`。
+      - 在 `:root[lang="en"]` 下微调 `.brand-title`、`.timer-state`、`.dialog-head h2`、`.btn` 的 `letter-spacing`，并保证英文模式下模式标签与设置操作按钮在桌面端和窄屏（`<= 480px`、`<= 340px`）均不溢出或截断。
+      
+      ### 5. 浏览器控制器 (`js/app.js`)
+      - 从 `globalThis.PomodoroI18n` 读取多语言模块（若未加载则记录错误并安全退出）。
+      - 在 `_collectElements()` 中收集 `input-language` 与 `meta-description`。
+      - 新增 `_lang()`、`_t(key, ...args)` 与 `_applyLanguage()`：
+        - 更新 `document.documentElement.lang` 与 `#meta-description`。
+        - 遍历并更新所有 `[data-i18n]`、`[data-i18n-aria-label]`、`[data-i18n-title]` 元素。
+        - 同步 `#input-language` 的选中值。
+        - 维护当前设置提示的状态（`_hintState`），切换语言时若 `#settings-hint` 正在显示提示语，按新语言重新渲染，不残留旧语言文字。
+      - 在初始化阶段及 `_onCoreEvent('settings')` 时调用 `_applyLanguage()`、`this._applyTheme()` 和 `this.render()`。
+      - 监听 `#input-language` 的 `change` 事件：立即调用 `this.core.updateSettings({ language: select.value })`，使语言切换即时生效并持久化到本地。
+      - `_populateSettingsForm()` 同步 `#input-language` 的值。
+      - `_fillDefaults()` 仅将 `DURATION_FIELDS` 与 `BOOLEAN_FIELDS` 填回默认值，不改动 `#input-language`，并显示当前语言的默认已填入提示。
+      - `_saveSettings()` 将 `language` 一并提交到 `updateSettings`，并使用当前语言生成调整明细、设置提示、轻提示与无障碍播报。
+      - 将 `js/app.js` 中所有硬编码中文界面文案全部替换为通过 `PomodoroI18n` 获取。
+      
+      ### 6. 自动化测试与文档 (`tests/core.test.js`, `tests/i18n.test.js`, `README.md`)
+      - 更新 `tests/core.test.js` 中的 `DEFAULT_SETTINGS` 断言以包含 `language: 'zh'`，并补充测试：非法语言值回退 `'zh'`、`language: 'en'` 持久化往返、旧版无 `language` 存储数据兼容回退 `'zh'`、运行/暂停中切换语言不重置倒计时状态与剩余时间。
+      - 新增 `tests/i18n.test.js`，使用 `node:test` 与 `node:assert/strict` 验证：
+        - `MESSAGES.zh` 与 `MESSAGES.en` 键完全一致，所有值非空且函数型条目在典型参数（含英文单复数 `0`/`1`/`2`、自动开始开关）下正常返回；
+        - 英文词典及格式化输出不含中文字符；
+        - `resolveLanguage` 与 `getHtmlLang` 的合法值与非法值回退行为；
+        - 读取 `index.html`，断言其中所有 `data-i18n`、`data-i18n-aria-label`、`data-i18n-title` 引用的键均存在于中英文词典，且 `#input-language` 包含 `zh`（`中文`）与 `en`（`English`）两个选项。
+      - 更新 `README.md` 的功能说明、设置说明与文件结构列表。
+      C-1 (planner): 首次打开页面且本地无已保存设置时，界面默认以中文显示。
+      C-2 (planner): 打开设置面板可以看到语言切换项，提供“中文”和“English”两个选项。
+      C-3 (planner): 在设置面板中选择“English”后，设置面板内所有标题、分组名、设置项标签、说明与按钮文字立即切换为英文且无残留中文。
+      C-4 (planner): 切换为“English”后，主界面的应用标题、三个阶段标签（Focus / Short Break / Long Break）、计时状态、操作按钮、今日完成统计、底部快捷键提示与浏览器标签页标题均显示英文。
+      C-5 (planner): 在英文界面下触发设置保存、数值自动调整、主题切换、通知权限提示或阶段完成时，页面轻提示、设置提示语、无障碍播报与桌面通知文案均显示英文。
+      C-6 (planner): 在英文界面下将语言切回“中文”后，设置面板、主界面与后续提示文案全部恢复为中文。
+      C-7 (planner): 在计时器运行或暂停期间切换语言时，倒计时状态与剩余时间保持不变。
+      C-8 (planner): 切换语言后刷新或重新打开页面，界面自动保持上次选择的语言。
+      C-9 (planner): 在英文界面下点击设置中的“Reset defaults”并保存时，界面语言保持英文不被重置回中文。
+      C-10 (planner): 运行 node --test 全部测试通过，验证语言设置的默认值、非法值回退为中文、本地存储持久化往返以及中英文词典键完全一致。
+  approve with: freehands approve R-2 [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]
+  or send back: freehands replan R-2 --note WHY
+  [R-1 plan] agy: ok in 267s, 255,453 in (191,663 cached) / 13,251 out tokens, onto calls: get_requirement, create_plan
+step 2: R-1 `awaiting_approval`, T-2 `todo`
+  WAITING FOR A PERSON — the plan for R-1 needs approval:
+    长休息的默认时长会改为 20 分钟。设置里会增加提示音选择，你可以在“铃声”“木鱼”“电子音”三种提示音之间切换，选择会保存在本地，下次打开继续生效。
+    
+    ## 需要确认的选择
+    
+    - 默认提示音：我选择把“铃声”设为默认提示音，首次使用或恢复默认时会选中它。
+    - 试听方式：我选择让设置里的“试听提示音”直接播放当前选中的那一种，不用先点“保存设置”。
+    - 生效时机：我选择和设置里其他选项保持一致，切换提示音后点“保存设置”才正式保存并生效。
+    - 已有用户设置：我选择保留之前已经保存在本地的长休息时长，20 分钟只作为新默认值和“恢复默认”的值。
+    - 声音来源：我选择继续用浏览器本地合成这三种提示音，不加入外部音频文件，离线也能播放。
+    
+    T-2: 长休息默认时长与提示音选择  [files: js/core.js, js/app.js, index.html, styles.css, README.md, tests/]
+      实现两项需求：将长休息默认时长改为 20 分钟；在设置中新增三种本地合成提示音选择（铃声、木鱼、电子音）并将选择持久化到本地。项目保持零外部依赖与传统 `<script defer>` 加载方式（支持 `file://` 直接打开）。
+      
+      ### 1. 核心引擎 (`js/core.js`)
+      - 将 `NUMERIC_LIMITS.longBreakMinutes.def` 从 `15` 改为 `20`（保持 `min: 1, max: 90`），使 `DEFAULT_SETTINGS.longBreakMinutes === 20`。
+      - 新增提示音类型白名单与默认值：
+        - `var SOUND_TYPES = ['bell', 'woodblock', 'electronic'];`
+        - `var DEFAULT_SOUND_TYPE = 'bell';`
+      - 在 `sanitizeSettings(raw)` 中新增字段清洗：
+        - `settings.soundType = SOUND_TYPES.indexOf(src.soundType) !== -1 ? src.soundType : DEFAULT_SOUND_TYPE;`
+        - 由此 `DEFAULT_SETTINGS.soundType` 为 `'bell'`，缺失或非法值统一回退为 `'bell'`。
+      - 在模块导出对象 `api` 中新增导出 `SOUND_TYPES: SOUND_TYPES`（以及 `DEFAULT_SOUND_TYPE: DEFAULT_SOUND_TYPE`）。
+      - 保持 `STORAGE_KEY = 'pomodoro_timer_state_v1'` 与 `STORAGE_VERSION = 1` 不变：旧版已保存数据（例如 `longBreakMinutes: 15` 且没有 `soundType`）加载时保留原有 `longBreakMinutes`，仅通过 `sanitizeSettings` 将缺失的 `soundType` 补齐为 `'bell'`。
+      
+      ### 2. 页面结构 (`index.html`) 与样式 (`styles.css`)
+      - 更新 `index.html` 中 `<meta name="description">` 文案，将 `长休息 15 分钟` 改为 `长休息 20 分钟`。
+      - 在 `<dialog id="settings-dialog">` 的第二个 `<fieldset class="field-group">`（“提醒与自动化”）中，紧接 `#input-sound` 开关行之后新增提示音选择控件：
+        - 使用 `<label for="input-sound-type">提示音类型</label>` 与 `<select id="input-sound-type" name="soundType">`；
+        - 依次提供三个 `<option>`：
+          - `<option value="bell">铃声</option>`
+          - `<option value="woodblock">木鱼</option>`
+          - `<option value="electronic">电子音</option>`
+      - 在 `styles.css` 中为提示音选择行与 `<select>` 添加样式，与 `.field input[type="number"]` 保持视觉一致（`min-height: 42px`、圆角 `12px`、使用 `--input-bg`/`--text`/`--border`/`--accent`/`--accent-soft` 变量），在浅色/深色主题及移动端窄屏下均正常显示，并与相邻 `.switch-row` 间距和分隔线协调。
+      
+      ### 3. 控制器与 Web Audio 合成 (`js/app.js`)
+      - 在 `_collectElements()` 的 `ids` 列表中加入 `'input-sound-type'`。
+      - 在 `_populateSettingsForm()` 中同步 `#input-sound-type` 的值为 `this.core.settings.soundType`。
+      - 在 `_fillDefaults()` 中将 `#input-sound-type` 重置为 `Core.DEFAULT_SETTINGS.soundType`（`'bell'`），与其他设置一致：只填入表单不立即保存，点击“保存设置”后生效。
+      - 在 `_saveSettings(event)` 中从 `#input-sound-type` 读取 `soundType` 并写入传给 `this.core.updateSettings(patch)` 的 `patch` 对象中；若取消或直接关闭设置面板不保存，下次打开时通过 `_populateSettingsForm()` 恢复已保存值。
+      - 改造 `_playChime(force, soundType)`：
+        - 当 `!force && !this.core.settings.soundEnabled` 时返回 `false`；
+        - 确定播放类型 `type`：优先使用传入的有效 `soundType`（在 `Core.SOUND_TYPES` 中），否则使用 `this.core.settings.soundType`，再兜底 `'bell'`；
+        - 继续使用 Web Audio API 本地实时合成（无外部音频文件），为三种类型分别实现辨识度明确的合成逻辑：
+          - `'bell'`（铃声）：柔和清脆的三音上行铃声（沿用 C5 523.25Hz / E5 659.25Hz / G5 783.99Hz，`sine`/`triangle` 波形与舒缓指数衰减）；
+          - `'woodblock'`（木鱼）：清脆短促的中空敲击声（如两声间隔约 0.22s 的短促敲击，采用快速起音与短衰减约 0.10–0.14s，并带有明显的木鱼音高下滑或带通滤波质感，例如频率从约 840Hz 快速滑落至约 520Hz）；
+          - `'electronic'`（电子音）：利落的电子提示哔声（如三声短促 `square` 波脉冲，例如 880Hz / 880Hz / 1174.66Hz，每声约 0.09–0.11s、快速起止、适中音量约 0.12 以避免刺耳）。
+      - 在 `_previewSound()` 中读取当前设置表单 `#input-sound-type` 的选中值（若元素不存在则回退 `this.core.settings.soundType`），调用 `this._playChime(true, selectedType)`，使用户无需先点“保存设置”即可试听当前选中的提示音；播放失败时保持现有 `'当前浏览器无法播放提示音'` 轻提示。
+      - `_onComplete(payload)` 继续调用 `this._playChime(false)`，在 `soundEnabled` 为 `true` 时按已保存的 `soundType` 播放提示音，`soundEnabled` 为 `false` 时静音。
+      
+      ### 4. 文档 (`README.md`) 与自动化测试 (`tests/`)
+      - 更新 `README.md` 中默认时长描述（`25 / 5 / 20 分钟`）及提示音/设置说明（注明可在铃声、木鱼、电子音之间选择并本地保存）。
+      - 更新 `tests/core.test.js`：
+        - 将原断言中默认长休息时长 `15`（含 `DEFAULT_SETTINGS`、`switchMode('longBreak')`、`sanitizeSettings` 回退默认值）更新为 `20`，并补充 `DEFAULT_SETTINGS.soundType === 'bell'`；
+        - 新增测试用例：校验 `SOUND_TYPES`、`sanitizeSettings` 对三种合法提示音值与非法/空值的清洗、`updateSettings({ soundType })` 与持久化往返、旧版不含 `soundType` 的 v1 存储加载兼容性（保留原 `longBreakMinutes` 如 `15` 且 `soundType` 默认为 `'bell'`）。
+      - 新增 `tests/app.test.js`（仅使用 Node 内置 `node:test` 与 `node:assert/strict`，零第三方依赖，通过最小化 mock `document`/`window`/`AudioContext` 实例化 `FocusTimerApp`）：
+        - 验证打开设置/填充默认值（长休息 `20`、提示音 `'bell'` 且未保存前不改动持久化数据）/保存提示音并持久化/重新加载恢复选择；
+        - 验证未保存前切换 `#input-sound-type` 并触发试听会按表单当前选中项播放对应音频，验证三种提示音分别生成不同的 Web Audio 节点/波形/频率调度参数，以及阶段完成时遵守 `soundEnabled` 开关与已保存的 `soundType`。
+      C-11 (planner): 全新状态（无本地保存数据）下切换到“长休息”模式时，倒计时显示 20:00，且设置面板中的长休息时长输入框显示 20。
+      C-12 (planner): 在设置面板中点击“恢复默认”后，长休息时长输入框变为 20、提示音选择变为“铃声”，但未点击“保存设置”前已保存的本地设置保持不变。
+      C-13 (planner): 本地存储中已保存旧版设置（例如长休息为 15 分钟且不含提示音类型字段）时，重新打开页面后原有长休息时长保持为 15 分钟，且提示音自动回退为“铃声”。
+      C-14 (planner): 设置面板的提醒区域提供“铃声”“木鱼”“电子音”三个可选提示音，选择其中任意一项并点击“保存设置”后，刷新页面重新打开设置仍保持该选择。
+      C-15 (planner): 在设置面板中切换为“铃声”“木鱼”或“电子音”并点击“试听提示音”时，即使尚未点击“保存设置”，也会立即播放对应类型的合成提示音，且三种提示音的音频合成参数各不相同。
+      C-16 (planner): 计时阶段自然倒计时结束且“提示音”开关为开启状态时，按本地已保存的提示音类型（铃声、木鱼或电子音）播放提示音；当“提示音”开关为关闭状态时不播放提示音。
+      C-17 (planner): 运行 `node --test` 时全部自动化测试通过，覆盖长休息默认 20 分钟、三种提示音的校验与本地持久化以及试听和到点播放逻辑。
+  approve with: freehands approve R-1 [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]
+  or send back: freehands replan R-1 --note WHY
+
+=== status ===
+R-1 `awaiting_approval`: 长休息的默认时长改成 20 分钟；设置里可以在三种提示音之间选择（铃声、木鱼、电子音），选择保存在本地。
+  T-2 `todo` round 0/4: 长休息默认时长与提示音选择
+  sessions: 1 | tokens in 255,453 (191,663 cached) / out 13,251 | questions to a person: 0
+R-2 `awaiting_approval`: 加英文界面：设置里可以在中文和英文之间切换，界面上所有文字（按钮、阶段名、提示、设置项）都跟着切换，选择保存在本地。
+  T-1 `todo` round 0/4: 中英文界面切换与本地保存
+  sessions: 1 | tokens in 264,974 (176,001 cached) / out 21,786 | questions to a person: 0
+refused actions: 0
+
+### driver: run 1 ended with exit code 3
+### driver: approving the plan of R-1 as it is
+R-1 approved
+### driver: approving the plan of R-2 as it is
+R-2 approved
+scheduler process 56870 started
+step 1: R-1 `approved`, T-2 `todo`
+  T-2 starts: 长休息默认时长与提示音选择
+step 2: R-1 `approved`, T-2 `in_progress`
+step 1: R-2 `approved`, T-1 `todo`
+  T-1 starts: 中英文界面切换与本地保存
+step 2: R-2 `approved`, T-1 `in_progress`
+  [R-1 implement] dsh: ok in 308s, 3,661,603 in (3,603,456 cached) / 36,130 out tokens, onto calls: get_task, submit_change
+step 3: R-1 `approved`, T-2 `in_progress`
+  committed f9c24ae445 (developed)
+step 4: R-1 `approved`, T-2 `developed`
+  merged T-2 into freehands/dd1970/R-1 at 3f5be44bb9
+step 5: R-1 `approved`, T-2 `merged`
+  every part is in: T-3 reviews the whole at 3f5be44bb9
+step 6: R-1 `approved`, T-2 `merged`, T-3 `in_review`
+  [R-1 review] codex: ok in 48s, 505,627 in (436,864 cached) / 965 out tokens, onto calls: get_task, finish_review
+step 7: R-1 `approved`, T-2 `merged`, T-3 `accepted`
+  merged freehands/dd1970/R-1 into main at 3f5be44bb9
+step 8: R-1 `approved`, T-2 `merged`, T-3 `merged`
+  [R-1 report] agy: ok in 77s, 269,419 in (186,933 cached) / 2,403 out tokens, onto calls: get_requirement, get_task, write_report
+
+=== delivery report ===
+现在打开番茄钟，默认长休息已是 20 分钟，提示音默认为“铃声”。
+点右上角“设置”，在“提示音类型”里可以在“铃声”“木鱼”“电子音”之间切换，点“试听提示音”能立刻听效果，点“保存设置”后会保存在本地并在之后继续生效。
+如果你之前在浏览器里保存过旧设置，原来的长休息时长会被保留；想换成新的 20 分钟默认值，打开设置点“恢复默认”再点“保存设置”即可。
+step 9: R-1 `awaiting_acceptance`
+  WAITING FOR A PERSON — R-1 is delivered; look at it, then
+    accept it with: freehands accept R-1
+    or send it back with: freehands rework R-1 --note WHAT-IS-WRONG
+  [R-2 implement] dsh: ok in 523s, 7,505,652 in (7,430,272 cached) / 67,512 out tokens, onto calls: get_task, get_task, submit_change
+step 3: R-2 `approved`, T-1 `in_progress`
+  committed f29fefc88f (developed)
+step 4: R-2 `approved`, T-1 `developed`
+  merged T-1 into freehands/dd1970/R-2 at c7b073892f
+step 5: R-2 `approved`, T-1 `merged`
+  every part is in: T-4 reviews the whole at c7b073892f
+step 6: R-2 `approved`, T-1 `merged`, T-4 `in_review`
+  [R-2 review] codex: ok in 83s, 1,112,874 in (1,036,160 cached) / 1,926 out tokens, onto calls: get_task, report_defect, finish_review
+step 7: R-2 `approved`, T-1 `merged`, T-4 `rework`
+  [R-2 implement] dsh: ok in 102s, 817,388 in (788,864 cached) / 13,249 out tokens, onto calls: get_task, mark_fixed, submit_change
+step 8: R-2 `approved`, T-1 `merged`, T-4 `rework`
+  committed 4a0edbb274 and sent to review
+step 9: R-2 `approved`, T-1 `merged`, T-4 `in_review`
+  [R-2 review] codex: ok in 87s, 794,986 in (730,880 cached) / 1,511 out tokens, onto calls: get_task, verify_fix, finish_review
+step 10: R-2 `approved`, T-1 `merged`, T-4 `accepted`
+  merging main into freehands/dd1970/R-2 conflicts in README.md, index.html, js/app.js, js/core.js, styles.css, tests/core.test.js; an implementer resolves it, then it is reviewed again
+step 11: R-2 `approved`, T-1 `merged`, T-4 `rework`
+  [R-2 resolve] dsh: ok in 199s, 2,245,905 in (2,189,312 cached) / 21,618 out tokens, onto calls: get_task, submit_change
+step 12: R-2 `approved`, T-1 `merged`, T-4 `rework`
+  committed the resolved merge bd15df36fe and sent it to review
+step 13: R-2 `approved`, T-1 `merged`, T-4 `in_review`
+  [R-2 review] codex: ok in 50s, 458,322 in (398,976 cached) / 835 out tokens, onto calls: get_task, finish_review
+step 14: R-2 `approved`, T-1 `merged`, T-4 `accepted`
+  merged freehands/dd1970/R-2 into main at bd15df36fe
+step 15: R-2 `approved`, T-1 `merged`, T-4 `merged`
+  [R-2 report] agy: ok in 66s, 316,281 in (223,696 cached) / 3,594 out tokens, onto calls: get_requirement, get_task, write_report
+
+=== delivery report ===
+番茄钟现已支持中英文界面，首次打开默认显示中文。
+打开右上角“设置”，在顶部“界面语言”下拉框里选择“中文”或“English”，即可立即切换。
+整页文字、提示与桌面通知都会同步变更，且不会打断正在运行或暂停中的倒计时。
+选择会自动保存在本地，下次打开继续沿用；点击“恢复默认”不会把语言改回中文。
+step 16: R-2 `awaiting_acceptance`
+  WAITING FOR A PERSON — R-2 is delivered; look at it, then
+    accept it with: freehands accept R-2
+    or send it back with: freehands rework R-2 --note WHAT-IS-WRONG
+
+=== status ===
+R-1 `awaiting_acceptance`: 长休息的默认时长改成 20 分钟；设置里可以在三种提示音之间选择（铃声、木鱼、电子音），选择保存在本地。
+  T-2 `merged` round 0/4: 长休息默认时长与提示音选择
+  T-3 `merged` round 0/4: 整体检查
+  sessions: 4 | tokens in 4,692,102 (4,418,916 cached) / out 52,749 | questions to a person: 0
+R-2 `awaiting_acceptance`: 加英文界面：设置里可以在中文和英文之间切换，界面上所有文字（按钮、阶段名、提示、设置项）都跟着切换，选择保存在本地。
+  T-1 `merged` round 0/4: 中英文界面切换与本地保存
+  T-4 `merged` round 1/4: 整体检查 | defects: D-1=closed
+  sessions: 8 | tokens in 13,516,382 (12,974,161 cached) / out 132,031 | questions to a person: 0
+defects relying on extreme input: 0/1
+refused actions: 0
+
+### driver: run 2 ended with exit code 3
+
+### driver: done
+R-1 `awaiting_acceptance`: 长休息的默认时长改成 20 分钟；设置里可以在三种提示音之间选择（铃声、木鱼、电子音），选择保存在本地。
+  T-2 `merged` round 0/4: 长休息默认时长与提示音选择
+  T-3 `merged` round 0/4: 整体检查
+  sessions: 4 | tokens in 4,692,102 (4,418,916 cached) / out 52,749 | questions to a person: 0
+R-2 `awaiting_acceptance`: 加英文界面：设置里可以在中文和英文之间切换，界面上所有文字（按钮、阶段名、提示、设置项）都跟着切换，选择保存在本地。
+  T-1 `merged` round 0/4: 中英文界面切换与本地保存
+  T-4 `merged` round 1/4: 整体检查 | defects: D-1=closed
+  sessions: 8 | tokens in 13,516,382 (12,974,161 cached) / out 132,031 | questions to a person: 0
+defects relying on extreme input: 0/1
+refused actions: 0
+
+R-1 is delivered and waits for you: freehands accept R-1, or freehands rework R-1 --note WHAT-IS-WRONG
+
+R-2 is delivered and waits for you: freehands accept R-2, or freehands rework R-2 --note WHAT-IS-WRONG

@@ -25,6 +25,13 @@ A plan (v0.2, design 5.8) is several tasks of kind `dev`, with dependencies, and
 the requirement branch), or, marked review_first, through review first like a v0.1 task. The
 integration task starts in_review on the requirement branch and ends merged into main. A task
 made with v0.1's create_task has no kind and keeps v0.1's flow.
+
+After delivery (direction 3, design 5.9): a requirement with a plan waits for the person
+(`awaiting_acceptance`) once its report is written. They accept it (`delivered`, the end), or send it back in
+their own words, which reopen the integration task in the same requirement: the planner takes the words in
+(`intake`) and files defects that quote them; the store copies the words into a check of source `human`.
+Merging main into the requirement branch may conflict (design 7.3): the integration task then goes to rework
+with the conflicted files marked, an implementer resolves them (`resolve`), and the result is reviewed again.
 """
 
 from __future__ import annotations
@@ -98,6 +105,14 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS quota_pauses (
     harness TEXT PRIMARY KEY, until REAL, error TEXT NOT NULL, streak INTEGER NOT NULL, capped INTEGER NOT NULL,
     decision_id TEXT REFERENCES decisions(id), since REAL NOT NULL, role TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS feedback (
+    note_id TEXT PRIMARY KEY REFERENCES notes(id), requirement_id TEXT NOT NULL REFERENCES requirements(id),
+    status TEXT NOT NULL, here INTEGER NOT NULL DEFAULT 0, refreshed INTEGER NOT NULL DEFAULT 0, check_id TEXT,
+    defects TEXT, new_requirement TEXT, reason TEXT, ts REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS follows (requirement_id TEXT PRIMARY KEY REFERENCES requirements(id), follows TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reports (
+    requirement_id TEXT NOT NULL REFERENCES requirements(id), n INTEGER NOT NULL, text TEXT NOT NULL, ts REAL NOT NULL,
+    PRIMARY KEY (requirement_id, n));
 CREATE TABLE IF NOT EXISTS events (
     n INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL,
     action TEXT NOT NULL, ok INTEGER NOT NULL, session INTEGER, detail TEXT NOT NULL);
@@ -133,6 +148,14 @@ ALLOWED = {
     "set_session_process": {"system"},
     "end_session": {"system"},
     "repair_pauses": {"system"},
+    # Direction 3 (design 5.9, 7.3).
+    "accept_delivery": {"human", "system"},
+    "send_back": {"human"},
+    "file_feedback": {"planner"},
+    "propose_new_requirement": {"planner"},
+    "void_check": {"planner"},
+    "record_main_merged": {"system"},
+    "record_conflict": {"system"},
 }
 READ_ONLY = {"get_requirement", "get_task"}
 # A handler may return facts for the event log alone under this key: the caller never sees them.
@@ -142,6 +165,8 @@ BOUND = ("requirement_id", "task_id")
 
 TERMINAL_TASK = {"merged", "aborted", "void"}
 TERMINAL_REQUIREMENT = {"delivered", "aborted"}
+AWAITING = "awaiting_acceptance"  # delivered, waiting for the person to accept or send it back (design 5.9)
+OPEN_FEEDBACK = ("open", "asked")  # a send-back not yet taken in: waiting for the planner, or for the person
 
 
 class RuleError(Exception):
@@ -271,7 +296,9 @@ class Store:
                 ("sessions", "limited_until", "REAL"), ("sessions", "reaped", "INTEGER"),
                 ("requirements", "summary", "TEXT"), ("tasks", "kind", "TEXT"),
                 ("tasks", "name", "TEXT"), ("tasks", "depends_on", "TEXT"),
-                ("tasks", "review_first", "INTEGER NOT NULL DEFAULT 0"))
+                ("tasks", "review_first", "INTEGER NOT NULL DEFAULT 0"),
+                ("tasks", "conflict", "TEXT"), ("defects", "from_person", "INTEGER NOT NULL DEFAULT 0"),
+                ("checks", "void_quote", "TEXT"), ("checks", "voided_by", "TEXT"))
 
     def _missing_columns(self) -> list[tuple[str, str, str]]:
         have: dict[str, set[str]] = {}
@@ -421,8 +448,9 @@ class Store:
 
     def _task_files(self, task) -> list[str]:
         """What a task owns: its own files; for the integration task, those of every part of its plan."""
-        if task["kind"] == "integration":
-            return [f for t in self._plan_tasks(task["requirement_id"]) for f in json.loads(t["files"])]
+        if task["kind"] == "integration":  # every part's, and any a send-back added to it (design 5.9, C6)
+            files = [f for t in self._plan_tasks(task["requirement_id"]) for f in json.loads(t["files"])]
+            return files + [f for f in json.loads(task["files"]) if f not in files]
         return json.loads(task["files"])
 
     def _task_check_ids(self, task) -> list[str]:
@@ -511,6 +539,44 @@ class Store:
             raise RuleError("a file is listed twice")
         return cleaned
 
+    def _open_feedback(self, rid: str) -> sqlite3.Row | None:
+        """The person's send-back not yet taken in (design 5.9), with its words."""
+        marks = ",".join("?" * len(OPEN_FEEDBACK))
+        return self._one(f"SELECT f.*, n.text FROM feedback f JOIN notes n ON n.id = f.note_id WHERE "
+                         f"f.requirement_id = ? AND f.status IN ({marks}) ORDER BY f.ts DESC LIMIT 1",
+                         rid, *OPEN_FEEDBACK)
+
+    def _integration(self, rid: str) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM tasks WHERE requirement_id = ? AND kind = 'integration' AND status != 'void' "
+                         "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER) DESC LIMIT 1", rid)
+
+    def _latest_change_id(self, task_id: str) -> str | None:
+        row = self._one("SELECT id FROM changes WHERE task_id = ? ORDER BY CAST(SUBSTR(id, 4) AS INTEGER) DESC LIMIT 1",
+                        task_id)
+        return row["id"] if row else None
+
+    def _quote_of_feedback(self, fb, quote: str) -> str:
+        """A quote of the person's words of this send-back, copied exactly (design 5.9)."""
+        q = _norm(quote)
+        if len(q) < MIN_QUOTE or q not in _norm(fb["text"]):
+            raise RuleError(f"quote the person's words of this send-back, copied exactly (at least {MIN_QUOTE} "
+                            "characters); do not paraphrase")
+        return q
+
+    def _intake(self, ctx) -> tuple[sqlite3.Row, sqlite3.Row]:
+        """The integration task and the send-back an intake session takes in."""
+        task = self._task(ctx.task_id)
+        rid = task["requirement_id"]
+        fb = self._open_feedback(rid)
+        if fb is None or fb["status"] != "open":
+            raise RuleError("no words from the person wait to be taken in" if fb is None else
+                            "the person is being asked whether this is a new requirement; end your session")
+        if task["kind"] != "integration":
+            raise RuleError("a send-back is taken in on the task that reviews the whole")
+        if task["status"] != "merged":
+            raise RuleError(f"task {task['id']} is `{task['status']}`")
+        return task, fb
+
     # --- the person --------------------------------------------------------------------------
 
     def _submit_requirement(self, ctx, text: str) -> dict:
@@ -594,6 +660,46 @@ class Store:
         self.db.execute("UPDATE requirements SET status = 'draft' WHERE id = ?", (rid,))
         return {"requirement_id": rid, "status": "draft", "note_id": nid, "voided": voided}
 
+    def _restore_voided(self, note_id: str) -> None:
+        """A send-back that leads to no rework here gives back the checks it voided (design 5.9, C12)."""
+        self.db.execute("UPDATE checks SET status = 'active', void_quote = NULL, voided_by = NULL WHERE voided_by = ?",
+                        (note_id,))
+
+    def _accept_delivery(self, ctx, note: str = "") -> dict:
+        """The person accepts what was delivered (design 5.9). The system does it for them only when
+        `acceptance.auto_accept_s` is set and that long has passed."""
+        rid = ctx.requirement_id
+        req = self._requirement(rid)
+        if req["status"] != AWAITING:
+            raise RuleError(f"requirement {rid} is `{req['status']}`; only a delivery waiting for the person can be "
+                            "accepted")
+        if note.strip():
+            self.db.execute("INSERT INTO notes (id, requirement_id, kind, text, ts) VALUES (?,?, 'accept', ?, ?)",
+                            (self._next_id("N", "notes"), rid, note, time.time()))
+        self.db.execute("UPDATE requirements SET status = 'delivered' WHERE id = ?", (rid,))
+        return {"requirement_id": rid, "status": "delivered", "by": ctx.role}
+
+    def _send_back(self, ctx, text: str) -> dict:
+        """The person says what is wrong, in their own words, stored as typed; the work reopens in the same
+        requirement (design 5.9). No limit on how often (C8)."""
+        rid = ctx.requirement_id
+        req = self._requirement(rid)
+        if req["status"] != AWAITING:
+            raise RuleError(f"requirement {rid} is `{req['status']}`; only a delivery waiting for you can be sent back")
+        if self._integration(rid) is None:
+            raise RuleError(f"{rid} was built without a plan and cannot be sent back; write what is wrong as a new "
+                            "requirement")
+        if not text.strip():
+            raise RuleError("say what is wrong; the planner reads exactly what you write")
+        nid = self._next_id("N", "notes")
+        now = time.time()
+        self.db.execute("INSERT INTO notes (id, requirement_id, kind, text, ts) VALUES (?,?, 'rework', ?, ?)",
+                        (nid, rid, text, now))  # exactly as typed
+        self.db.execute("INSERT INTO feedback (note_id, requirement_id, status, ts) VALUES (?,?, 'open', ?)",
+                        (nid, rid, now))
+        self.db.execute("UPDATE requirements SET status = 'approved' WHERE id = ?", (rid,))
+        return {"requirement_id": rid, "status": "approved", "note_id": nid}
+
     def _answer_decision(self, ctx, decision_id: str, choice: int, note: str = "", new_check: str = "") -> dict:
         """Record a person's answer exactly as given, apply its effect, and put the work back in play."""
         d = self._one("SELECT * FROM decisions WHERE id = ?", decision_id)
@@ -619,8 +725,25 @@ class Store:
         if d["kind"] == "account":  # the pause goes with its question, whatever the answer (design 8.6)
             self._clear_pause(decision_id)
         if effect == "abort":
-            self._abort(rid)
-            result.update(requirement_status="aborted")
+            result.update(requirement_status=self._abort(rid))
+        elif effect in ("feedback_here", "feedback_split"):  # is a send-back a new requirement? (design 5.9, C5)
+            fb = self._one("SELECT f.*, n.text FROM feedback f JOIN notes n ON n.id = f.note_id WHERE f.note_id = ?",
+                           target)
+            if fb is None or fb["status"] != "asked":
+                raise RuleError("that send-back is no longer waiting for this answer")
+            if effect == "feedback_here":
+                self.db.execute("UPDATE feedback SET status = 'open', here = 1 WHERE note_id = ?", (target,))
+                result.update(feedback="here")
+            else:
+                new = self._next_id("R", "requirements")
+                self.db.execute("INSERT INTO requirements (id, text, status, created) VALUES (?,?, 'draft', ?)",
+                                (new, fb["text"], time.time()))  # the person's words, verbatim
+                self.db.execute("INSERT INTO follows (requirement_id, follows) VALUES (?, ?)", (new, rid))
+                self.db.execute("UPDATE feedback SET status = 'split', new_requirement = ? WHERE note_id = ?",
+                                (new, target))
+                self._restore_voided(target)  # no rework here: the checks it voided hold again
+                self.db.execute("UPDATE requirements SET status = ? WHERE id = ?", (AWAITING, rid))
+                result.update(feedback="split", new_requirement=new, requirement_status=AWAITING)
         elif d["task_id"]:
             task = self._task(d["task_id"])
             status = task["resume_status"] or task["status"]
@@ -648,16 +771,44 @@ class Store:
         result["new_check"] = added
         return result
 
-    def _abort(self, rid: str) -> None:
+    def _abort(self, rid: str) -> str:
+        """Stop the requirement. One that was delivered before (it has a report) is not aborted: its code is in
+        main. Stopping it gives up this round of rework and accepts the last delivery (design 5.9, C7).
+        Returns the requirement's new status."""
         for d in self._open_accounts(rid):
             self._clear_pause(d["id"])
         # A scheduler running sessions on this requirement sees their tokens go and cancels them (design 7.6).
         self.db.execute("UPDATE sessions SET valid = 0 WHERE requirement_id = ? AND valid = 1", (rid,))
-        self.db.execute("UPDATE tasks SET status = 'aborted', resume_status = NULL WHERE requirement_id = ? AND "
-                        "status NOT IN ('merged', 'void', 'aborted')", (rid,))
-        self.db.execute("UPDATE requirements SET status = 'aborted' WHERE id = ?", (rid,))
-        self.db.execute("UPDATE decisions SET status = 'answered', choice = 'closed: requirement aborted', "
-                        "answered_at = ? WHERE requirement_id = ? AND status = 'open'", (time.time(), rid))
+        delivered_before = bool(self._requirement(rid)["report"]) and self._integration(rid) is not None
+        if delivered_before and self._integration(rid)["status"] == "merged":
+            # Nothing is being reworked (the person stopped while asked about a send-back, or the rework already
+            # reached main and only its report is left): the requirement is delivered as main has it.
+            for fb in self._all("SELECT note_id FROM feedback WHERE requirement_id = ? AND status IN "
+                                f"({','.join('?' * len(OPEN_FEEDBACK))})", rid, *OPEN_FEEDBACK):
+                self._restore_voided(fb["note_id"])
+            self.db.execute("UPDATE feedback SET status = 'withdrawn' WHERE requirement_id = ? AND status IN "
+                            f"({','.join('?' * len(OPEN_FEEDBACK))})", (rid, *OPEN_FEEDBACK))
+            status = "delivered"
+        elif delivered_before:
+            integ = self._integration(rid)
+            self.db.execute("UPDATE defects SET status = 'closed', closed_by = 'human', verify_note = "
+                            "'given up by a person: the last delivery was accepted' WHERE task_id = ? AND status "
+                            "IN ('open', 'fixed', 'disputed')", (integ["id"],))
+            # Its last accepted version is the one in main; the rework commits stay on the requirement branch.
+            self.db.execute("UPDATE tasks SET status = 'merged', resume_status = NULL, conflict = NULL, ruling = 0, "
+                            "pending_summary = NULL, pending_submission = NULL WHERE id = ?", (integ["id"],))
+            self.db.execute("UPDATE feedback SET status = 'withdrawn' WHERE requirement_id = ? AND status IN "
+                            f"({','.join('?' * len(OPEN_FEEDBACK))})", (rid, *OPEN_FEEDBACK))
+            status = "delivered"
+        else:
+            self.db.execute("UPDATE tasks SET status = 'aborted', resume_status = NULL WHERE requirement_id = ? AND "
+                            "status NOT IN ('merged', 'void', 'aborted')", (rid,))
+            status = "aborted"
+        self.db.execute("UPDATE requirements SET status = ? WHERE id = ?", (status, rid))
+        self.db.execute("UPDATE decisions SET status = 'answered', choice = ?, answered_at = ? WHERE "
+                        "requirement_id = ? AND status = 'open'",
+                        (f"closed: requirement {status}", time.time(), rid))
+        return status
 
     # --- the planner -------------------------------------------------------------------------
 
@@ -673,7 +824,7 @@ class Store:
                 "checks": self._all("SELECT id, text, source, status FROM checks WHERE task_id = ? ORDER BY "
                                     "CAST(SUBSTR(id, 3) AS INTEGER)", t["id"]),
             })
-        return {
+        view = {
             "requirement": {"id": rid, "text": req["text"], "status": req["status"], "report": req["report"],
                             "plan_summary": req["summary"]},
             "human_notes": self._all("SELECT id, kind, text FROM notes WHERE requirement_id = ? ORDER BY ts", rid),
@@ -682,6 +833,19 @@ class Store:
                 self._open_decision(rid)),
             "plans": plans,
         }
+        reports = self._all("SELECT n, text FROM reports WHERE requirement_id = ? ORDER BY n", rid)
+        if len(reports) > 1:
+            view["earlier_reports"] = [r["text"] for r in reports[:-1]]
+        fb = self._open_feedback(rid)
+        if fb:  # design 5.9: the person's words on the last delivery, not taken in yet
+            view["person_feedback"] = {"note_id": fb["note_id"], "text": fb["text"],
+                                       "decided_to_rework_here": bool(fb["here"])}
+        row = self._one("SELECT follows FROM follows WHERE requirement_id = ?", rid)
+        if row:  # a new requirement split off another's send-back carries that one's context
+            old = self._requirement(row["follows"])
+            view["follows"] = {"id": old["id"], "text": old["text"], "plan_summary": old["summary"],
+                               "report": old["report"]}
+        return view
 
     def _create_task(self, ctx, title: str, spec: str, files: list[str], checks: list[str], summary: str = "") -> dict:
         rid = self._req_of(ctx)
@@ -859,6 +1023,9 @@ class Store:
         if not task["ruling"]:
             raise RuleError("open defects can be dismissed only while the task waits for a ruling on its rounds")
         defect = self._defect(task["id"], defect_id)
+        if defect["from_person"]:
+            raise RuleError(f"{defect_id} comes from the person's own words; only the person can let it go. "
+                            "Call escalate if it should not be fixed.")
         if defect["status"] == "disputed":
             raise RuleError(f"{defect_id} is disputed; rule on it with rule_dispute")
         if defect["status"] != "open":
@@ -884,8 +1051,10 @@ class Store:
     def _write_report(self, ctx, text: str) -> dict:
         rid = self._req_of(ctx)
         req = self._requirement(rid)
-        if req["status"] == "delivered":
+        if req["status"] in ("delivered", AWAITING):
             raise RuleError(f"requirement {rid} is already delivered; its report is written")
+        if self._open_feedback(rid):
+            raise RuleError("the person's words on the last delivery are not taken in yet")
         if req["status"] != "approved":
             raise RuleError(f"requirement {rid} is `{req['status']}`; a report is written once its work is merged")
         unmerged = [t["id"] for t in self._active_tasks(rid) if t["status"] != "merged"]
@@ -895,12 +1064,108 @@ class Store:
             raise RuleError("the whole has not been reviewed and merged into main yet; the report comes after that")
         if not text.strip():
             raise RuleError("the report needs text")
-        self.db.execute("UPDATE requirements SET status = 'delivered', report = ? WHERE id = ?", (text.strip(), rid))
-        for d in self._open_accounts(rid):  # nobody can answer a question on a finished requirement
+        # A plan waits for the person to accept it (design 5.9); v0.1's single task ends here, as before (C10).
+        status = AWAITING if self._integration(rid) is not None else "delivered"
+        n = self._one("SELECT COUNT(*) AS n FROM reports WHERE requirement_id = ?", rid)["n"] + 1
+        self.db.execute("INSERT INTO reports (requirement_id, n, text, ts) VALUES (?,?,?,?)",
+                        (rid, n, text.strip(), time.time()))  # every report kept, not only the last
+        self.db.execute("UPDATE requirements SET status = ?, report = ? WHERE id = ?", (status, text.strip(), rid))
+        for d in self._open_accounts(rid):  # nothing runs on it now; nobody needs to answer for it
             self._clear_pause(d["id"])
             self.db.execute("UPDATE decisions SET status = 'answered', choice = 'closed: requirement delivered', "
                             "answered_at = ? WHERE id = ?", (time.time(), d["id"]))
-        return {"requirement_id": rid, "status": "delivered"}
+        return {"requirement_id": rid, "status": status}
+
+    def _file_feedback(self, ctx, defects: list[dict]) -> dict:
+        """Turn the person's send-back into defects on the integration task, which goes back to rework (design
+        5.9). The planner writes no check: `check_id` `person` stands for the person's words, which the store
+        copies verbatim into one check of source `human` (C4). Each defect quotes those words. A file outside
+        the plan may be added to the integration task's files (C6). Defects filed here carry `from_person`:
+        they cannot be disputed, nor dismissed by a ruling."""
+        task, fb = self._intake(ctx)
+        if not defects:
+            raise RuleError("file at least one defect, or call propose_new_requirement if the words ask for "
+                            "something new")
+        known = {c["id"] for c in self._checks_of(task)}
+        files = self._task_files(task)
+        person_check = fb["check_id"]
+        added_files, made = [], []
+        for i, d in enumerate(defects):
+            if not isinstance(d, dict):
+                raise RuleError(f"defect {i + 1} must be an object")
+            check_id, file, summary = (str(d.get(k, "")).strip() for k in ("check_id", "file", "summary"))
+            self._quote_of_feedback(fb, str(d.get("quote", "")))
+            if not summary:
+                raise RuleError(f"defect {i + 1}: say what is wrong and how to see it")
+            add = d.get("add_file", False)
+            if not isinstance(add, bool):
+                raise RuleError(f"defect {i + 1}: `add_file` must be true or false")
+            if not owns(files, file):
+                if not add:
+                    raise RuleError(f"defect {i + 1}: {file} is not a file of this requirement ({', '.join(files)}). "
+                                    "Set `add_file` to add it, or call propose_new_requirement if the person asks "
+                                    "for something new.")
+                file = self._clean_files([file])[0]
+                if file.endswith("/"):
+                    raise RuleError(f"defect {i + 1}: name one file, not a directory")
+                files.append(file)
+                added_files.append(file)
+            if check_id == "person":
+                if person_check is None:
+                    person_check = self._next_id("C", "checks")
+                    self.db.execute("INSERT INTO checks (id, task_id, text, source) VALUES (?,?,?, 'human')",
+                                    (person_check, task["id"], fb["text"]))  # verbatim, never the planner's words
+                check_id = person_check
+            elif check_id not in known and check_id != person_check:
+                raise RuleError(f"defect {i + 1}: {check_id} is not an acceptance check of {task['id']}; cite one, or "
+                                "`person` for the person's own words. You cannot write checks: they are frozen.")
+            did = self._next_id("D", "defects")
+            self.db.execute("INSERT INTO defects (id, task_id, change_id, check_id, file, summary, status, from_person) "
+                            "VALUES (?,?,?,?,?,?, 'open', 1)", (did, task["id"], self._latest_change_id(task["id"]),
+                                                                 check_id, file, summary))
+            made.append(did)
+        if added_files:
+            own = json.loads(task["files"])
+            self.db.execute("UPDATE tasks SET files = ? WHERE id = ?",
+                            (json.dumps(own + [f for f in added_files if f not in own], ensure_ascii=False), task["id"]))
+        rnd = task["round"] + 1
+        limit = rnd + EXTRA_ROUNDS  # a fresh allowance per send-back, and the planner may rule once again
+        self.db.execute("UPDATE tasks SET status = 'rework', round = ?, round_limit = ?, ruling = 0, ruled = 0 "
+                        "WHERE id = ?", (rnd, limit, task["id"]))
+        self.db.execute("UPDATE feedback SET status = 'filed', check_id = ?, defects = ? WHERE note_id = ?",
+                        (person_check, json.dumps(made), fb["note_id"]))
+        return {"defects": made, "person_check": person_check, "files_added": added_files, "round": rnd,
+                "round_limit": limit}
+
+    def _propose_new_requirement(self, ctx, reason: str) -> dict:
+        """The planner thinks the send-back asks for something new. It does not split it off itself (C5): the
+        person chooses, in a question on the requirement, between reworking here and a new requirement."""
+        task, fb = self._intake(ctx)
+        if fb["here"]:
+            raise RuleError("the person already chose to have this reworked here; file the defects")
+        if not reason.strip():
+            raise RuleError("say in one sentence why this is a new requirement")
+        rid = task["requirement_id"]
+        did = self._raise_decision(rid, None, ctx.actor,
+                                   "你刚才说的，看起来是一项新的要求，而不是这次交付哪里没做好。要怎么处理？",
+                                   ["就在这条里改", "作为一条新需求，另外做"],
+                                   [f"feedback_here:{fb['note_id']}", f"feedback_split:{fb['note_id']}"],
+                                   detail=f"规划者的理由：{reason.strip()}")
+        self.db.execute("UPDATE feedback SET status = 'asked', reason = ? WHERE note_id = ?",
+                        (reason.strip(), fb["note_id"]))
+        return {"decision_id": did, "note": "The person decides now; end your session."}
+
+    def _void_check(self, ctx, check_id: str, quote: str) -> dict:
+        """While taking in a send-back: drop a frozen check the person's words now contradict (C12), quoting
+        those words. Then file the defects; the person's words become the check that replaces it."""
+        task, fb = self._intake(ctx)
+        if check_id not in {c["id"] for c in self._checks_of(task)}:
+            raise RuleError(f"{check_id} is not an active acceptance check of {task['id']}")
+        q = self._quote_of_feedback(fb, quote)
+        self.db.execute("UPDATE checks SET status = 'void', void_quote = ?, voided_by = ? WHERE id = ?",
+                        (q, fb["note_id"], check_id))
+        return {"check_id": check_id, "status": "void",
+                "note": "Now file the defects with file_feedback, citing `person` for the person's words."}
 
     # --- everyone who works on a task ----------------------------------------------------------
 
@@ -925,9 +1190,10 @@ class Store:
             "acceptance_checks": self._checks_of(task),
             # The integration task may rewrite every part: it sees what the person answered on each of them.
             "human_answers": self._answers(req["id"], task["id"], every=task["kind"] == "integration"),
-            "defects": self._all("SELECT id, check_id, file, summary, status, failed_fixes, fix_note, verify_note, "
-                                 "dispute_reason, ruling_note FROM defects WHERE task_id = ? AND status != 'closed' "
-                                 "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task["id"]),
+            "defects": [dict(d, from_person=bool(d["from_person"])) for d in self._all(
+                "SELECT id, check_id, file, summary, status, failed_fixes, fix_note, verify_note, dispute_reason, "
+                "ruling_note, from_person FROM defects WHERE task_id = ? AND status != 'closed' "
+                "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task["id"])],
             "latest_change": latest,
             "task": {"id": task["id"], "title": task["title"], "files": self._task_files(task),
                      "status": task["status"], "round": task["round"], "round_limit": task["round_limit"],
@@ -941,7 +1207,24 @@ class Store:
         elif task["kind"] == "integration":
             view["parts"] = [{"title": t["title"], "spec": t["spec"], "files": json.loads(t["files"])}
                              for t in self._plan_tasks(task["requirement_id"])]
+            fb = self._open_feedback(task["requirement_id"])
+            if fb:
+                view["person_feedback"] = {"text": fb["text"]}
+        if task["conflict"]:  # design 7.3: main merged in, these files conflict; what came into main meanwhile
+            view["merge_conflict"] = {"files": json.loads(task["conflict"]),
+                                      "merged_meanwhile": self._merged_meanwhile(task)}
         return view
+
+    def _merged_meanwhile(self, task) -> list[dict]:
+        """The other requirements whose work reached main and touches a file this conflict is in."""
+        conflicted = json.loads(task["conflict"] or "[]")
+        out = []
+        for r in self._all("SELECT * FROM requirements WHERE id != ? AND status IN ('delivered', ?) "
+                           "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task["requirement_id"], AWAITING):
+            files = [f for t in self._active_tasks(r["id"]) for f in json.loads(t["files"])]
+            if any(owns(files, c) or c in files for c in conflicted):
+                out.append({"requirement": r["text"], "plan_summary": r["summary"]})
+        return out
 
     def _start_work(self, ctx) -> dict:
         task = self._task(ctx.task_id)
@@ -993,9 +1276,52 @@ class Store:
                                                      json.dumps(ignored or [], ensure_ascii=False)))
         # A part with no review of its own is done once committed; it is reviewed with the whole (design 5.8).
         status = "developed" if task["kind"] == "dev" and not task["review_first"] else "in_review"
-        self.db.execute("UPDATE tasks SET status = ?, pending_summary = NULL, pending_submission = NULL "
-                        "WHERE id = ?", (status, task["id"]))
+        self.db.execute("UPDATE tasks SET status = ?, pending_summary = NULL, pending_submission = NULL, "
+                        "conflict = NULL WHERE id = ?", (status, task["id"]))
         return {"change_id": cid, "status": status}
+
+    def _record_main_merged(self, ctx, sha: str, feedback: bool = False) -> dict:
+        """Main merged into the requirement branch with no conflict (design 7.3), before the branch goes into
+        main, or before rework on a send-back (`feedback`): recorded as a change, so the next commit starts
+        from it. No new review: nothing conflicted."""
+        task = self._task(ctx.task_id)
+        if task["kind"] != "integration":
+            raise RuleError("only the integration task's branch takes main in")
+        self._require(task, "accepted", "merged")
+        if not sha.strip():
+            raise RuleError("a change needs a commit")
+        latest = self.latest_change(task["id"])
+        cid = None
+        if latest is None or latest["sha"] != sha.strip():
+            cid = self._next_id("CH", "changes")
+            self.db.execute("INSERT INTO changes (id, task_id, sha, round, summary, author, submission, ignored) "
+                            "VALUES (?,?,?,?, 'main merged in', 'system', ?, '[]')",
+                            (cid, task["id"], sha.strip(), task["round"], f"{task['id']}.main.{secrets.token_hex(4)}"))
+        if feedback:
+            fb = self._open_feedback(task["requirement_id"])
+            if fb is None:
+                raise RuleError("no send-back waits to be taken in")
+            self.db.execute("UPDATE feedback SET refreshed = 1 WHERE note_id = ?", (fb["note_id"],))
+        return {"change_id": cid, "task_id": task["id"]}
+
+    def _record_conflict(self, ctx, files: list[str], feedback: bool = False) -> dict:
+        """Merging main into the requirement branch conflicts in `files` (design 7.3): the integration task
+        goes to rework, marked, for an implementer to resolve; what it commits is reviewed again."""
+        task = self._task(ctx.task_id)
+        if task["kind"] != "integration":
+            raise RuleError("only the integration task's branch takes main in")
+        if not (task["status"] == "rework" and task["conflict"]):  # else: main merged in again, after an undo
+            self._require(task, "accepted", "merged")
+        if not files:
+            raise RuleError("name the conflicted files")
+        if feedback:
+            fb = self._open_feedback(task["requirement_id"])
+            if fb is None:
+                raise RuleError("no send-back waits to be taken in")
+            self.db.execute("UPDATE feedback SET refreshed = 1 WHERE note_id = ?", (fb["note_id"],))
+        self.db.execute("UPDATE tasks SET status = 'rework', conflict = ?, pending_summary = NULL, "
+                        "pending_submission = NULL WHERE id = ?", (json.dumps(files, ensure_ascii=False), task["id"]))
+        return {"task_id": task["id"], "status": "rework", "conflict": files}
 
     def _mark_fixed(self, ctx, defect_id: str, note: str) -> dict:
         task = self._task(ctx.task_id)
@@ -1012,6 +1338,9 @@ class Store:
         task = self._task(ctx.task_id)
         self._require(task, "rework")
         defect = self._defect(task["id"], defect_id)
+        if defect["from_person"]:
+            raise RuleError(f"{defect_id} comes from the person's own words and cannot be disputed. If it cannot be "
+                            "done, call escalate and let the person decide.")
         if defect["disputed"]:
             raise RuleError(f"{defect_id} was disputed once already; each defect may be disputed only once")
         if defect["status"] != "open":
@@ -1105,14 +1434,14 @@ class Store:
                 result["note"] = "The rework round limit is exceeded; the planner rules before the next round."
         return result
 
-    def _escalate(self, ctx, question: str, options: list[str], detail: str = "") -> dict:
+    def _escalate(self, ctx, question: str, options: list[str], detail: str = "", redo: bool = False) -> dict:
         """Ask a person. Bound to a task, the task stops; otherwise the requirement waits."""
         rid = self._req_of(ctx)
         if self._requirement(rid)["status"] in TERMINAL_REQUIREMENT:
             raise RuleError(f"requirement {rid} is finished")
         if not question.strip():
             raise RuleError("write the question")
-        if detail and ctx.role != "system":
+        if (detail or redo) and ctx.role != "system":
             raise RuleError("only the system attaches details to a question")
         given = [o for o in options if o.strip()]
         options = [o for o in given if _norm(o) != ABORT_OPTION]  # the system always adds that one itself
@@ -1144,8 +1473,10 @@ class Store:
                 effects += ["extend", "accept"]
         # An agent's question voids its own submission (it must see the answer first). The system's
         # questions about its own failures keep it, so "retry" can really retry the commit.
+        # `redo`: the system asks about work that must be done again (a merge left unresolved), so its
+        # submission goes too, and answering starts a new session rather than committing the same work.
         did = self._raise_decision(rid, task_id, ctx.actor, question, options, effects, detail,
-                                   void_submission=ctx.role != "system")
+                                   void_submission=ctx.role != "system" or redo)
         result = {"decision_id": did, "note": "A person decides now; end your session."}
         if unused:
             result["note"] += (" The choices for a round ruling are fixed (two more rounds, accept as is, stop); "
@@ -1205,13 +1536,16 @@ class Store:
             # A question on the requirement itself counts for every task: a session that asked it moved its work.
             decisions = self._one("SELECT COUNT(*) AS n FROM decisions WHERE task_id = ? OR (requirement_id = ? "
                                   "AND task_id IS NULL)", task_id, rid)["n"]
-            return json.dumps([req["status"], bool(req["report"]), task, defects, decisions])
+            feedback = self._all("SELECT note_id, status, refreshed FROM feedback WHERE requirement_id = ? ORDER BY ts",
+                                 rid) + self._all("SELECT id FROM checks WHERE voided_by IS NOT NULL ORDER BY id")
+            return json.dumps([req["status"], bool(req["report"]), task, defects, decisions, feedback])
         tasks = self._all("SELECT id, status, round, round_limit, ruling, pending_submission FROM tasks "
                           "WHERE requirement_id = ? ORDER BY id", rid)
         defects = self._all("SELECT d.id, d.status FROM defects d JOIN tasks t ON d.task_id = t.id "
                             "WHERE t.requirement_id = ? ORDER BY d.id", rid)
         decisions = self._one("SELECT COUNT(*) AS n FROM decisions WHERE requirement_id = ?", rid)["n"]
-        return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions])
+        feedback = self._all("SELECT note_id, status, refreshed FROM feedback WHERE requirement_id = ? ORDER BY ts", rid)
+        return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions, feedback])
 
     def _begin_session(self, ctx, agent: str, role: str, purpose: str, harness: str = "") -> dict:
         """Issue a token for a new session and revoke the earlier ones on the same work: on the same task
@@ -1362,10 +1696,11 @@ class Store:
 
     def _affected(self, prefer: str | None) -> str | None:
         """The requirement an account question hangs on: `prefer` while it is open, else the oldest open one."""
-        if prefer and self._requirement(prefer)["status"] not in TERMINAL_REQUIREMENT:
+        if prefer and self._requirement(prefer)["status"] not in (*TERMINAL_REQUIREMENT, AWAITING):
             return prefer
-        row = self._one("SELECT id FROM requirements WHERE status NOT IN ('delivered', 'aborted') "
-                        "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER) LIMIT 1")
+        # Not one waiting for acceptance: nothing runs on it, and stopping it would accept the delivery.
+        row = self._one("SELECT id FROM requirements WHERE status NOT IN ('delivered', 'aborted', ?) "
+                        "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER) LIMIT 1", AWAITING)
         return row["id"] if row else None
 
     def _raise_account(self, prefer: str | None, harness: str, role: str, text: str) -> str | None:
@@ -1475,6 +1810,21 @@ class Store:
             return self._all("SELECT * FROM decisions WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)",
                              rid)
         return self._all("SELECT * FROM decisions ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)")
+
+    def open_feedback(self, rid: str) -> dict | None:
+        row = self._open_feedback(rid)
+        return dict(row) if row else None
+
+    def feedback(self, rid: str) -> list[dict]:
+        return self._all("SELECT f.*, n.text FROM feedback f JOIN notes n ON n.id = f.note_id WHERE "
+                         "f.requirement_id = ? ORDER BY f.ts", rid)
+
+    def reports(self, rid: str) -> list[dict]:
+        return self._all("SELECT * FROM reports WHERE requirement_id = ? ORDER BY n", rid)
+
+    def integration(self, rid: str) -> dict | None:
+        row = self._integration(rid)
+        return dict(row) if row else None
 
     def notes(self, rid: str) -> list[dict]:
         return self._all("SELECT * FROM notes WHERE requirement_id = ? ORDER BY ts", rid)

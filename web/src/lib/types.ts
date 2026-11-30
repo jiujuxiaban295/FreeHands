@@ -1,6 +1,6 @@
 // The shapes the Python server sends (freehands/web/server.py, timeline.py, projects.py).
 
-export type ReqStatus = "draft" | "awaiting_approval" | "approved" | "delivered" | "aborted"
+export type ReqStatus = "draft" | "awaiting_approval" | "approved" | "awaiting_acceptance" | "delivered" | "aborted"
 
 export interface Project {
   id: string
@@ -35,6 +35,7 @@ export interface TalkItem {
   ts: number
   order: number
   kind: "requirement" | "plan" | "approval" | "replan" | "answer" | "report" | "notice" | "decision" | "working"
+    | "accept" | "rework"
   who: "human" | "freehands"
   text?: string
   summary?: string
@@ -54,12 +55,14 @@ export interface TalkItem {
 }
 
 export interface ComposerState {
-  mode: "new" | "answer" | "approve" | "done" | "working" | "idle"
+  mode: "new" | "answer" | "approve" | "accept" | "done" | "working" | "idle"
   decision?: string
   question?: string
   options?: string[]
   can_add_check?: boolean
   status?: ReqStatus
+  /** accept: how many delivery reports there are so far */
+  reports?: number
 }
 
 /** One entry of the work log. The server sends many kinds; fields are read by kind. */

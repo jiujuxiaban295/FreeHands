@@ -38,5 +38,7 @@ export const api = {
   replan: (pid: string, rid: string, note: string) => post(`${of(pid)}/requirements/${rid}/replan`, { note }),
   answer: (pid: string, decision: string, choice: number, note: string, check: string) =>
     post(`${of(pid)}/decisions/${decision}/answer`, { choice, note, check }),
+  accept: (pid: string, rid: string, note: string) => post(`${of(pid)}/requirements/${rid}/accept`, { note }),
+  rework: (pid: string, rid: string, note: string) => post(`${of(pid)}/requirements/${rid}/rework`, { note }),
   run: (pid: string) => post(`${of(pid)}/run`, {}),
 }

@@ -56,6 +56,14 @@ DESIGN_MATRIX = {
     "set_session_process": {"system"},
     "end_session": {"system"},
     "repair_pauses": {"system"},
+    # Direction 3 (design 5.7, 5.9, 7.3)
+    "accept_delivery": {"human", "system"},
+    "send_back": {"human"},
+    "file_feedback": {"planner"},
+    "propose_new_requirement": {"planner"},
+    "void_check": {"planner"},
+    "record_main_merged": {"system"},
+    "record_conflict": {"system"},
 }
 
 
