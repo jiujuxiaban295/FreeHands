@@ -1,0 +1,140 @@
+{
+  "requirement": "帮我开发一个番茄钟",
+  "answers": [
+    {
+      "question": "你希望这个番茄钟以哪种形式使用？",
+      "choice": "网页版（在浏览器中打开使用，有图形界面）",
+      "note": ""
+    }
+  ],
+  "b3": " In a part's spec, describe behaviour that depends on time, dates or state by the results a user can observe, and leave the order of internal steps to the implementer: write \"a payment made before the cut-off counts on that day, however late it is processed\", not \"first roll the date over, then add the payment\". Interfaces between parts are still written down to the signature.",
+  "results": {
+    "base": {
+      "key": "base",
+      "ok": true,
+      "seconds": 211,
+      "tokens_in": 85856,
+      "tokens_out": 15714,
+      "error": "",
+      "plan": {
+        "summary": "完成后，您将得到一个可直接在浏览器中打开使用的网页版番茄钟。它提供专注、短休息和长休息三种计时模式，带有倒计时显示、进度环以及开始、暂停、重置和跳过控制，无需安装软件或联网即可运行。\n\n## 需要您确认的事项\n\n- 我默认采用经典的番茄工作法时长：专注 25 分钟、短休息 5 分钟、长休息 15 分钟，每完成 4 次专注后自动进入一次长休息。\n- 我计划在每个阶段计时结束后自动切换到下一阶段并停留在待开始状态，等您手动点击开始，而不是直接自动开始下一轮计时。\n- 我计划在计时结束时通过页面提示文字和一声提示音提醒您，并额外提供一个声音开关方便随时静音。\n- 我计划额外提供设置面板，让您可以自由调整专注、短休息和长休息的时长。\n- 我计划在页面上记录已完成的番茄数量，并将您的自定义时长、声音开关和完成计数保存在当前浏览器中，刷新页面后不丢失，同时提供一键清零计数的按钮。\n- 我计划让浏览器标签页标题同步显示剩余时间和当前模式，并用不同的界面主题色区分专注与休息状态。",
+        "tasks": [
+          {
+            "checks": [
+              "直接在浏览器中打开页面即可显示番茄钟主界面，默认处于「专注」模式且倒计时显示为 `25:00`。",
+              "点击「开始」后倒计时按秒递减且按钮切换为「暂停」，点击「暂停」后倒计时停在当前剩余时间不再变化，再次点击「开始」从暂停时的时间继续倒计时。",
+              "点击「重置」后倒计时立即停止，并恢复为当前模式的完整设定时长（例如专注模式下恢复为 `25:00`）。",
+              "页面提供「专注」「短休息」「长休息」三个模式切换选项，点击任一模式后倒计时停止并切换为该模式的对应时长（默认分别为 `25:00`、`05:00`、`15:00`），且界面主题色随模式改变。",
+              "倒计时运行期间，页面进度环随已用时间比例实时更新，且浏览器标签页标题同步显示剩余时间与当前模式（例如 `24:59 - 专注`）。",
+              "当「专注」倒计时归零至 `00:00` 时，已完成番茄数加 1 并自动切换至下一阶段待开始：第 1 至第 3 次专注后进入「短休息」，第 4 次专注后进入「长休息」。",
+              "当「短休息」或「长休息」倒计时归零至 `00:00` 时，自动切换回「专注」模式并处于待开始状态，且已完成番茄数不变。",
+              "点击「跳过」后立即停止当前计时并切换至下一阶段待开始，且跳过「专注」时不增加已完成番茄数。",
+              "任意阶段倒计时自然归零时，页面显示包含已完成阶段名称的提示消息（例如「专注已完成」），并在开启声音时播放提示音；关闭声音开关后归零不再播放声音。",
+              "用户可在设置中修改「专注」「短休息」「长休息」的分钟数（1 至 120 的整数），保存后未运行的当前模式立即按新时长显示，输入非法值时拒绝保存并显示错误提示。",
+              "刷新页面后，自定义的时长设置、声音开关状态以及已完成番茄数均从浏览器本地存储恢复，点击「重置计数」可将已完成番茄数和周期进度清零。"
+            ],
+            "depends_on": [],
+            "files": [
+              "index.html",
+              "styles.css",
+              "timer.js",
+              "app.js",
+              "tests/"
+            ],
+            "name": "pomodoro_web_app",
+            "review_first": false,
+            "spec": "实现一个纯静态前端的网页版番茄钟应用，使用原生 HTML、CSS 和 JavaScript，不依赖任何第三方运行时库、构建工具或后端服务。页面所有可见文案使用简体中文，并确保既可以通过浏览器直接打开本地 `index.html`（`file://` 协议）正常运行，也可以通过静态 HTTP 服务访问（因此请使用常规 `<script src=\"...\">` 引入脚本，不要使用 `<script type=\"module\">` 以避免 `file://` 下的 CORS 限制）。\n\n### 文件结构与职责\n\n1. `timer.js`：纯计时与番茄周期状态逻辑（不依赖 DOM），在浏览器中挂载到 `window.PomodoroTimer`，在 CommonJS 环境下通过 `module.exports` 导出以便单元测试。\n   - 模式定义：`'focus'`（专注）、`'shortBreak'`（短休息）、`'longBreak'`（长休息）。\n   - 默认设置：`{ focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, soundEnabled: true }`，长休息周期 `LONG_BREAK_INTERVAL = 4`。\n   - 核心状态字段：`mode`、`totalSeconds`、`remainingSeconds`、`isRunning`、`completedFocusCount`（累计已完成专注次数）、`cycleProgress`（当前 4 次循环内已完成专注次数，范围 `0..3`）、`settings`。\n   - 时长校验 `validateSettings(input)`：校验三个时长均为 `1` 到 `120` 之间的整数；不合法时返回 `{ valid: false, error: '<中文提示>' }`，合法时返回 `{ valid: true, settings }`。\n   - 时间格式化 `formatTime(totalSeconds)`：将非负整数秒格式化为 `MM:SS`（分钟与秒均至少两位补零，如 `25:00`、`05:00`、`00:09`、`120:00`）。\n   - 模式切换与重置：\n     - `switchMode(state, nextMode)`：停止计时（`isRunning = false`），切换 `mode`，并将 `totalSeconds` 与 `remainingSeconds` 设为目标模式的设定秒数。\n     - `resetTimer(state)`：停止计时，将 `remainingSeconds` 重置为当前模式的完整设定秒数。\n   - 阶段完成与跳过 `completePhase(state, { skipped })`：\n     - 始终停止计时（`isRunning = false`），不自动启动下一阶段。\n     - 当前为 `'focus'` 且 `skipped === false`：`completedFocusCount` 加 1，`cycleProgress` 加 1；若 `cycleProgress >= 4`，将 `cycleProgress` 重置为 `0` 并进入 `'longBreak'`，否则进入 `'shortBreak'`。\n     - 当前为 `'focus'` 且 `skipped === true`：`completedFocusCount` 与 `cycleProgress` 均保持不变；若当前 `cycleProgress >= 3` 则进入 `'longBreak'`，否则进入 `'shortBreak'`。\n     - 当前为 `'shortBreak'` 或 `'longBreak'`（无论自然结束还是跳过）：切换回 `'focus'`，`completedFocusCount` 与 `cycleProgress` 均保持不变。\n     - 切换后将 `totalSeconds` 和 `remainingSeconds` 设为新模式的完整设定秒数，并返回已结束阶段与下一阶段信息供界面提示使用。\n   - 设置更新 `applySettings(state, newSettings)`：更新 `settings`；当 `!state.isRunning` 且当前模式的设定时长发生变化时，立即将 `totalSeconds` 和 `remainingSeconds` 更新为新时长（若正在运行，则不打断当前计时，新时长在下次重置或进入该模式时生效）。\n   - 计数清零 `resetStats(state)`：将 `completedFocusCount` 和 `cycleProgress` 均重置为 `0`。\n\n2. `index.html`：语义化 HTML5 页面（`lang=\"zh-CN\"`），包含：\n   - 模式切换栏：「专注」「短休息」「长休息」三个按钮。\n   - 主计时区：SVG 圆形进度环、居中的 `MM:SS` 等宽数字倒计时显示与当前模式标签。\n   - 控制按钮区：主控按钮（停止/暂停时显示「开始」，运行时显示「暂停」）、「重置」按钮、「跳过」按钮。\n   - 工具与统计区：声音开关按钮（清晰指示开启/静音状态）、「设置」按钮、已完成番茄数展示、4 点周期进度指示器以及「重置计数」按钮。\n   - 页内完成提示区：自然倒计时归零时展示包含已完成阶段名称的提示消息（如「专注已完成，请开始短休息」/「专注已完成，请开始长休息」/「短休息已完成，请开始专注」/「长休息已完成，请开始专注」），用户开始下一次计时、切换模式或手动关闭时隐藏。\n   - 设置面板/弹窗：包含「专注」「短休息」「长休息」分钟数输入框（整数 1–120）、错误提示文本区域、「保存」与「取消」按钮。\n\n3. `styles.css`：\n   - 通过容器或 `body` 的 `data-mode`（`focus`、`shortBreak`、`longBreak`）切换三套协调的界面主题色（例如专注用番茄红系、短休息用青绿系、长休息用柔和蓝系），并同步作用于背景/强调色/进度环与按钮。\n   - 倒计时数字使用 `font-variant-numeric: tabular-nums` 防止每秒跳动。\n   - 桌面端与移动端均自适应排版，无横向溢出。\n\n4. `app.js`：DOM 交互、精确计时与本地存储：\n   - 使用基于 `Date.now()` 目标截止时间戳的校准循环（如每 200ms 检查一次），避免浏览器后台标签页节流导致计时漂移；秒数变化时更新界面数字、SVG 进度环（`stroke-dashoffset` 按已用时间比例从 0% 到 100% 实时推进）与 `document.title`（格式为 `<MM:SS> - <模式名>`，如 `24:59 - 专注`）。\n   - 仅在倒计时自然归零时显示完成提示消息，并在 `soundEnabled` 为 `true` 时使用 Web Audio API（`AudioContext` / `webkitAudioContext`）合成简短柔和的提示音（不依赖外部音频文件，并对音频播放异常做安全捕获）；静音时或手动「跳过」/「重置」时不播放声音。\n   - 使用 `localStorage`（键名 `pomodoro_state_v1`）持久化保存 JSON 对象 `{ settings: { focusMinutes, shortBreakMinutes, longBreakMinutes, soundEnabled }, completedFocusCount, cycleProgress }`，读取失败或数据损坏时安全回退到默认值。\n   - 设置保存前调用 `PomodoroTimer.validateSettings`；非法输入（空值、小数、非数字、小于 1 或大于 120）时拒绝保存、保留原有设置并在设置面板内显示明确的中文错误提示。\n\n5. `tests/`：在 `tests/timer.test.js` 中为 `timer.js` 编写自动化单元测试（兼容 Node 内置 `node --test` 运行器），覆盖默认状态、时间格式化、4 次专注进入长休息的完整周期、休息结束不增加计数、跳过不增加计数、设置合法与非法校验、空闲/运行态修改时长及重置计数。",
+            "title": "网页版番茄钟应用"
+          }
+        ]
+      },
+      "question": null
+    },
+    "b3-1": {
+      "key": "b3-1",
+      "ok": true,
+      "seconds": 253,
+      "tokens_in": 186826,
+      "tokens_out": 18673,
+      "error": "",
+      "plan": {
+        "summary": "完成后，你会得到一个在浏览器中直接打开就能使用的中文网页版番茄钟。它提供专注、短休息和长休息三种倒计时阶段，支持开始、暂停、重置、跳过以及计时结束提醒，适配电脑和手机浏览器。\n\n### 请确认以下选择\n\n- 我默认采用经典时长：专注 25 分钟、短休息 5 分钟、长休息 15 分钟，每完成 4 次专注后进入一次长休息。\n- 我默认在每个阶段结束后停在下一阶段等待手动开始，同时提供一个可随时开启的自动连续计时开关。\n- 我额外加入了自定义时长与长休息间隔的设置面板，以及提醒声音的静音开关，修改会自动保存在当前浏览器。\n- 我额外加入了今日已完成番茄计数与当前轮次进度显示，仅自然倒计时结束的专注计入完成，次日自动清零。\n- 我选择在浏览器标签页标题实时显示剩余时间和当前阶段，方便切换到其他标签页时查看。\n- 我选择做成免安装的本地网页，不包含账号登录、多设备同步或待办任务列表。",
+        "tasks": [
+          {
+            "checks": [
+              "直接用浏览器打开首页即可完整显示倒计时、阶段切换与控制按钮，首次进入时默认处于专注阶段且倒计时显示为 25:00。",
+              "点击开始后倒计时每秒递减且进度环同步变化，切换到后台标签页一段时间再切回后，剩余时间与实际经过时间偏差不超过 1 秒。",
+              "运行中点击暂停会冻结当前剩余时间，再次点击开始时从暂停的剩余时间继续倒计时。",
+              "点击重置会将当前阶段恢复到该阶段的完整设定时长并停止计时，且不减少今日已完成番茄数。",
+              "点击专注、短休息或长休息标签可直接切换到对应阶段，停止计时并将倒计时设为该阶段的完整设定时长。",
+              "专注阶段自然倒计时归零时，今日已完成番茄数加 1，发出提示音与页面完成提示，并切换到短休息阶段（默认每完成第 4 次专注时切换到长休息阶段）。",
+              "休息阶段自然倒计时归零时，发出提示音与页面完成提示并切回专注阶段，且今日已完成番茄数保持不变。",
+              "关闭自动开始开关时，阶段自然结束后停在下一阶段的完整时长等待手动点击开始；开启自动开始开关后，阶段自然结束后自动开始下一阶段倒计时。",
+              "点击跳过会立即进入下一阶段并停止计时，跳过专注阶段不会增加今日已完成番茄数，也不会推进长休息轮次。",
+              "关闭声音开关后，阶段倒计时归零时不播放提示音，但页面完成提示仍会显示。",
+              "在设置中修改专注、短休息、长休息时长或长休息间隔并保存后，当前处于未开始状态时倒计时立即更新为新时长，正在运行或暂停中时在下一次重置或进入该阶段时生效，且刷新页面后设置仍保留。",
+              "在设置中输入非整数或超出允许范围（专注 1–120 分钟、短休息与长休息 1–60 分钟、长休息间隔 1–10 轮）的数值时，页面显示错误提示且保留原有有效设置。",
+              "计时运行期间，浏览器标签页标题同步显示剩余时间与当前阶段名称（例如「24:59 - 专注」）。",
+              "刷新页面后当日已完成的番茄数与当前轮次进度仍保留，在次日日期打开页面时今日已完成番茄数显示为 0。",
+              "在桌面宽度（1280px）和手机宽度（375px）视口下，倒计时、控制按钮与设置入口均完整可见且无横向溢出。"
+            ],
+            "depends_on": [],
+            "files": [
+              "index.html",
+              "styles.css",
+              "src/",
+              "tests/"
+            ],
+            "name": "pomodoro_web_app",
+            "review_first": false,
+            "spec": "开发一个零外部依赖、可直接在浏览器中打开使用的简体中文网页版番茄钟应用。\n\n## 文件组织\n所有文件必须严格位于本部分拥有的路径下：\n- `index.html`：应用入口页面（`lang=\"zh-CN\"`）。使用普通 `<script defer src=\"src/...\">` 依次加载脚本，不使用 `<script type=\"module\">`，也不依赖任何外部 CDN、字体或音频文件，以确保无论通过本地 `file://` 直接双击打开还是通过 HTTP 静态服务器访问都能正常运行。\n- `styles.css`：全部页面样式、三阶段主题色（专注使用暖番茄红、短休息使用青绿色、长休息使用柔和蓝色）、圆形 SVG 进度环样式、设置弹窗/抽屉与完成提示条样式，以及适配桌面（1280px）与手机（375px）视口且无横向溢出的响应式布局。\n- `src/timer.js`：纯番茄钟状态与计时核心模块，不依赖 DOM。采用 UMD 风格导出（在 Node/CommonJS 环境中导出至 `module.exports`，在浏览器中挂载到 `window.PomodoroTimer`），便于直接被浏览器加载与自动化单元测试导入。\n- `src/storage.js`：基于 `localStorage` 的持久化模块（UMD 导出至 `window.PomodoroStorage` / `module.exports`），在 `localStorage` 不可用或存有损坏 JSON 时优雅回退到内存默认状态。\n- `src/audio.js`：基于 Web Audio API 合成轻柔提示音的模块（UMD 导出至 `window.PomodoroAudio` / `module.exports`），无需外置音频文件；在用户交互时自动解锁 AudioContext，静音状态下不发声，浏览器不支持或播放受限时静默忽略不抛出未捕获异常。\n- `src/app.js`：页面交互与渲染控制层，绑定倒计时展示、SVG 进度环、阶段切换、按钮控制、设置面板、静音开关、完成提示条以及浏览器标签页标题同步。\n- `tests/timer.test.js`：使用 Node 内置 `node:test` 和 `node:assert/strict` 编写的单元测试，覆盖全部核心状态流转、时间精准度、设置校验与跨天统计逻辑（可通过 `node --test tests/timer.test.js` 运行）。\n\n## 功能与可观察行为规范\n\n### 1. 默认配置与阶段定义\n- 三个阶段：`focus`（显示名「专注」）、`shortBreak`（显示名「短休息」）、`longBreak`（显示名「长休息」）。\n- 默认配置：\n  - 专注时长：25 分钟（允许整数范围 1–120）\n  - 短休息时长：5 分钟（允许整数范围 1–60）\n  - 长休息时长：15 分钟（允许整数范围 1–60）\n  - 长休息间隔：4 轮（允许整数范围 1–10）\n  - 自动开始下一阶段：关闭（`false`）\n  - 提示音开关：开启（`true`）\n- 首次打开页面（无历史存档时）默认处于专注阶段、停止状态，倒计时显示 `25:00`，进度环满格（100%），今日已完成番茄数为 `0`，当前轮次进度为 `0 / 4`。\n\n### 2. 界面展示与标签页标题\n- 倒计时格式为 `MM:SS`（分钟与秒均补零，如 `25:00`、`05:09`、`00:00`；当专注设为 100–120 分钟时支持三位分钟数如 `120:00`）。\n- 圆形 SVG 进度环根据当前阶段剩余时间占该阶段总时长的比例实时平滑更新。\n- 顶部/主区域提供三个阶段标签按钮（「专注」、「短休息」、「长休息」），当前激活阶段有清晰高亮与主题色区分。\n- 显示当前轮次进度（如圆点指示与「当前轮次 X / Y」文案）及今日统计（「今日已完成 N 个番茄」）。\n- 浏览器标签页标题（`document.title`）：\n  - 计时运行中显示「`<MM:SS> - <阶段名称>`」（例如「24:59 - 专注」）；\n  - 暂停状态显示「`<MM:SS> - 已暂停`」；\n  - 未开始或重置后显示「番茄钟」。\n\n### 3. 计时精准度与控制操作\n- **开始 / 暂停**：\n  - 点击「开始」启动倒计时，按钮文本切换为「暂停」。计时运行期间，页面显示的剩余时间必须与实际经过的墙钟时间一致（偏差不超过 1 秒），即使标签页长时间处于后台后再切回前台也保持准确。\n  - 点击「暂停」冻结当前剩余时间，按钮文本切回「开始」；再次点击「开始」时从暂停时刻的剩余时间继续倒计时。\n- **重置**：\n  - 点击「重置」停止计时，将当前阶段剩余时间恢复为该阶段的完整设定时长，进度环恢复满格；不会减少今日已完成番茄数或改变当前轮次进度。\n- **跳过**：\n  - 点击「跳过」立即结束当前阶段并进入下一阶段（专注跳到短休息；短休息或长休息跳到专注），停止计时并设为下一阶段的完整设定时长。\n  - 跳过专注阶段不会增加今日已完成番茄数，也不会推进长休息轮次计数。\n- **手动切换阶段**：\n  - 点击「专注」、「短休息」或「长休息」标签，立即切换到对应阶段并停止计时，剩余时间设为该阶段的完整设定时长；不改变今日已完成番茄数。\n\n### 4. 阶段自然结束与自动流转\n- 当倒计时自然到达 `00:00` 时：\n  - 若结束的是 `focus` 阶段：今日已完成番茄数加 1，当前轮次完成数加 1；当轮次完成数达到长休息间隔（默认第 4 次）时切换到 `longBreak` 阶段，否则切换到 `shortBreak` 阶段。\n  - 若结束的是 `shortBreak` 或 `longBreak` 阶段：今日已完成番茄数不变，切回 `focus` 阶段（若刚完成 `longBreak`，新专注开始时当前轮次进度归零重新计数）。\n  - 展示清晰、非阻塞的页面完成提示条（说明刚完成的阶段与即将进入的阶段，可手动关闭或一段时间后自动收起）。\n  - 若提示音开关开启，播放一段清晰的合成提示音；若静音开关已关闭声音，则不播放声音但仍显示页面完成提示条。\n  - 自动开始行为：关闭「自动开始下一阶段」时，切换到下一阶段并保持完整时长等待手动点击「开始」；开启「自动开始下一阶段」时，切换到下一阶段后立即自动开始倒计时。\n  - 若标签页在后台停留超过当前阶段剩余时长，切回前台时应正确结算该阶段完成，不出现卡死或连续重复结算。\n\n### 5. 设置面板与声音开关\n- 主界面提供明显的「设置」入口与声音开关按钮（声音开关状态持久化保存）。\n- 设置面板允许编辑专注时长、短休息时长、长休息时长、长休息间隔以及「自动开始下一阶段」开关，并提供保存与取消/关闭操作。\n- 点击保存时的校验与应用规则：\n  - 若任一数字项为空、非整数或超出允许范围（专注 1–120、短休息 1–60、长休息 1–60、长休息间隔 1–10），阻止保存，在面板内展示具体的中文错误提示，并保持原有已保存设置不被覆盖。\n  - 全部有效时保存至 `localStorage` 并关闭面板。若当前阶段处于未开始且未消耗时间的空闲状态，倒计时立即更新为当前阶段的新设定时长；若当前正在运行或暂停在半途中，不中断当前剩余时间，新设定在下一次重置或进入该阶段时生效。\n\n### 6. 按本地日期持久化\n- 设置项、声音开关状态以及每日统计（包含日期键 `YYYY-MM-DD`、当日已完成番茄数、当前轮次进度）保存在 `localStorage` 中。\n- 在本地午夜前完成的专注计入当天；同一本地日期内刷新页面会恢复当日已完成番茄数、当前轮次进度与全部设置。\n- 在次日（新的本地日历日期）打开或继续使用页面时，今日已完成番茄数显示为 `0` 且当前轮次进度重置为 `0`，不继承前一天的数据。\n\n### 7. 单元测试要求\n- 在 `tests/timer.test.js` 中对 `src/timer.js`（及 `src/storage.js`）进行全面单元测试，通过可注入时钟与日期函数测试默认状态、逐秒与后台跳变后的剩余时间计算、暂停/恢复、重置、跳过、4 轮触发长休息的完整循环、自动开始开关、设置边界校验与空闲/运行中生效规则、以及跨本地午夜清零行为。",
+            "title": "网页版番茄钟应用"
+          }
+        ]
+      },
+      "question": null
+    },
+    "b3-2": {
+      "key": "b3-2",
+      "ok": true,
+      "seconds": 269,
+      "tokens_in": 84932,
+      "tokens_out": 14461,
+      "error": "",
+      "plan": {
+        "summary": "完成后，您会得到一个在浏览器中直接打开就能使用的中文番茄钟网页应用。界面提供大字倒计时、环形进度和随阶段变化的配色，支持开始、暂停、重置、跳过以及在专注、短休息、长休息之间切换。\n\n## 需要您确认的地方\n\n- 默认时长与循环节奏：我预设专注 25 分钟、短休息 5 分钟、长休息 15 分钟，每完成 4 次专注后自动进入长休息。\n- 阶段结束后等待手动开始：我选择倒计时归零后自动切到下一阶段但保持暂停状态，需要您点击开始后再继续计时。\n- 提醒方式：我加入了阶段结束时的页面内提示和网页提示音（可在界面开关静音），并在浏览器标签页标题同步显示剩余时间。\n- 自定义设置：我加入了设置面板，支持自定义专注（1 至 120 分钟）、短休息和长休息（1 至 60 分钟）的时长。\n- 今日完成数与本地保存：我加入了今日已完成番茄数统计，并在当前浏览器本地保存您的自定义时长、静音设置和当日完成数（跨天自动归零）。\n- 使用范围：我选择做成直接打开即可使用的纯本地网页，不包含账号登录、云端同步或待办任务列表。",
+        "tasks": [
+          {
+            "checks": [
+              "在浏览器中直接打开网页时，页面默认处于“专注”模式并显示 25:00 倒计时、对应模式的主题配色以及“开始”“重置”“跳过”按钮。",
+              "点击“开始”后，倒计时按真实经过时间递减，环形进度随剩余比例更新，且浏览器标签页标题同步显示当前剩余时间与阶段名称（如“24:59 - 专注 | 番茄钟”）。",
+              "运行中点击“暂停”会冻结当前剩余时间，再次点击“开始”会从暂停时的剩余时间继续倒计时。",
+              "无论计时器处于运行还是暂停状态，点击“重置”都会停止计时并将剩余时间恢复为当前模式的完整设定时长。",
+              "点击顶部模式切换标签可在“专注”“短休息”“长休息”之间切换，默认时长分别为 25 分钟、5 分钟和 15 分钟，切换后停止当前计时并更新为对应模式的时长与主题配色。",
+              "“专注”阶段自然倒计时至 00:00 时，今日已完成番茄数加 1，显示页面内结束提示并在未静音时播放提示音，同时切换到下一休息阶段并保持未开始状态（每满 4 次专注进入长休息，其余进入短休息）。",
+              "“短休息”或“长休息”自然倒计时至 00:00 时，今日已完成番茄数不变，显示页面内结束提示并在未静音时播放提示音，同时切换回“专注”阶段并保持未开始状态。",
+              "点击“跳过”会立即停止计时并按循环规则进入下一阶段且保持未开始状态，跳过未完成的“专注”阶段不会增加今日已完成番茄数。",
+              "在设置中将专注时长设为 1 至 120 之间的整数、短休息或长休息设为 1 至 60 之间的整数并保存后，当前阶段未开始时倒计时立即显示新时长，运行中或暂停中则保留当前剩余时间并在下次重置或切换阶段后生效。",
+              "在设置中输入非整数或超出允许范围的时长并尝试保存时，页面给出中文错误提示且不覆盖原有生效时长。",
+              "关闭提示音开关后，阶段倒计时结束时不再播放提示音，仅保留页面内结束提示。",
+              "刷新或重新打开同一浏览器页面时，已保存的自定义时长、提示音开关状态和当日已完成番茄数均被保留，而次日打开时今日已完成番茄数自动从 0 重新开始。"
+            ],
+            "depends_on": [],
+            "files": [
+              "index.html",
+              "styles.css",
+              "timer.js",
+              "app.js",
+              "tests/"
+            ],
+            "name": "pomodoro_web_app",
+            "review_first": false,
+            "spec": "Build a standalone, zero-dependency Chinese web Pomodoro timer application using plain HTML5, CSS3, and vanilla JavaScript.\n\n### Architecture & Compatibility\n- Files: `index.html`, `styles.css`, `timer.js` (pure timer logic, state transitions, validation, formatting, and persistence helpers), `app.js` (DOM rendering, user interactions, Web Audio chime, `localStorage` integration, and tab title updates), and `tests/timer.test.js` (automated unit tests for `timer.js`).\n- Must work identically when `index.html` is opened directly in a browser via `file://` as well as when served over HTTP. Do NOT use `<script type=\"module\">` (which fails under `file://` CORS) and do NOT rely on any external CDN resources (no external fonts, icons, scripts, or audio files).\n- Load scripts in `index.html` with standard `<script defer src=\"timer.js\"></script>` and `<script defer src=\"app.js\"></script>`.\n- `timer.js` should attach its public API to `window.PomodoroTimer` when running in a browser and export it via `module.exports` when `typeof module !== 'undefined' && module.exports` so unit tests can import it directly.\n\n### Core Modes, Defaults & Cycle Behaviour\n- Supported modes:\n  - `focus`: label `\"专注\"`, default `25` minutes, allowed integer range `1`–`120`.\n  - `shortBreak`: label `\"短休息\"`, default `5` minutes, allowed integer range `1`–`60`.\n  - `longBreak`: label `\"长休息\"`, default `15` minutes, allowed integer range `1`–`60`.\n- Cycle length: `4` completed focus sessions per long break (`LONG_BREAK_INTERVAL = 4`).\n- Timer statuses: `idle` (stopped at the full duration of the current mode), `running` (actively counting down), `paused` (stopped mid-session with preserved remaining time).\n- Observable time and state rules:\n  - **Real-clock countdown**: While `running`, the remaining time reflects actual elapsed wall-clock time since starting/resuming, even when the browser tab is throttled in the background, and clamps at `0` ms (never negative). Format displayed time as `MM:SS` with two-digit zero-padded minutes and seconds (e.g., `25:00`, `05:00`, `00:59`, `120:00`), using ceiling seconds for positive remaining milliseconds so `25:00` transitions smoothly to `24:59` and `00:00` is displayed only when remaining time reaches `0`.\n  - **Start / Pause / Resume**: Clicking \"开始\" transitions from `idle` or `paused` to `running`; while `running`, the primary button reads \"暂停\" and clicking it freezes the remaining time in `paused` state; clicking \"开始\" again resumes from that exact remaining time.\n  - **Reset**: Clicking \"重置\" in any state stops the countdown and puts the current mode in `idle` with its full configured duration.\n  - **Manual mode switch**: Clicking any mode tab (\"专注\", \"短休息\", \"长休息\") stops any running/paused countdown and enters `idle` in the chosen mode with its full configured duration.\n  - **Natural phase completion (`remainingMs === 0`)**:\n    - When `focus` finishes naturally: today's completed focus count for the current local calendar date (`YYYY-MM-DD`) increments by 1; the 4-slot cycle counter increments by 1; if the cycle counter reaches 4, the next mode is `longBreak`, otherwise `shortBreak`; status becomes `idle` with the next mode's full configured duration; a non-blocking in-page Chinese completion message appears; if sound is enabled, a synthesized Web Audio chime plays.\n    - When `shortBreak` or `longBreak` finishes naturally: today's completed focus count does not change; if `longBreak` finishes, the 4-slot cycle counter resets to `0` for the new round; the next mode is `focus`; status becomes `idle` with the focus mode's full configured duration; a non-blocking in-page Chinese completion message appears; if sound is enabled, the chime plays.\n    - Never use blocking dialogs (`window.alert` / `window.confirm`).\n  - **Skip**: Clicking \"跳过\" immediately stops the timer and transitions to the next mode in `idle` state without incrementing today's completed focus count or the focus cycle counter: skipping `focus` transitions to `shortBreak`; skipping `shortBreak` transitions to `focus`; skipping `longBreak` resets the 4-slot cycle counter to `0` and transitions to `focus`.\n  - **Local date rollover**: A focus session that completes on a given local calendar date (`YYYY-MM-DD`) counts toward that local date's total. Whenever the page is opened or a focus session finishes on a different local calendar date than the stored date, today's completed count reflects only sessions completed on the current local date (`0` before any focus session completes on the new date), and the 4-slot cycle counter resets accordingly for the new day.\n\n### Settings, Validation & Persistence\n- Settings UI (toggleable panel or modal opened via a \"设置\" button) provides:\n  - Focus duration input (minutes, integer `1`–`120`, default `25`).\n  - Short break duration input (minutes, integer `1`–`60`, default `5`).\n  - Long break duration input (minutes, integer `1`–`60`, default `15`).\n  - Sound alert toggle (default enabled; also accessible as a quick mute/unmute toggle on the main UI if desired, kept in sync).\n- Validation on save: reject blank values, non-numeric text, decimals, or out-of-range numbers; display a clear inline Chinese error message explaining the valid range and leave the active saved settings untouched.\n- Observable effect of saving valid durations:\n  - Saved settings persist immediately.\n  - If the timer is `idle`, the displayed countdown and progress ring immediately reflect the new duration for the current mode.\n  - If the timer is `running` or `paused`, the current session's remaining time is preserved and the new duration takes effect upon the next reset or phase switch.\n- Persistence via `localStorage` (under a dedicated key such as `pomodoro_timer_state_v1`):\n  - Persist `{ settings: { focusMinutes, shortBreakMinutes, longBreakMinutes, soundEnabled }, stats: { date, completedFocusCount, cycleCount } }` where `date` is local `YYYY-MM-DD`.\n  - Wrap storage operations in `try/catch` and sanitize loaded values so unavailable or corrupted `localStorage` falls back cleanly to defaults without throwing.\n\n### Audio & Browser Tab Title\n- Synthesize a short, pleasant notification chime using Web Audio API (`AudioContext` / `webkitAudioContext`), unlocking/resuming the audio context on user clicks so browser autoplay policies permit playback at phase end. Fail silently when Web Audio API is unavailable.\n- When sound is disabled, no audio is played on phase completion; only the in-page completion banner is shown.\n- Update `document.title`:\n  - While `running` or `paused`: `${MM}:${SS} - ${modeLabel} | 番茄钟` (e.g., `24:59 - 专注 | 番茄钟`).\n  - While `idle`: `番茄钟`.\n\n### UI & Visual Design\n- `<html lang=\"zh-CN\">`, clean Chinese typography using system font stack, `font-variant-numeric: tabular-nums` on the countdown digits.\n- Distinct visual color themes driven by a root `data-mode` attribute (`focus`: warm tomato red palette, `shortBreak`: calm teal/green palette, `longBreak`: serene blue palette).\n- Main card layout includes:\n  - Mode switcher tabs (\"专注\", \"短休息\", \"长休息\") with clear active state (`aria-selected`).\n  - Circular SVG progress ring around the large `MM:SS` countdown display, updating smoothly as remaining time decreases.\n  - Controls: primary \"开始\" / \"暂停\" button, \"重置\" button, and \"跳过\" button.\n  - Non-blocking in-page notification banner for phase completion (automatically cleared when the user starts a session, resets, or switches modes, and dismissible).\n  - Today's completed count (\"今日已完成：N 个番茄\") and 4-dot cycle progress indicator.\n  - Responsive styling supporting both desktop and narrow mobile viewports (down to 320px wide without horizontal scroll).\n\n### Verification & Unit Tests\n- Include unit tests in `tests/timer.test.js` exercising `timer.js` pure logic: initial state, wall-clock countdown and clamping at `0`, pause/resume, reset, mode switch, natural completion for focus/shortBreak/longBreak including the 4th-focus long break rule, skip behaviour without incrementing count, local date rollover, and duration validation rules.",
+            "title": "网页版番茄钟应用"
+          }
+        ]
+      },
+      "question": null
+    }
+  }
+}

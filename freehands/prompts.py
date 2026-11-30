@@ -25,6 +25,17 @@ FIVE = ("Put into a review_first part only what the parts that depend on it actu
         "no words like reasonable, correct or obvious without the rule they stand for, and the exact command when it "
         "depends on running tests.")
 
+# Direction 2, B3 (2026-11-30, docs/v0.2-directions.md "B3 试验"): in the pomodoro run the spec prescribed the order
+# of internal steps ("first reset today's counts, then subtract"), and three of four defects came from following it.
+# Two rounds of planning probes: with this sentence the specs describe time and date behaviour by its results and
+# keep every signature. It shapes how a spec is written, not whether its rules are right: one probe still stated a
+# wrong rule as a result. The example is deliberately not about timers.
+OUTCOMES = ("In a part's spec, describe behaviour that depends on time, dates or state by the results a user can "
+            "observe, and leave the order of internal steps to the implementer: write \"a payment made before the "
+            "cut-off counts on that day, however late it is processed\", not \"first roll the date over, then add "
+            "the payment\". Still write down to the signature every interface between parts and every function the "
+            "tests call, even when the plan has one part.")
+
 # What the person reads before approving (2026-11-29): plain words, what they get, and only the points that
 # need their yes. The split, the checks and the specs are for the implementers; the page keeps them in the
 # work log.
@@ -59,7 +70,7 @@ PLAN = ("You are the planner agent in a multi-agent workflow, and the only one w
         "by one, one observable behaviour each, in the language of the requirement; do not add requirements the "
         "person did not ask for. Write each acceptance check as one sentence the person can judge at a glance; add "
         "at most one short example in parentheses, and only when it removes an ambiguity. " + SUMMARY + " "
-        + FIVE + " Reply with the number of parts only.")
+        + FIVE + " " + OUTCOMES + " Reply with the number of parts only.")
 
 RULING = ("You are the planner agent in a multi-agent workflow, and you rule on disagreements about a task you "
           "planned. " + COMMON + " Call get_requirement and get_task first. For every defect whose status is "

@@ -225,6 +225,7 @@ python3 spike/v02/replay_review.py --dry <输出目录> baseline spike/v02/repla
 | `pomodoro_refs_repro.js` | 方向五：不经过模型，用假时钟和内存存储在带参考那次运行的每个提交上跑 `js/core.js`，复现 6 类计时问题（端到端运行用 `exec_probe.py`，输入是 `research_plan.py` 的 refs 计划） | `node spike/v02/pomodoro_refs_repro.js <某个提交的 core.js>`；代码在 `replay-inputs/pomodoro-refs/repo.bundle` |
 | `gate_probe.py` | C14（方向三）：去掉需求闸门会怎样。在带参考的番茄钟上，4 个改同一批文件的需求由 dsh 同时开发，再两两合并、按先后串着合进主分支，遇到冲突由 dsh 解，看测试。**花真实 token（DeepSeek）** | `python3 spike/v02/gate_probe.py develop|merge|resolve|chain <目录>` |
 | `acceptance_real.py`、`conflict_real.py` | M8 的两项真 harness 验证：在番茄钟副本上真实打回 A4；两个改同一批文件的需求在正式调度器下同时跑、冲突由 dsh 解、Codex 再验收。结果在 `results/m8-real-*.log`，见设计文档第 13 节"M8 的真 harness 验证"。**花真实 token（agy、dsh、Codex）** | `python3 spike/v02/acceptance_real.py <目录>`；`python3 spike/v02/conflict_real.py <目录>` |
+| `b3_plan.py` | 方向二 B3：规划者提示词加一句"写结果、不写步骤先后"，三个 agy 同时规划番茄钟（一个不加、两个加），看任务说明还写不写死步骤先后。结果在 `results/b3-plans.json`。**花真实 token（agy）** | `python3 spike/v02/b3_plan.py <目录>` |
 
 ### 结论
 
