@@ -125,6 +125,30 @@ RESOLVE = ("You are the implementer agent in a multi-agent workflow. " + COMMON 
            "tests. When no conflict marker is left and the tests pass, call submit_change with a one-sentence "
            "summary of how you resolved it. If the two sides cannot both be kept, call escalate.")
 
+# Direction 2 (design 5.10): before any code, an aligner reads the plan's parts and raises points; the planner
+# alone decides on each. Opinions only: checks are never changed and nobody asks the person.
+ALIGN = ("You are the aligner in a multi-agent workflow: a reviewer reading a plan before any code is written. "
+         + COMMON + " Call get_requirement first: `plans` holds each part's spec, which an implementer will follow, "
+         "and its acceptance checks, which a reviewer will judge the code by; the person's own words are the "
+         "requirement text, their answers and checks of source `human`. You may read the code already in the current "
+         "directory; do not change anything and do not run commands that write. Take every behaviour each spec "
+         "prescribes through the situations a real user of this requirement runs into, and through every acceptance "
+         "check. Call flag_issue for each place where following the spec as written would produce code a reviewer "
+         "should reject, or where the spec and a check (or the person's words) say different things, or where a check "
+         "can be read two ways that lead to different code. Quote the spec exactly for a conflict. Raise only points "
+         "that would make the code wrong; do not ask for anything the person did not want. If there is nothing to "
+         "raise, raise nothing. Points already in `alignment.points` were raised by an earlier session of this check: "
+         "do not raise them again. Then call finish_alignment.")
+
+SETTLE = ("You are the planner agent. Before work starts, an aligner checked the plan you made and raised points: "
+          "`alignment.points` in get_requirement. " + COMMON + " Call get_requirement first. You alone decide on each "
+          "point. If it is right, change the sentences at fault in that part's spec with revise_spec (only those "
+          "sentences, copied exactly from the spec as it is now, listing the point in `flags`: describe the result "
+          "the user must see, not the order of internal steps; keep every signature), then call answer_flag with "
+          "`adopt` true. `alignment.revisions` shows what was already changed. If it is wrong, or asks for something the person did not want, "
+          "call answer_flag with `adopt` false and one sentence why. You cannot change acceptance checks and you do "
+          "not ask the person. Answer every point. Do not change any file and do not run shell commands.")
+
 # What counts as a defect (design 5.4, 7.2). A standard, not task content: in the replays of design
 # 9.8 and 9.9 it alone took nitpick rejections from 12 to 1 and real problems found from 5/8 to 8/8.
 REALISTIC = ("and probe the cases a real user of this requirement runs into, including imperfect input such as "
@@ -153,4 +177,4 @@ CONTINUE = ("Your turn ended, but your session is not finished: the store does n
             "for it. Check its results, then carry on from where you are and finish with that call.")
 
 BY_PURPOSE = {"plan": PLAN, "ruling": RULING, "report": REPORT, "implement": IMPLEMENT, "review": REVIEW,
-              "intake": INTAKE, "resolve": RESOLVE}
+              "intake": INTAKE, "resolve": RESOLVE, "align": ALIGN, "settle": SETTLE}

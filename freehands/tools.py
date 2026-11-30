@@ -151,6 +151,36 @@ TOOLS = {
         "wrong. You do not decide it: the person is asked whether to rework it here or make it a new requirement.",
         {"reason": {**STR, "description": "One sentence, for the person: why this looks like something new."}},
         ("reason",)),
+    "flag_issue": tool(
+        "flag_issue",
+        "Record one point about one part of the plan, before any code is written: a `conflict` (the spec prescribes "
+        "something that breaks an acceptance check, the person's words, or a real user's situation) or an "
+        "`ambiguity` (a check or the spec can be read two ways that lead to different code). It is an opinion: the "
+        "planner decides what to do with it.",
+        {"part": {**STR, "description": "The part's task id, as in `plans` of get_requirement."},
+         "kind": {"type": "string", "enum": ["conflict", "ambiguity"]},
+         "text": {**STR, "description": "What is wrong and what a user would see, in one or two sentences."},
+         "quote": {**STR, "description": "Words of that part's spec this point is about, copied exactly (required for a "
+                                         "conflict). At least 4 characters."},
+         "check_id": {**STR, "description": "The acceptance check it conflicts with, if one."}},
+        ("part", "kind", "text")),
+    "finish_alignment": tool(
+        "finish_alignment", "End the check of the plan, once every point is recorded (or there is none).",
+        annotations=WRITE),
+    "revise_spec": tool(
+        "revise_spec",
+        "Change the sentences at fault in one part's spec: `old` is replaced by `new`. `old` must appear exactly once "
+        "in the spec, and at most 600 characters and a third of the spec are replaced at once. Every revision is "
+        "kept. You cannot change acceptance checks.",
+        {"part": STR, "old": {**STR, "description": "The exact text to replace, copied from the spec."},
+         "new": {**STR, "description": "What replaces it."},
+         "flags": {"type": "array", "items": STR, "description": "The points (ids like F-1) this revision answers."}},
+        ("part", "old", "new")),
+    "answer_flag": tool(
+        "answer_flag",
+        "Answer one point the aligner raised: `adopt` true once you revised the spec for it, false to keep the spec "
+        "as it is. Say in one sentence what you changed or why you keep it.",
+        {"flag_id": STR, "adopt": {"type": "boolean"}, "note": STR}, ("flag_id", "adopt", "note")),
     "void_check": tool(
         "void_check",
         "While taking in a send-back: drop an acceptance check the person's words now contradict (they say the long "
@@ -174,6 +204,8 @@ BY_PURPOSE = {
     ("planner", "intake"): ["get_requirement", "get_task", "file_feedback", "void_check", "propose_new_requirement",
                             "escalate"],
     ("implementer", "resolve"): ["get_task", "submit_change", "escalate"],
+    ("reviewer", "align"): ["get_requirement", "flag_issue", "finish_alignment"],
+    ("planner", "settle"): ["get_requirement", "revise_spec", "answer_flag"],
     ("implementer", "implement"): ["get_task", "submit_change", "mark_fixed", "dispute_defect", "escalate"],
     ("reviewer", "review"): ["get_task", "report_defect", "verify_fix", "finish_review", "escalate"],
 }

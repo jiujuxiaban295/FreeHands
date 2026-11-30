@@ -603,6 +603,54 @@ class Scheduler:
             self.say(f"  {self.main} merged into {self.branch(rid)}: {tip[:10]} (recorded as {made['change_id']})")
         return "clean"
 
+    def align_off(self) -> bool:
+        return (self.store.config("align", "on") or "on").strip().lower() in ("off", "false", "no", "0")
+
+    def align_due(self, rid: str, dev: list[dict]) -> bool:
+        """Is the plan to be checked before work starts (design 5.10)? Only before any part started, unless
+        `config align off`; once checked (done or failed), never again. A check under way when it is turned off is
+        still taken to its end, by step_align, which ends it at once."""
+        if not dev:
+            return False
+        row = self.store.alignment(rid)
+        if row is not None:
+            return row["status"] in ("aligning", "settling")
+        return not self.align_off() and all(t["status"] == "todo" for t in dev)
+
+    def step_align(self, rid: str) -> str:
+        """The aligner, then (if it raised points) the planner. A session of either that did not end as it should,
+        twice, or once without being interrupted, fails the check: work then starts on the specs as they are."""
+        if self.running(rid, "planner"):  # the aligner's and the planner's sessions share the requirement's slot
+            return "running"
+        row = self.store.alignment(rid)
+        if row is None:
+            self.store.act(*SYS, "begin_alignment", requirement_id=rid)
+            self.say(f"  {rid}: checking the plan before work starts")
+            return "continue"
+        if self.align_off():  # turned off while under way: end it, and work starts
+            self.store.act(*SYS, "end_alignment", requirement_id=rid, note="the check was turned off (config align off)")
+            self.say(f"  {rid}: the plan check was turned off; work starts on the specs as they are")
+            return "continue"
+        purpose = "align" if row["status"] == "aligning" else "settle"
+        # A session cut short by its account's usage limit is not a failure: the pause is waited out (design 8.6).
+        done = [x for x in self.store.sessions(rid) if x["purpose"] == purpose and x["ended"] is not None
+                and x["started"] >= row["started"] and not x["limited"]]
+        if len(done) >= 2 or any("interrupted" not in (x["error"] or "") for x in done):
+            self.store.act(*SYS, "end_alignment", requirement_id=rid,
+                           note=f"the {purpose} session ended without finishing: " + ((done[-1]["error"] or "")[:300]))
+            self.say(f"  {rid}: the plan check did not finish ({purpose}); work starts on the specs as they are")
+            return "continue"
+        self._scope = None
+        if purpose == "align":
+            self.room("reviewer")
+            self.review_at_main(rid)
+            self.start(rid, None, "reviewer", "align", self.paths.review_for(rid))
+        else:
+            self.room("planner")
+            self.review_at_main(rid)
+            self.start(rid, None, "planner", "settle", self.paths.review_for(rid))
+        return "started"
+
     def gate_on(self) -> bool:
         """Do requirements on the same files wait for each other (design 7.6, R12)? Off by default since
         direction 3 (C14): conflicts are resolved when main is merged in (7.3). v0.1's single task, which has no
@@ -647,6 +695,8 @@ class Scheduler:
                 self.show_once(("held", rid, other), lambda: self.say(
                     f"  {rid} waits for {other} to reach {self.main} before it starts: they own the same files"))
                 held = True
+        if not held and self.align_due(rid, dev):  # design 5.10: checked right before its first part may start
+            return self.step_align(rid)
         for t in dev:
             tid, status = t["id"], t["status"]
             if self.task_busy(rid, tid):
@@ -1037,6 +1087,9 @@ class Scheduler:
                 return req["status"] != "draft"
             if purpose == "report":
                 return req["status"] in ("delivered", AWAITING)
+            if purpose in ("align", "settle"):  # its step of the plan check is over (design 5.10)
+                row = store.alignment(rid)
+                return row is None or row["status"] != ("aligning" if purpose == "align" else "settling")
             if purpose == "intake":  # the send-back is taken in, or the person is asked about it
                 fb = store.open_feedback(rid)
                 return fb is None or fb["status"] != "open" or store.task(tid)["status"] != "merged"
