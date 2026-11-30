@@ -16,7 +16,10 @@ import shlex
 from . import acp, codex, dsh, fake
 from .base import Launch, Run
 
-DEFAULTS = {"planner": "agy", "implementer": "dsh", "reviewer": "codex"}
+DEFAULTS = {"planner": "agy", "implementer": "dsh", "reviewer": "codex", "researcher": "dsh"}
+# Harnesses that can run a researcher with nothing but web search and fetch (design 5.11). Any other would give it
+# a shell and the files, so its research is not started.
+RESEARCH_HARNESSES = ("dsh", "fake")
 # The model and reasoning effort a new home pins for a role on a given harness (`model.<role>` and
 # `effort.<role>` in the store's config, in the harness's own naming), so a change to the harness's
 # global configuration never changes FreeHands' runs. agy names the thinking level in the model id, so
@@ -41,4 +44,4 @@ def run(spec: str, launch: Launch) -> Run:
     raise ValueError(f"unknown harness `{spec}`")
 
 
-__all__ = ["DEFAULTS", "EFFORTS", "Launch", "MODELS", "Run", "run"]
+__all__ = ["DEFAULTS", "EFFORTS", "Launch", "MODELS", "RESEARCH_HARNESSES", "Run", "run"]

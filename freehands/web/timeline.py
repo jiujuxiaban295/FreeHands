@@ -18,9 +18,11 @@ from ..store import AWAITING, TERMINAL_REQUIREMENT, Store
 
 QUIET = {"get_task", "get_requirement", "set_session_process", "revoke_sessions", "begin_session", "escalate"}
 ROLE_OF = {"human": "human", "planner": "planner", "implementer": "implementer", "reviewer": "reviewer",
-           "system": "system"}
+           "researcher": "researcher", "system": "system"}
 PURPOSE = {"plan": "拆计划", "ruling": "裁定", "report": "写交付报告", "implement": "实现", "review": "验收",
-           "intake": "看打回的意见", "resolve": "解决合并冲突", "align": "开工前核对计划", "settle": "处理核对意见"}
+           "intake": "看打回的意见", "resolve": "解决合并冲突", "align": "开工前核对计划", "settle": "处理核对意见",
+           "research": "找可以借鉴的现成项目"}
+BORROW_WORDS = {"code": "拷代码", "library": "用作依赖", "structure": "参考结构", "edge_cases": "参考边界情况"}
 
 
 def _checks(store: Store, task_id: str) -> dict[str, dict]:
@@ -155,6 +157,20 @@ def timeline(store: Store, rid: str) -> list[dict]:
                           "text": args.get("note", "")})
         elif a == "end_alignment":
             items.append({**base, "kind": "system", "text": "核对计划没有正常结束，按原来的任务说明开工"})
+        elif a == "request_research":  # design 5.11
+            items.append({**base, "kind": "say", "verb": "问完问题，请调研者先找有没有现成的可以借鉴",
+                          "text": args.get("focus", "")})
+        elif a == "add_reference":
+            stars = f"，{args['stars']} 星" if isinstance(args.get("stars"), int) else ""
+            items.append({**base, "kind": "say",
+                          "verb": f"找到参考：{args.get('name', '')}（{BORROW_WORDS.get(args.get('borrow'), '')}）",
+                          "text": f"{args.get('what', '')}\n{args.get('detail', '')}\n{args.get('url', '')}"
+                                  f"（{args.get('license', '')}，最近更新 {args.get('last_activity', '')}{stars}）"})
+        elif a == "finish_research":
+            items.append({**base, "kind": "say", "verb": f"调研结束，找到 {result.get('references', 0)} 条参考",
+                          "text": args.get("note", "")})
+        elif a == "end_research":
+            items.append({**base, "kind": "system", "text": "调研没有正常结束，规划者用已经找到的参考（或者从零）写计划"})
         elif a == "record_main_merged" and result.get("change_id"):
             items.append({**base, "kind": "system", "text": "主分支已合进需求分支"})
 
@@ -251,7 +267,8 @@ def summary(store: Store) -> list[dict]:
 # rounds, rulings, merges) is the work log's (`timeline`), not here; a live line names only the stage.
 
 DOING = {"plan": "拆计划", "ruling": "检查代码", "report": "写交付说明", "implement": "写代码", "review": "检查代码",
-         "intake": "看你说的问题", "resolve": "合并别的改动", "align": "核对计划", "settle": "核对计划"}
+         "intake": "看你说的问题", "resolve": "合并别的改动", "align": "核对计划", "settle": "核对计划",
+         "research": "找有没有现成的可以借鉴"}
 
 
 def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict]:

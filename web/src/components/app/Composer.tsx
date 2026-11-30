@@ -9,7 +9,7 @@ import type { ComposerState } from "@/lib/types"
 // nothing they write is ever rephrased by a model.
 
 export interface ComposerActions {
-  submit: (text: string) => Promise<void>
+  submit: (text: string, research: boolean) => Promise<void>
   approve: (add: string) => Promise<void>
   replan: (note: string) => Promise<void>
   answer: (decision: string, choice: number, note: string, check: string) => Promise<void>
@@ -34,6 +34,8 @@ export function Composer({ state, draft, onDraft, actions }: Props) {
   const [choice, setChoice] = React.useState(0)
   const [check, setCheck] = React.useState("")
   const [adding, setAdding] = React.useState(false)
+  // design 5.11: the person decides, for each requirement, whether to look for existing work first
+  const [research, setResearch] = React.useState(false)
 
   // a different question starts from its first option, with no extra requirement
   React.useEffect(() => {
@@ -108,13 +110,27 @@ export function Composer({ state, draft, onDraft, actions }: Props) {
         )}
         {area("新需求", "比如：给 pager.py 加一个按游标分页的函数，参数不合法时报错。", 3)}
         <div className="flex items-center gap-2">
+          <label className="flex cursor-pointer select-none items-center gap-1.5 px-1 text-[13px] text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={research}
+              onChange={(e) => setResearch(e.target.checked)}
+              className="size-3.5 accent-[var(--ink-plan)]"
+            />
+            先上网找找有没有现成的可以借鉴
+          </label>
           <span className="flex-1" />
           <Button type="submit" disabled={busy}>
             提交需求
           </Button>
         </div>
+        {research && caption("拆计划之前会先上网搜一遍，搜索词根据你这段话来写，会发给 DeepSeek 的搜索服务。")}
       </>,
-      () => act(() => actions.submit(draft))
+      () =>
+        act(async () => {
+          await actions.submit(draft, research)
+          setResearch(false)
+        })
     )
   }
 

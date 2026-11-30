@@ -28,12 +28,18 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 from . import adapters, gitops, prompts
 from .adapters.base import DEFAULT_CHURN_S, DEFAULT_STALL_S, DEFAULT_TIMEOUT_S, Launch, Run, kill_group
+from .adapters.dsh import FORBIDDEN
 from .store import AWAITING, TERMINAL_REQUIREMENT, RuleError, Store, owns
+
+# A research session's hard limit: the person is waiting for the plan. Three minutes at first (E6); five since
+# M10's real runs (2026-11-30), where two of four researchers were cut off at three, reading, with nothing recorded.
+RESEARCH_TIMEOUT_S = 300
 
 SYS = ("scheduler", "system")
 WAITING = 3
@@ -488,6 +494,9 @@ class Scheduler:
             return "wait"
         review = self.paths.review_for(rid)
         if req["status"] == "draft":
+            research = self.store.research(rid)
+            if research and research["status"] == "researching":  # design 5.11: after the questions, before the plan
+                return self.step_research(rid, research)
             self.room("planner")
             self.review_at_main(rid)
             self.start(rid, None, "planner", "plan", review)
@@ -649,6 +658,33 @@ class Scheduler:
             self.room("planner")
             self.review_at_main(rid)
             self.start(rid, None, "planner", "settle", self.paths.review_for(rid))
+        return "started"
+
+    def step_research(self, rid: str, row: dict) -> str:
+        """The researcher, once the planner asked for it (design 5.11). It cannot hold the plan up: a session that
+        did not finish (failed, cut off at its time limit) twice, or once without being interrupted, ends the
+        research, and the planner plans with whatever was recorded. A usage-limit pause waits, as everywhere."""
+        spec = self.store.config("harness.researcher", adapters.DEFAULTS["researcher"])
+        if spec.split(":")[0] not in adapters.RESEARCH_HARNESSES:
+            self.store.act(*SYS, "end_research", requirement_id=rid,
+                           note=f"the researcher's harness {spec} cannot be held to web search alone")
+            self.say(f"  {rid}: no research: the harness {spec} cannot be held to web search alone; planning goes on")
+            return "continue"
+        done = [x for x in self.store.sessions(rid) if x["purpose"] == "research" and x["ended"] is not None
+                and x["started"] >= row["started"] and not x["limited"]]
+        forbidden = any(FORBIDDEN in (x["error"] or "") for x in done)
+        if forbidden or len(done) >= 2 or any("interrupted" not in (x["error"] or "") for x in done):
+            # One that reached past web search may have been steered by a page: nothing it recorded is kept.
+            self.store.act(*SYS, "end_research", requirement_id=rid, discard=forbidden,
+                           note="the research session ended without finishing: " + ((done[-1]["error"] or "")[:300]))
+            self.say(f"  {rid}: the research did not finish; planning goes on with "
+                     + ("nothing from it" if forbidden else "what it found"))
+            return "continue"
+        self.room("researcher")
+        # An empty directory outside every repository: a harness looks up from its working directory for project
+        # instructions and git context, and the home usually sits inside the person's repository. Removed after.
+        cwd = tempfile.mkdtemp(prefix=f"freehands-research-{rid}-")
+        self.start(rid, None, "researcher", "research", cwd)
         return "started"
 
     def gate_on(self) -> bool:
@@ -1083,8 +1119,12 @@ class Scheduler:
             req = store.requirement(rid)
             if req["status"] in TERMINAL_REQUIREMENT or (tid and store.task(tid)["status"] in ("aborted", "void")):
                 return True  # finished meanwhile (e.g. a person aborted it): nothing left for the session
-            if purpose == "plan":
-                return req["status"] != "draft"
+            if purpose == "plan":  # planned, or handed over to the researcher (design 5.11)
+                research = store.research(rid)
+                return req["status"] != "draft" or bool(research and research["status"] == "researching")
+            if purpose == "research":
+                research = store.research(rid)
+                return research is None or research["status"] != "researching"
             if purpose == "report":
                 return req["status"] in ("delivered", AWAITING)
             if purpose in ("align", "settle"):  # its step of the plan check is over (design 5.10)
@@ -1158,6 +1198,8 @@ class Scheduler:
             mcp_env["FREEHANDS_TEST_KILL"] = os.environ["FREEHANDS_TEST_KILL"]
             mcp_env["FREEHANDS_TEST_KILL_PGID"] = os.environ.get("FREEHANDS_TEST_KILL_PGID") or str(os.getpgrp())
         confine = reviewer_launch(self.paths, spec, role, writable, token)
+        if purpose == "research":  # dsh's sandbox too, beside the plugins its adapter switches off
+            confine = {"env": {**os.environ, "DSH_PERMISSION_MODE": "read-only"}}
         tmp = confine.get("tmp_dir")
         if tmp:
             os.makedirs(tmp, exist_ok=True)
@@ -1168,6 +1210,8 @@ class Scheduler:
                         churn=float(self.store.config("churn", str(DEFAULT_CHURN_S))),
                         max_nudges=int(self.store.config("nudges", "2")), model=model,
                         effort=self.store.config(f"effort.{role}"))
+        if purpose == "research":
+            settings["timeout"] = float(self.store.config("research.timeout", str(RESEARCH_TIMEOUT_S)))
 
         def body() -> None:
             """The session's thread. Everything that reads or writes the store here does it on this
@@ -1194,6 +1238,8 @@ class Scheduler:
                 if "interrupted" not in run.error:
                     run.note("interrupted")
             live.run = run
+            if purpose == "research":
+                gitops.remove_dir(cwd)  # the researcher's empty directory (step_research)
             if tmp:
                 gitops.remove_dir(tmp)  # the harness and everything it started are gone by now
             own.close()

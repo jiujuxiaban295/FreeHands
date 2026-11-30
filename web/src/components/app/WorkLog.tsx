@@ -17,6 +17,7 @@ const ROLE: Record<string, { name: string; glyph: string; ink: string }> = {
   planner: { name: "规划者", glyph: "规", ink: "text-[var(--ink-plan)]" },
   implementer: { name: "实现者", glyph: "实", ink: "text-[var(--ink-impl)]" },
   reviewer: { name: "验收者", glyph: "验", ink: "text-[var(--ink-rev)]" },
+  researcher: { name: "调研者", glyph: "调", ink: "text-[var(--ink-plan)]" },
   system: { name: "系统", glyph: "系", ink: "text-muted-foreground" },
 }
 

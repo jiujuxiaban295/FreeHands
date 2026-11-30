@@ -88,7 +88,7 @@ class Agent:
             raise RuntimeError(reply["error"])
         return reply["result"]
 
-    def call(self, name: str, **args):
+    def call(self, name: str, /, **args):
         """Returns the parsed result, or raises Refused with the server's text."""
         result = self.request("tools/call", {"name": name, "arguments": args})
         body = result["content"][0]["text"]
@@ -97,7 +97,7 @@ class Agent:
             raise Refused(body)
         return json.loads(body)
 
-    def try_call(self, name: str, **args):
+    def try_call(self, name: str, /, **args):
         """Like call, but returns the refusal text instead of raising."""
         try:
             return self.call(name, **args)
