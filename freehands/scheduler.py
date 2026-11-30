@@ -14,7 +14,7 @@ thread). Ctrl-C and SIGTERM reach the main thread only: it sets every session's 
 for each to stop its harness, ends them in the store as interrupted, then exits.
 
     exit code 0   every requirement is delivered or aborted
-    exit code 3   something waits for a person (a plan to approve, or a question to answer)
+    exit code 3   something waits for a person (a plan to approve, a question to answer, or a delivery to accept)
     exit code 1   the step fuse blew, or something failed that needs looking at
     exit code 4   another scheduler is already running on this home
     exit code 5   what is left only waits for an account's usage limit to come back (design 8.6);
@@ -33,7 +33,7 @@ import time
 
 from . import adapters, gitops, prompts
 from .adapters.base import DEFAULT_CHURN_S, DEFAULT_STALL_S, DEFAULT_TIMEOUT_S, Launch, Run, kill_group
-from .store import TERMINAL_REQUIREMENT, RuleError, Store, owns
+from .store import AWAITING, TERMINAL_REQUIREMENT, RuleError, Store, owns
 
 SYS = ("scheduler", "system")
 WAITING = 3
@@ -444,6 +444,10 @@ class Scheduler:
     def _step(self, rid: str, n: int) -> str:
         self._scope = None
         req = self.store.requirement(rid)
+        if req["status"] == AWAITING:
+            if self.running(rid):  # the report's session is still ending: its worktree must not go yet
+                return "running"
+            return self._step_awaiting(rid, req, n)
         if req["status"] == "approved" and self.planned(rid):
             return self._step_plan(rid, req, n)
         if self.running(rid):  # v0.1's single task, and planning: one session at a time
@@ -535,6 +539,76 @@ class Scheduler:
         return "continue"
 
 
+    # --- after delivery: the person accepts or sends it back (direction 3, design 5.9) -------------------
+
+    def _step_awaiting(self, rid: str, req: dict, n: int) -> str:
+        """Nothing runs until the person answers, which may take days: the worktrees go (the branches stay;
+        a send-back brings them back). It accepts by itself only if `acceptance.auto_accept_s` is set."""
+        since = self.awaiting_since(rid)
+        key = ("awaiting", rid, since)
+        if key not in self.shown:
+            self._line = f"step {n}: {rid} `{AWAITING}`"
+            self.say_line()
+            self.remove_trees(rid)
+        try:
+            auto = float(self.store.config("acceptance.auto_accept_s") or "nan")
+        except ValueError:
+            auto = float("nan")  # not a number: off, as when unset
+        if auto == auto and since is not None and time.time() - since >= auto:
+            self.store.act(*SYS, "accept_delivery", requirement_id=rid)
+            self.say(f"  {rid}: nobody answered for {auto:.0f}s; accepted on the person's behalf (configured)")
+            return "continue"
+        self.show_once(key, lambda: self.say(
+            f"  WAITING FOR A PERSON — {rid} is delivered; look at it, then\n"
+            f"    accept it with: freehands accept {rid}\n"
+            f"    or send it back with: freehands rework {rid} --note WHAT-IS-WRONG"))
+        return "wait"
+
+    def awaiting_since(self, rid: str) -> float | None:
+        """When the requirement last began to wait for acceptance: its last report, or a send-back the person
+        then made a new requirement of."""
+        ts = [r["ts"] for r in self.store.reports(rid)]
+        ts += [e["ts"] for e in self.store._all("SELECT ts, detail FROM events WHERE action = 'answer_decision' AND ok = 1")
+               if json.loads(e["detail"]).get("requirement") == rid
+               and (json.loads(e["detail"]).get("result") or {}).get("feedback") == "split"]
+        return max(ts) if ts else None
+
+    def remove_trees(self, rid: str) -> None:
+        """Best effort, as at delivery: every worktree of the requirement goes, its branches stay."""
+        tasks = self.store._active_tasks(rid)
+        trees = [self.paths.impl(t["id"]) for t in tasks]
+        trees += [self.paths.review_part(t["id"]) for t in tasks if t["review_first"]]
+        trees += [self.paths.impl(rid), self.paths.review_for(rid)]
+        for path in trees:
+            if os.path.exists(path):
+                try:
+                    gitops.remove_task_tree(self.paths.repo, path)
+                except (gitops.GitError, OSError) as failure:
+                    self.say(f"  could not remove the worktree {os.path.basename(path)}: {failure}")
+
+    def take_main(self, rid: str, integ: dict, feedback: bool = False) -> str:
+        """Merge main into the requirement branch in its own worktree (design 7.3): recorded as a change when it
+        merges cleanly, or, when it conflicts, the integration task goes to rework for an implementer to resolve
+        the files. Returns "clean" or "conflict"."""
+        self._scope = None
+        tree = self.req_tree(rid)
+        tip, conflicted = gitops.merge_main_into(tree, self.main, f"Merge {self.main} into {self.branch(rid)}")
+        if conflicted:
+            self.store.act(*SYS, "record_conflict", task_id=integ["id"], files=conflicted, feedback=feedback)
+            self.say(f"  merging {self.main} into {self.branch(rid)} conflicts in {', '.join(conflicted)}; "
+                     "an implementer resolves it, then it is reviewed again")
+            return "conflict"
+        made = self.store.act(*SYS, "record_main_merged", task_id=integ["id"], sha=tip, feedback=feedback)
+        if made["change_id"]:
+            self.say(f"  {self.main} merged into {self.branch(rid)}: {tip[:10]} (recorded as {made['change_id']})")
+        return "clean"
+
+    def gate_on(self) -> bool:
+        """Do requirements on the same files wait for each other (design 7.6, R12)? Off by default since
+        direction 3 (C14): conflicts are resolved when main is merged in (7.3). v0.1's single task, which has no
+        such resolution, always waits."""
+        return self.store.config("gate", "off") == "on"
+
     # --- a plan of parts (v0.2, design 5.8, 7.1) ------------------------------------------------------
 
     def _step_plan(self, rid: str, req: dict, n: int) -> str:
@@ -553,9 +627,22 @@ class Scheduler:
             self.show_once(("decision", asked["id"]), lambda: self.show_decision(
                 dict(asked, options=json.loads(asked["options"]))))
             return "wait"
+        fb = self.store.open_feedback(rid)
+        if fb and integ and integ["status"] == "merged" and not self.task_busy(rid, integ["id"]):
+            # The person sent the delivery back (design 5.9): main comes in first, then the planner takes it in.
+            if not fb["refreshed"]:
+                self.take_main(rid, integ, feedback=True)
+                return "continue"
+            if self.running(rid, "planner"):
+                return "running"
+            self._scope = None
+            self.room("planner")
+            self.review_at_change(rid, integ["id"])
+            self.start(rid, integ["id"], "planner", "intake", self.paths.review_for(rid))
+            return "started"
         held = False
-        if not self.in_flight(rid):  # its branch is not cut yet: wait first for any requirement on the same files
-            other = self.req_held_by(rid)
+        if not self.in_flight(rid):  # its branch is not cut yet: wait for a requirement on the same files if it must
+            other = self.req_held_by(rid, legacy_only=not self.gate_on())
             if other:
                 self.show_once(("held", rid, other), lambda: self.say(
                     f"  {rid} waits for {other} to reach {self.main} before it starts: they own the same files"))
@@ -599,10 +686,18 @@ class Scheduler:
             tid, status = integ["id"], integ["status"]
             if status in ("in_progress", "rework") and integ["pending_submission"]:
                 self._scope = None
+                if integ["conflict"]:
+                    return self.commit_resolution(rid, integ)
                 self.commit(integ, recovered=tid not in self.finished, tree=self.req_tree(rid))
                 return "continue"
             if status == "accepted":
+                # Main comes into the requirement branch first, in FreeHands' own worktree (design 7.3): a conflict
+                # is resolved and reviewed there, and the person's checkout only ever sees a fast-forward.
+                if self.take_main(rid, integ) == "conflict":
+                    return "continue"
                 self._scope = None
+                if not gitops.ok(self.paths.repo, "merge-base", "--is-ancestor", self.main, self.branch(rid)):
+                    return "continue"  # main moved meanwhile: take it in again, never merge in the person's checkout
                 sha = gitops.ensure_merged(self.paths.repo, self.branch(rid), self.main)
                 self.store.act(*SYS, "merge", task_id=tid)
                 self.say(f"  merged {self.branch(rid)} into {self.main} at {sha[:10]}")
@@ -642,7 +737,8 @@ class Scheduler:
                     self.room("implementer")
                     self._scope = tid if t["kind"] == "dev" else None
                     tree = self.part_tree(rid, tid) if t["kind"] == "dev" else self.req_tree(rid)
-                    self.start(rid, tid, "implementer", "implement", tree, writable=True)
+                    purpose = "resolve" if t["conflict"] else "implement"
+                    self.start(rid, tid, "implementer", purpose, tree, writable=True)
                 else:  # in_review: a review_first part in its own worktree, the integration in the requirement's
                     self.room("reviewer")
                     self._scope = tid if t["kind"] == "dev" else None
@@ -770,7 +866,7 @@ class Scheduler:
         req = self.store.requirement(rid)
         if req["status"] in TERMINAL_REQUIREMENT:
             return "done"
-        if req["status"] == "awaiting_approval":
+        if req["status"] in ("awaiting_approval", AWAITING):
             return "wait"
         if self.planned(rid):  # a question on one part leaves the others work to do
             return "wait" if self.store._open_on(rid, None) else None
@@ -791,7 +887,7 @@ class Scheduler:
             return not any(t["kind"] == "integration" and t["status"] == "merged" for t in tasks)
         return any(t["status"] not in ("merged", "aborted") for t in tasks)
 
-    def req_held_by(self, rid: str) -> str | None:
+    def req_held_by(self, rid: str, legacy_only: bool = False) -> str | None:
         """Another requirement this one must wait for before it cuts its branch from main (design R12, 7.6):
         one in flight that owns a file this one owns, or an older one waiting to start on such a file. Two
         requirements on one file worked on at once both start from the same main, and the second to reach
@@ -804,6 +900,8 @@ class Scheduler:
         for other in self.store.requirements():
             oid = other["id"]
             if oid == rid or other["status"] != "approved" or self.store.open_decision(oid):
+                continue
+            if legacy_only and self.planned(oid):  # gate off (C14): only v0.1's task, which merges into main as is
                 continue
             theirs = self.files_of(oid)
             if not overlap(mine, theirs):
@@ -884,6 +982,43 @@ class Scheduler:
         self.say(f"  committed {sha[:10]} {where}{note}"
                  + (f"; not committed, outside the task: {ignored}" if ignored else ""))
 
+    def commit_resolution(self, rid: str, integ: dict) -> str:
+        """Commit an implementer's resolution of a merge conflict (design 7.3): a merge commit with both parents.
+        The conflicted files and the requirement's own may carry its edits; everything else stays as git merged it.
+        Markers left in a file mean it is not resolved: a person is asked."""
+        tree = self.req_tree(rid)
+        conflicted = json.loads(integ["conflict"])
+        if not gitops.resolution_pending(tree, integ["pending_submission"]):
+            # The merge was undone or committed behind FreeHands' back (an agent ran git): back to the last recorded
+            # change, merge main again, and ask before another try, so this cannot go round unseen.
+            latest = self.store.latest_change(integ["id"])
+            gitops.git(tree, "reset", "-q", "--hard", latest["sha"])
+            gitops.git(tree, "clean", "-q", "-fd")
+            _, again = gitops.merge_main_into(tree, self.main, f"Merge {self.main} into {self.branch(rid)}")
+            if again:
+                self.store.act(*SYS, "record_conflict", task_id=integ["id"], files=again)
+            self.store.act(*SYS, "escalate", requirement_id=rid, task_id=integ["id"], redo=True,
+                           question="处理合并冲突的一方自己动了 git，它的改动已经撤回，重新合并了一次。要再让它处理吗？",
+                           options=["再让它处理一次"], detail="the merge in progress was undone or committed by the session")
+            return "continue"
+        left = gitops.conflict_markers(tree, conflicted)
+        if left:
+            self.store.act(*SYS, "escalate", requirement_id=rid, task_id=integ["id"], redo=True,
+                           question="把别的需求的改动合进来时有冲突，自动处理没有处理干净。要怎么办？",
+                           options=["再让它处理一次"],
+                           detail="these files still hold conflict markers: " + ", ".join(left))
+            return "continue"
+        files = self.store._task_files(integ)
+        sha, ignored = gitops.commit_merge(
+            tree, lambda p: p in conflicted or owns(files, p),
+            f"{integ['id']}: merge {self.main} into {self.branch(rid)}, conflicts resolved: {integ['pending_summary']}",
+            integ["pending_submission"])
+        self.store.act(*SYS, "record_change", task_id=integ["id"], sha=sha, author=self.store.config(
+            "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored)
+        self.say(f"  committed the resolved merge {sha[:10]} and sent it to review"
+                 + (f"; not committed, outside the requirement: {ignored}" if ignored else ""))
+        return "continue"
+
     def goal(self, rid: str, tid: str | None, purpose: str):
         """What a session is for, as a check on the store. A reply is not the end of a session; this is.
         Asking a person counts everywhere: after that the session has nothing left to do. Only a question
@@ -901,8 +1036,13 @@ class Scheduler:
             if purpose == "plan":
                 return req["status"] != "draft"
             if purpose == "report":
-                return req["status"] == "delivered"
+                return req["status"] in ("delivered", AWAITING)
+            if purpose == "intake":  # the send-back is taken in, or the person is asked about it
+                fb = store.open_feedback(rid)
+                return fb is None or fb["status"] != "open" or store.task(tid)["status"] != "merged"
             task = store.task(tid)
+            if purpose == "resolve":
+                return bool(task["pending_submission"]) or task["status"] != "rework" or not task["conflict"]
             if purpose == "implement":
                 if task["pending_submission"] or task["status"] not in ("in_progress", "rework"):
                     return True
@@ -1031,7 +1171,7 @@ class Scheduler:
                  + ("" if ended["progressed"] or run.limited else f" — no progress ({ended['stalls']} in a row)")
                  + (self._limit_line(ended["paused"]) if run.limited else "")
                  + (f"\n      error: {run.error}" if run.error else ""))
-        if live.purpose == "report" and self.store.requirement(live.rid)["status"] == "delivered":
+        if live.purpose == "report" and self.store.requirement(live.rid)["status"] in ("delivered", AWAITING):
             self.say("\n=== delivery report ===\n" + self.store.requirement(live.rid)["report"])
 
     @staticmethod

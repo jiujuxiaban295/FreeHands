@@ -124,8 +124,38 @@ TOOLS = {
         "While the task waits for a ruling on its rounds: let it go on for two more rework rounds. If it exceeds "
         "the new limit, a person decides.", {"reason": STR}, ("reason",)),
     "write_report": tool(
-        "write_report", "Write the delivery report for the person. The requirement is then delivered.",
+        "write_report", "Write the delivery report for the person. The requirement is then delivered; a planned "
+        "one waits for the person to accept it or send it back.",
         {"text": STR}, ("text",)),
+    "file_feedback": tool(
+        "file_feedback",
+        "Take in the person's send-back (`person_feedback` in get_requirement): file what they say is wrong as "
+        "defects on the task that reviews the whole, which goes back to rework. Each defect cites a check: an "
+        "active acceptance check, or `person` for the person's own words, which the system stores verbatim as a "
+        "check of their own. Each quotes their words exactly. You cannot write checks.",
+        {"defects": {"type": "array", "minItems": 1, "items": {
+            "type": "object", "additionalProperties": False, "required": ["check_id", "file", "summary", "quote"],
+            "properties": {
+                "check_id": {**STR, "description": "An acceptance check's id, or `person` for the person's words."},
+                "file": {**STR, "description": "The file the problem is in."},
+                "summary": {**STR, "description": "What is wrong and how to see it, in one or two sentences."},
+                "quote": {**STR, "description": "The person's words of this send-back this defect rests on, copied "
+                                                "exactly. At least 4 characters."},
+                "add_file": {"type": "boolean", "description": "True when the file is not one of the requirement's "
+                                                               "and the person's words are about it (a README, say): "
+                                                               "it is added to the files of the work."}}}}},
+        ("defects",)),
+    "propose_new_requirement": tool(
+        "propose_new_requirement",
+        "Say that the person's send-back asks for something new rather than pointing at what the delivery got "
+        "wrong. You do not decide it: the person is asked whether to rework it here or make it a new requirement.",
+        {"reason": {**STR, "description": "One sentence, for the person: why this looks like something new."}},
+        ("reason",)),
+    "void_check": tool(
+        "void_check",
+        "While taking in a send-back: drop an acceptance check the person's words now contradict (they say the long "
+        "break should be 20 minutes; a check says 15). Quote their words exactly. Then file the defects, citing "
+        "`person`.", {"check_id": STR, "quote": QUOTE}, ("check_id", "quote")),
     "escalate": tool(
         "escalate",
         "Ask a person to decide. Use it only when the work cannot go on without a decision that is not yours. The "
@@ -141,6 +171,9 @@ BY_PURPOSE = {
     ("planner", "ruling"): ["get_requirement", "get_task", "rule_dispute", "dismiss_defect", "extend_rounds",
                             "escalate"],
     ("planner", "report"): ["get_requirement", "get_task", "write_report", "escalate"],
+    ("planner", "intake"): ["get_requirement", "get_task", "file_feedback", "void_check", "propose_new_requirement",
+                            "escalate"],
+    ("implementer", "resolve"): ["get_task", "submit_change", "escalate"],
     ("implementer", "implement"): ["get_task", "submit_change", "mark_fixed", "dispute_defect", "escalate"],
     ("reviewer", "review"): ["get_task", "report_defect", "verify_fix", "finish_review", "escalate"],
 }

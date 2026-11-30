@@ -14,12 +14,13 @@ from __future__ import annotations
 import json
 import time
 
-from ..store import TERMINAL_REQUIREMENT, Store
+from ..store import AWAITING, TERMINAL_REQUIREMENT, Store
 
 QUIET = {"get_task", "get_requirement", "set_session_process", "revoke_sessions", "begin_session", "escalate"}
 ROLE_OF = {"human": "human", "planner": "planner", "implementer": "implementer", "reviewer": "reviewer",
            "system": "system"}
-PURPOSE = {"plan": "拆计划", "ruling": "裁定", "report": "写交付报告", "implement": "实现", "review": "验收"}
+PURPOSE = {"plan": "拆计划", "ruling": "裁定", "report": "写交付报告", "implement": "实现", "review": "验收",
+           "intake": "看打回的意见", "resolve": "解决合并冲突"}
 
 
 def _checks(store: Store, task_id: str) -> dict[str, dict]:
@@ -124,6 +125,22 @@ def timeline(store: Store, rid: str) -> list[dict]:
             items.append({**base, "kind": "say", "verb": "再给两轮", "text": args.get("reason", "")})
         elif a == "write_report":
             items.append({**base, "kind": "report", "text": args.get("text", "")})
+        elif a == "accept_delivery":
+            items.append({**base, "kind": "accept", "text": args.get("note", "")})
+        elif a == "send_back":
+            items.append({**base, "kind": "rework", "text": args.get("text", "")})
+        elif a == "file_feedback":
+            for i, d in enumerate(args.get("defects") or []):
+                items.append({**base, "id": f"{base['id']}-{i}", "kind": "defect", "check": d.get("check_id"),
+                              "check_text": "", "file": d.get("file"), "text": d.get("summary", ""),
+                              "quote": d.get("quote", "")})
+        elif a == "void_check":
+            items.append({**base, "kind": "say", "verb": f"作废检查项 {args.get('check_id')}", "text": args.get("quote", "")})
+        elif a == "record_conflict":
+            items.append({**base, "kind": "system",
+                          "text": f"把主分支合进来时有冲突：{', '.join(args.get('files') or [])}，交给实现者处理，处理完再验收"})
+        elif a == "record_main_merged" and result.get("change_id"):
+            items.append({**base, "kind": "system", "text": "主分支已合进需求分支"})
 
     # Questions for a person: the escalate event is skipped above, since the rules also raise
     # questions by themselves (failed fixes, round limit, stalls, git failures).
@@ -174,6 +191,8 @@ def composer(store: Store, rid: str | None, running: bool) -> dict:
     if req["status"] == "awaiting_approval":
         task = store.current_task(rid)
         return {"mode": "approve", "task": task["id"] if task else None}
+    if req["status"] == AWAITING:  # delivered: the person accepts it, or says what is wrong (design 5.9)
+        return {"mode": "accept", "reports": len(store.reports(rid))}
     if req["status"] in TERMINAL_REQUIREMENT:
         return {"mode": "done", "status": req["status"]}
     return {"mode": "working" if running else "idle"}
@@ -185,7 +204,7 @@ def summary(store: Store) -> list[dict]:
     for req in reversed(store.requirements()):
         task = store.current_task(req["id"])
         waiting = bool(store.open_decision(req["id"]) or store.open_account_decisions(req["id"])) \
-            or req["status"] == "awaiting_approval"
+            or req["status"] in ("awaiting_approval", AWAITING)
         shown = task and {"id": task["id"], "status": task["status"], "round": task["round"],
                           "round_limit": task["round_limit"]}
         parts = [t for t in store._active_tasks(req["id"]) if t["kind"] == "dev"]
@@ -200,6 +219,8 @@ def summary(store: Store) -> list[dict]:
                          else "in_progress" if started else "todo",
                          "round": max(t["round"] for t in parts), "round_limit": None,
                          "parts": len(parts), "parts_done": sum(t["status"] == "merged" for t in parts)}
+        if shown and store.open_feedback(req["id"]) and shown.get("status") == "merged":
+            shown = {**shown, "status": "intake"}  # sent back: the planner reads the person's words (design 5.9)
         out.append({"id": req["id"], "text": req["text"], "status": req["status"], "waiting": waiting,
                     "task": shown})
     return out
@@ -213,7 +234,8 @@ def summary(store: Store) -> list[dict]:
 # work up, and the delivery report. How the work goes in between (parts starting, reviews, rework
 # rounds, rulings, merges) is the work log's (`timeline`), not here; a live line names only the stage.
 
-DOING = {"plan": "拆计划", "ruling": "检查代码", "report": "写交付说明", "implement": "写代码", "review": "检查代码"}
+DOING = {"plan": "拆计划", "ruling": "检查代码", "report": "写交付说明", "implement": "写代码", "review": "检查代码",
+         "intake": "看你说的问题", "resolve": "合并别的改动"}
 
 
 def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict]:
@@ -261,6 +283,12 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
                 check=args.get("new_check", ""))
         elif a == "write_report":
             say(e, "report", who="freehands", text=args.get("text", ""))
+        elif a == "accept_delivery" and e["role"] == "human":
+            say(e, "accept", who="human", text=args.get("note", ""))
+        elif a == "accept_delivery":  # the configured auto-accept: something the person should know of
+            say(e, "notice", who="freehands", text="一直没有等到你的验收，按设置自动算作验收通过了。")
+        elif a == "send_back":
+            say(e, "rework", who="human", text=args.get("text", ""))
 
     # An account's usage limit holds the work up: a problem the person should know of, though nothing to
     # decide, so a line in plain words, no harness named (design 8.6). "It goes on by itself" only when it will.
@@ -288,7 +316,8 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
     planned = any(t["kind"] for t in store._active_tasks(rid))
     # In a plan, a question on one part stops only that part: the others' work goes on.
     asked = store._open_on(rid, None) if planned else store.open_decision(rid)
-    their_turn = asked or store.open_account_decisions(rid) or store.requirement(rid)["status"] == "awaiting_approval"
+    their_turn = asked or store.open_account_decisions(rid) or \
+        store.requirement(rid)["status"] in ("awaiting_approval", AWAITING)
     if running and not their_turn:
         # The stage only: which parts, which round, who disputes what stay in the work log.
         stages = list(dict.fromkeys(DOING.get(x["purpose"], "工作") for x in running))

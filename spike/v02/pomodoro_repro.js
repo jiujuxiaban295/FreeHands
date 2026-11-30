@@ -277,6 +277,34 @@ const SCENARIOS = [
     expect: (v) => v.mode === '短休息' || /1 \/ 4/.test(v.cycle),
     expected: 'a new cycle: short break with progress 1 / 4 (reported as observed: long break again, progress 5 / 4 shown as 4 / 4)',
   },
+  {
+    // The person's own words on X-1 (A4), as sent back in the M8 real check (acceptance_real.py): "刷新之后应该还在
+    // 长休息里，长休息结束后新的一轮从头算". X-1's steps above assume the reload lands in focus; these follow the words.
+    id: 'X-1/reload', check: 'C-14', entries: ['foreground'],
+    what: 'the person\'s words: reload during the long break after the 4th focus (data saved before the fix, no mode)',
+    run(src) {
+      const p = open(src, DAY(29, 10, 0, 0), { date: KEY(29), completedFocusCount: 4, completedInCycle: 4 },
+        { ...ONE_MIN, autoStartNext: false });
+      return p.view();
+    },
+    expect: (v) => v.mode === '长休息',
+    expected: 'still the long break after the reload',
+  },
+  {
+    id: 'X-1/words', check: 'C-14', entries: ['foreground'],
+    what: 'the person\'s words: after that long break, a new cycle counts from the start; one more focus is 1 / 4',
+    run(src) {
+      const p = open(src, DAY(29, 10, 0, 0), { date: KEY(29), completedFocusCount: 4, completedInCycle: 4 },
+        { ...ONE_MIN, autoStartNext: false });
+      p.click('primary-btn');      // the long break the reload kept
+      p.run(61 * 1000);
+      p.click('primary-btn');      // one more focus
+      p.run(61 * 1000);
+      return p.view();
+    },
+    expect: (v) => v.mode === '短休息' && /1 \/ 4/.test(v.cycle),
+    expected: 'short break, progress 1 / 4, today 5',
+  },
 ];
 
 /* ---------------- main ---------------- */

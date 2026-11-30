@@ -13,6 +13,8 @@ export interface ComposerActions {
   approve: (add: string) => Promise<void>
   replan: (note: string) => Promise<void>
   answer: (decision: string, choice: number, note: string, check: string) => Promise<void>
+  accept: (note: string) => Promise<void>
+  rework: (note: string) => Promise<void>
   run: () => Promise<void>
   startNew: () => void
 }
@@ -182,6 +184,38 @@ export function Composer({ state, draft, onDraft, actions }: Props) {
         </div>
       </>,
       () => act(() => actions.answer(state.decision || "", choice, draft, check))
+    )
+  }
+
+  if (state.mode === "accept") {
+    // The work is in your folder already: open it, then say yes, or say what is wrong (design 5.9).
+    const sendBack = () => {
+      if (!draft.trim()) {
+        setError("先写下哪里不对，FreeHands 会原样存档，之后按它检查")
+        return
+      }
+      act(() => actions.rework(draft))
+    }
+    return card(
+      <>
+        {caption(
+          <>
+            做好的东西已经在你的文件夹里了，打开看看。没问题点<B>可以</B>；哪里不对，直接写下来点<B>打回去改</B>，
+            你写的话会原样存档，之后按它检查
+          </>
+        )}
+        {area("哪里不对", "哪里不对，直接写（点「可以」时，这里写的话会作为验收的附言存档）", 2)}
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={sendBack}>
+            打回去改
+          </Button>
+          <span className="flex-1" />
+          <Button type="submit" disabled={busy}>
+            可以
+          </Button>
+        </div>
+      </>,
+      () => act(() => actions.accept(draft.trim()))
     )
   }
 

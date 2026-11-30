@@ -6,6 +6,8 @@
     freehands approve R-1 [--add TEXT]... [--task T-2] [--drop C-3]... [--edit C-2 TEXT]...
     freehands replan R-1 --note WHY              send the plan back, saying why
     freehands answer Q-1 CHOICE [--note TEXT] [--check TEXT]
+    freehands accept R-1 [--note TEXT]           accept what was delivered
+    freehands rework R-1 --note WHAT-IS-WRONG    send a delivery back, in your own words
     freehands run [R-1] [--wait]                 drive the work until it is done or waits for a person; --wait
                                                  sleeps through an account's usage limit instead of exiting
     freehands status [R-1]
@@ -14,7 +16,11 @@
                                                  effort.reviewer medium (the harness's own names; model for Codex and
                                                  ACP agents, effort for Codex), parallel 3 (sessions at once, over all
                                                  requirements), stall 1800 (seconds with no sign of life
-                                                 = stuck), churn 3600 (seconds of talk with no progress = spinning)
+                                                 = stuck), churn 3600 (seconds of talk with no progress = spinning),
+                                                 gate on (requirements on the same files wait for each other
+                                                 instead of resolving conflicts when they merge; default off),
+                                                 acceptance.auto_accept_s 86400 (accept a delivery nobody
+                                                 answered for this long; default never)
     freehands web [--port 8765]                  the same in the browser; pick any project folder there
 
 The home directory (store, worktrees, raw harness logs) is --home, or $FREEHANDS_HOME, or
@@ -100,6 +106,20 @@ def cmd_answer(args) -> int:
     return 0
 
 
+def cmd_accept(args) -> int:
+    store, _ = open_home(args.home)
+    store.act(*HUMAN, "accept_delivery", requirement_id=args.requirement, note=args.note or "")
+    print(f"{args.requirement} accepted")
+    return 0
+
+
+def cmd_rework(args) -> int:
+    store, _ = open_home(args.home)
+    store.act(*HUMAN, "send_back", requirement_id=args.requirement, text=args.note)
+    print(f"{args.requirement} sent back; run `freehands run` to have it reworked")
+    return 0
+
+
 def cmd_run(args) -> int:
     if os.environ.get("FREEHANDS_OWN_GROUP"):
         os.setpgrp()  # so a test can kill the scheduler by its group (each harness has a group of its own)
@@ -136,6 +156,10 @@ def cmd_status(args) -> int:
     for req in store.requirements():
         if args.requirement and req["id"] != args.requirement:
             continue
+        if req["status"] == "awaiting_acceptance":
+            backs = len(store.feedback(req["id"]))
+            print(f"\n{req['id']} is delivered and waits for you" + (f" (sent back {backs} times so far)" if backs else "")
+                  + f": freehands accept {req['id']}, or freehands rework {req['id']} --note WHAT-IS-WRONG")
         open_now = [dict(d, options=json.loads(d["options"])) for d in store.decisions(req["id"])
                     if d["status"] == "open" and not d.get("kind")]  # several parts of a plan may ask at once
         for d in [*open_now, *store.open_account_decisions(req["id"])]:
@@ -221,6 +245,16 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--note", action="append")
     s.add_argument("--check", action="append")
     s.set_defaults(func=cmd_answer)
+
+    s = sub.add_parser("accept", help="accept what was delivered")
+    s.add_argument("requirement")
+    s.add_argument("--note")
+    s.set_defaults(func=cmd_accept)
+
+    s = sub.add_parser("rework", help="send a delivery back, saying what is wrong")
+    s.add_argument("requirement")
+    s.add_argument("--note", required=True)
+    s.set_defaults(func=cmd_rework)
 
     s = sub.add_parser("run")
     s.add_argument("requirement", nargs="?")
