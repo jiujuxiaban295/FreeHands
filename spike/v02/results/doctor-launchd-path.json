@@ -1,0 +1,65 @@
+{
+ "path": "/usr/bin:/bin:/usr/sbin:/sbin",
+ "home_overridden": false,
+ "tools": {
+  "curl": "/usr/bin/curl",
+  "bash": "/bin/bash",
+  "npm": null,
+  "node": null,
+  "brew": null,
+  "node_version": null
+ },
+ "harnesses": [
+  {
+   "harness": "agy",
+   "role": "planner",
+   "freehands_starts": "agy acp (looked up on PATH)",
+   "on_path": null,
+   "found_elsewhere": [
+    "~/.local/bin/agy"
+   ],
+   "launchable": false,
+   "version": "1.5.19",
+   "version_seconds": 0.049,
+   "verified_version": "1.5.18",
+   "drift": true,
+   "login": "unknown: no local status command, needs a real session (freehands.probe)",
+   "state": "installed, but FreeHands cannot start it (not on PATH)",
+   "fix": "add ~/.local/bin to PATH for FreeHands, or remember the absolute path"
+  },
+  {
+   "harness": "dsh",
+   "role": "implementer",
+   "freehands_starts": "$FREEHANDS_DSH, else the DeepSeek Harness app's bundled CLI, else dsh on PATH",
+   "on_path": null,
+   "found_elsewhere": [
+    "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+   ],
+   "launchable": true,
+   "version": "0.2.2-rc.5",
+   "version_seconds": 0.077,
+   "verified_version": "0.2.2-rc.5",
+   "drift": false,
+   "login": "unknown: no local status command, needs a real session (freehands.probe)",
+   "state": "ok"
+  },
+  {
+   "harness": "codex",
+   "role": "reviewer",
+   "freehands_starts": "codex exec (looked up on PATH)",
+   "on_path": null,
+   "found_elsewhere": [
+    "~/.local/bin/codex"
+   ],
+   "launchable": false,
+   "version": "0.172.0",
+   "version_seconds": 0.008,
+   "verified_version": "0.172.0",
+   "drift": false,
+   "login": "unknown: no local status command, needs a real session (freehands.probe)",
+   "state": "installed, but FreeHands cannot start it (not on PATH)",
+   "fix": "add ~/.local/bin to PATH for FreeHands, or remember the absolute path"
+  }
+ ],
+ "seconds": 0.136
+}

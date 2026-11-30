@@ -1,0 +1,70 @@
+{
+ "source": "pomodoro run 2026-11-30 (<home>/.freehands/freehands.db, requirement R-1)",
+ "requirement": "帮我开发一个番茄钟",
+ "human_answers": [
+  {
+   "question": "你希望这个番茄钟以哪种形式使用？",
+   "options": "[\"网页版（在浏览器中打开使用，有图形界面）\", \"桌面应用（独立窗口运行，不依赖浏览器）\", \"命令行工具（在终端中运行，轻巧简洁）\", \"终止这个需求\"]",
+   "choice": "网页版（在浏览器中打开使用，有图形界面）",
+   "note": ""
+  }
+ ],
+ "summary": "完成后，你会得到一个在浏览器中直接打开就能使用的中文网页版番茄钟，无需安装软件或启动服务器。页面带有圆形进度倒计时，支持专注、短休息和长休息三种阶段切换，以及开始、暂停、重置和跳过控制。\n\n## 需要你确认的选择\n\n- 我将默认时长设为专注 25 分钟、短休息 5 分钟、长休息 15 分钟，并设为每完成 4 次专注后进入一次长休息。\n- 我为专注、短休息和长休息分别配了不同的界面主题色，方便区分当前阶段。\n- 我加入了设置面板，允许自定义三种阶段的时长，并在当前浏览器中记住你的设置。\n- 我加入了阶段结束时的温和提示音，并在设置中提供关闭提示音的开关。\n- 我设定阶段结束后自动切换到下一阶段但默认等待手动点击开始，同时在设置中提供自动开始下一阶段的开关。\n- 我加入了今日已完成番茄数统计和本轮进度圆点，数据保存在当前浏览器本地，次日自动清零。\n- 我让浏览器标签页标题在计时中显示剩余时间和当前阶段，并支持按空格键开始或暂停、按 R 键重置。",
+ "tasks": [
+  {
+   "name": "pomodoro-web-app",
+   "title": "网页版番茄钟",
+   "spec": "实现一个零外部依赖、纯静态的中文网页版番茄钟应用，支持通过 `file://` 直接在浏览器中打开 `index.html` 或通过本地静态服务器访问，无需构建步骤和网络资源。\n\n### 文件与职责划分\n1. `timer.js`：纯计时与状态机逻辑模块（无 DOM / 浏览器全局强依赖），使用 UMD 方式导出 `PomodoroCore`（Node 环境下 `module.exports = PomodoroCore`，浏览器环境下挂载到 `window.PomodoroCore`）。\n2. `index.html`：简体中文（`lang=\"zh-CN\"`）语义化页面结构，使用普通 `<script defer src=\"timer.js\"></script>` 与 `<script defer src=\"app.js\"></script>`（禁止使用 `type=\"module\"`，避免 `file://` 协议下的 CORS 限制）。\n3. `styles.css`：现代简洁的单页居中卡片样式，通过容器 `data-mode=\"focus\" | \"short_break\" | \"long_break\"` 切换三套 CSS 变量主题色（例如专注为番茄红、短休息为青绿色、长休息为柔和蓝色），适配桌面端与窄屏移动端（375px 宽度无横向滚动），提供清晰的键盘焦点样式。\n4. `app.js`：连接 `PomodoroCore` 与 DOM、计时循环、本地持久化（`localStorage`）、提示音合成（Web Audio API）及键盘快捷键。\n5. `tests/timer.test.js`：基于 Node 内置 `node:test` 与 `node:assert/strict` 的单元测试文件，可使用 `node --test tests/timer.test.js` 直接运行，无第三方依赖。\n\n### 核心逻辑契约（`timer.js`）\n- 常量：\n  - `MODES = { FOCUS: 'focus', SHORT_BREAK: 'short_break', LONG_BREAK: 'long_break' }`\n  - `MODE_LABELS = { focus: '专注', short_break: '短休息', long_break: '长休息' }`\n  - `DEFAULT_SETTINGS = { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, soundEnabled: true, autoStartNext: false }`\n  - `LONG_BREAK_INTERVAL = 4`\n  - `DURATION_LIMITS = { focusMinutes: { min: 1, max: 120 }, shortBreakMinutes: { min: 1, max: 60 }, longBreakMinutes: { min: 1, max: 60 } }`\n- 函数与行为：\n  - `formatTime(remainingSeconds)`：将非负秒数格式化为 `MM:SS`（分钟至少两位补零，秒两位补零；负数按 `00:00` 处理）。\n  - `getLocalDateKey(date = new Date())`：返回本地日期字符串 `YYYY-MM-DD`。\n  - `validateSettings(input)`：校验 `focusMinutes`（1–120 整数）、`shortBreakMinutes`（1–60 整数）、`longBreakMinutes`（1–60 整数）、`soundEnabled`（布尔值）、`autoStartNext`（布尔值）。合法时返回 `{ valid: true, settings }`；非法时返回 `{ valid: false, errors }`（`errors` 为字段到中文错误文案的映射）。\n  - `getModeDurationSeconds(mode, settings)`：返回对应模式的总秒数。\n  - `createInitialState(settings, dailyStats, todayKey)`：\n    - `dailyStats` 格式为 `{ date: string, completedFocusCount: number, completedInCycle?: number }`。若 `dailyStats.date !== todayKey`，将 `completedToday` 与 `completedInCycle` 归零并将 `dailyDate` 设为 `todayKey`。\n    - 返回状态 `{ mode: 'focus', status: 'idle', totalSeconds, remainingSeconds, completedInCycle, dailyDate: todayKey, completedToday, settings, lastNotification: null }`。\n  - `startTimer(state)`：将 `status` 置为 `'running'`（若 `remainingSeconds <= 0` 先重置为当前模式完整时长）。\n  - `pauseTimer(state)`：仅在 `running` 时将 `status` 置为 `'paused'`。\n  - `resetTimer(state)`：将 `status` 置为 `'idle'`，`totalSeconds` 与 `remainingSeconds` 恢复为当前模式设定时长，清空 `lastNotification`。\n  - `switchMode(state, mode)`：切换至目标模式，`status` 置为 `'idle'`，更新 `totalSeconds` 与 `remainingSeconds`，清空 `lastNotification`。\n  - `advancePhase(state, { completed })`：\n    - 当 `state.mode === 'focus'`：\n      - `completed === true`：`completedToday + 1`、`completedInCycle + 1`；若 `completedInCycle >= LONG_BREAK_INTERVAL`（4），下一模式为 `'long_break'` 且提示文案为 `'已完成 4 轮专注，享受长休息吧'`，否则下一模式为 `'short_break'` 且提示文案为 `'专注完成，休息一下吧'`。\n      - `completed === false`（跳过）：不增加 `completedToday` 与 `completedInCycle`，下一模式为 `'short_break'`，清空 `lastNotification`。\n    - 当 `state.mode === 'short_break'`：下一模式为 `'focus'`，`completedInCycle` 保持不变；`completed === true` 时提示文案为 `'短休息结束，准备开始下一轮专注'`，跳过时清空 `lastNotification`。\n    - 当 `state.mode === 'long_break'`：下一模式为 `'focus'`，`completedInCycle` 重置为 `0`；`completed === true` 时提示文案为 `'长休息结束，开始新一轮专注吧'`，跳过时清空 `lastNotification`。\n    - 下一阶段的 `totalSeconds` 与 `remainingSeconds` 设为新模式设定时长；`completed === true` 且 `state.settings.autoStartNext === true` 时 `status` 为 `'running'`，否则为 `'idle'`。\n  - `tickTimer(state, elapsedSeconds, todayKey)`：\n    - 若 `todayKey && state.dailyDate !== todayKey`，先归零 `completedToday`、`completedInCycle` 并更新 `dailyDate`。\n    - 若 `state.status !== 'running'`，返回 `{ state, completedMode: null }`。\n    - 扣减 `elapsedSeconds`（下限 0）；若归零则调用 `advancePhase(state, { completed: true })` 并返回 `{ state: nextState, completedMode: state.mode }`，否则返回 `{ state: updatedState, completedMode: null }`。\n  - `applySettings(state, newSettings)`：更新 `state.settings`；若当前 `status === 'idle'`，立即将 `totalSeconds` 和 `remainingSeconds` 更新为当前模式的新设定时长。\n\n### 页面、交互、持久化与音频（`index.html`、`styles.css`、`app.js`）\n- 模式选项卡（`role=\"tablist\"`）：`专注`、`短休息`、`长休息`，选中项带 `aria-selected=\"true\"`，切换时同步更新根容器 `data-mode`。\n- 倒计时区：SVG 圆形进度环（依据 `remainingSeconds / totalSeconds` 更新 `stroke-dashoffset`）与居中的 `MM:SS` 数字显示。\n- 操作按钮：主按钮（非运行时显示“开始”，运行时显示“暂停”）、“重置”按钮、“跳过”按钮。\n- 阶段完成提示区（`role=\"status\"`、`aria-live=\"polite\"`）：展示 `lastNotification`。\n- 进度统计区：显示 `今日已完成：N 个番茄`，以及 4 个本轮周期进度圆点（按 `completedInCycle` 亮起对应数量）。\n- 设置面板：点击“设置”按钮展开/打开，包含专注时长、短休息时长、长休息时长三个数字输入框，以及“结束提示音”和“自动开始下一阶段”两个开关、内联错误提示区与“保存”“取消”按钮。输入非整数或越界值时在面板内展示中文错误提示且不覆盖已保存设置。\n- 本地持久化（均用 `try/catch` 包装，防止隐私模式下 `localStorage` 异常崩溃）：\n  - `pomodoro_settings_v1`：保存设置 JSON。\n  - `pomodoro_daily_v1`：保存 `{ date: 'YYYY-MM-DD', completedFocusCount, completedInCycle }`；每次加载及计时期间检查本地日期，跨日自动归零。\n- 精准计时与标签页标题：\n  - 运行时基于真实时间戳（`Date.now()`）计算剩余时间（`setInterval` 每 200ms 刷新一次，并在 `visibilitychange` 回到前台时立即校正），避免浏览器后台标签页降频造成漂移。\n  - 运行时 `document.title` 为 `${formatTime(remainingSeconds)} - ${MODE_LABELS[mode]}`；暂停或闲置时恢复为 `'番茄钟'`。\n- 提示音：阶段自然结束且 `soundEnabled` 为 `true` 时，使用 `AudioContext` / `webkitAudioContext` 合成温和的双音提示音（如 523.25Hz 与 659.25Hz 带平滑包络）；关闭时不发声，若浏览器阻止或不支持音频上下文则静默降级不报错。\n- 键盘快捷键：当焦点不在 `INPUT` / `TEXTAREA` / `SELECT` 且设置面板未打开时，按 `Space`（阻止默认滚动）切换开始/暂停，按 `R` / `r` 重置当前倒计时；设置面板打开时按 `Escape` 关闭面板。\n\n### 单元测试覆盖（`tests/timer.test.js`）\n使用 `node:test` 与 `node:assert/strict` 覆盖：初始默认状态与 `formatTime`、开始/递减/暂停/重置、模式切换、完整 4 轮专注→短休息/长休息→专注的周期转换、跳过不计入完成数、`autoStartNext` 开关行为、`validateSettings` 合法与非法边界校验、同日保留与跨日归零。",
+   "files": [
+    "index.html",
+    "styles.css",
+    "timer.js",
+    "app.js",
+    "tests/timer.test.js"
+   ],
+   "checks": [
+    "在浏览器中直接打开 index.html 后，页面以中文显示“专注”“短休息”“长休息”三种模式和圆形进度环，默认处于“专注”模式且倒计时为 25:00。",
+    "点击“开始”后倒计时按秒递减、按钮变为“暂停”，点击“暂停”后倒计时停止、按钮恢复为“开始”。",
+    "计时进行中浏览器标签页标题显示剩余时间与当前模式（如 24:59 - 专注），暂停或重置后标签页标题恢复为“番茄钟”。",
+    "点击“重置”后计时停止，倒计时恢复为当前模式的完整设定时长。",
+    "切换模式选项卡后计时停止，倒计时更新为对应模式的设定时长（短休息默认 05:00，长休息默认 15:00），且页面主题色切换为该模式配色。",
+    "专注倒计时自然归零时今日已完成番茄数加 1，第 1 至 3 次专注完成后切换到“短休息”，第 4 次专注完成后切换到“长休息”，休息结束后切换回“专注”。",
+    "阶段自然结束时页面显示完成提示文案，且在“结束提示音”开启时播放提示音、关闭时不播放提示音。",
+    "点击“跳过”后立即切换到下一阶段，且今日已完成番茄数保持不变。",
+    "“自动开始下一阶段”关闭时阶段结束后停在等待开始状态，开启时阶段结束后自动开始下一阶段倒计时。",
+    "在设置面板保存合法的整数时长（专注 1–120 分钟、短休息和长休息 1–60 分钟）后，闲置倒计时立即更新且刷新页面后设置保留；输入非整数或越界数值时显示错误提示且不保存。",
+    "当天刷新页面后已完成番茄数与本轮进度保持不变，本地日期变为新的一天时今日已完成番茄数自动归零。",
+    "在未聚焦输入框时，按空格键切换开始或暂停，按 R 键重置当前倒计时。",
+    "运行命令 node --test tests/timer.test.js 后，所有核心计时、周期切换、设置校验与跨日清零测试全部通过且退出码为 0。"
+   ],
+   "depends_on": [],
+   "review_first": false
+  }
+ ],
+ "later_defects": [
+  {
+   "id": "D-1",
+   "change_id": "CH-2",
+   "check_id": "C-11",
+   "summary": "计时运行跨过午夜时，tickTimer 已将统计清零并保存，但 tick() 只刷新倒计时，页面仍显示昨日的完成数和本轮进度；后续跨日检查也不会再刷新。复现：昨日已有 2 个番茄，23:59:50 开始计时并跨至次日，页面仍显示 2 而存储已为 0。"
+  },
+  {
+   "id": "D-2",
+   "change_id": "CH-2",
+   "check_id": "C-9",
+   "summary": "开启自动开始后，如果浏览器后台或设备睡眠导致计时回调延迟，下一阶段从恢复时刻才开始计时，丢失已过去的时间。复现：专注和短休息均设为 1 分钟，开始后挂起 90 秒再回到页面，短休息显示 01:00 而不是约 00:30。"
+  },
+  {
+   "id": "D-3",
+   "change_id": "CH-3",
+   "check_id": "C-11",
+   "summary": "自动开始开启且后台回调跨过午夜延迟时，补算的所有阶段都被记入回调当天，昨日完成的专注也算到今日。复现：各阶段设为 1 分钟，23:58 开始专注，挂起到次日 00:01 再执行回调，页面显示今日完成 2 个，实际只有 00:01 完成的 1 个属于今日，本轮进度也随之错误。"
+  },
+  {
+   "id": "D-4",
+   "change_id": "CH-4",
+   "check_id": "C-6",
+   "summary": "后台挂起跨午夜后，visibilitychange 或定时跨日检查先清空本轮进度，再补算昨晚已经结束的阶段，导致第 4 次专注误进入短休息。复现：昨晚已有 3 次完成，专注和短休息设为 1 分钟、长休息 5 分钟，开启自动开始，23:58 开始专注并挂起到 00:01；此时应处于长休息，实际已额外完成一次专注并进入短休息。"
+  }
+ ]
+}

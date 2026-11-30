@@ -1,0 +1,203 @@
+[
+  {
+    "label": "pomodoro-T-2-r0-formal-r0-var-2",
+    "case": "pomodoro:T-2:0",
+    "variant": "root_cause",
+    "harness": "codex",
+    "model": "gpt-6.1-terra",
+    "effort": "medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 72.9,
+    "tokens_in": 382535,
+    "tokens_cached": 345216,
+    "tokens_out": 2565,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "report_defect",
+      "record_probe",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查结果：**需要修改**，已提交两项问题：\n\n- 运行中的倒计时跨过午夜后，页面可能继续显示前一天的完成数。\n- 开启自动开始后，如果设备休眠或后台回调被延迟，下一阶段会从完整时长重新开始，丢失已经过去的时间。\n\n核心测试已运行，29 项全部通过。",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 29,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0,
+        "runner": "node"
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-11",
+        "file": "app.js",
+        "summary": "计时运行中跨过午夜时，今日统计在内部已归零，但页面仍显示前一天的番茄数和进度，直到之后发生完整页面更新。",
+        "status": "open",
+        "extreme": []
+      },
+      {
+        "id": "D-2",
+        "check_id": "C-9",
+        "file": "app.js",
+        "summary": "开启自动开始后，计时期间让设备休眠或标签页长时间不执行回调，再恢复时下一阶段从完整时长才开始，而不是从上一阶段结束时开始倒计时。",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [R-1 review] codex: ok in 73s, 382,535 in (345,216 cached) / 2,565 out tokens, onto calls: get_task, report_defect, report_defect, record_probe, finish_review\n",
+    "variant_data": {
+      "ledger_seeded": 0,
+      "probes_written": [
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "运行中定时 tick 首次跨日，阶段尚未结束",
+          "outcome": "defect",
+          "defect_id": "D-1",
+          "note": "代码路径：Core.tickTimer 清零后仅 persistDaily 和 renderTimer，统计 DOM 未更新。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "标签页恢复可见时首次跨日且阶段尚未结束",
+          "outcome": "holds",
+          "defect_id": "D-1",
+          "note": "visibilitychange 先调用 syncDay 并 renderAll，因此此路径会刷新统计。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "tick 已处理跨日后执行 30 秒检查，再点击暂停、重置或切换模式",
+          "outcome": "defect",
+          "defect_id": "D-1",
+          "note": "周期检查因日期相同不渲染；暂停、重置和切换模式各调用 renderAll，恢复正确显示。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "自动开始开启，定时回调在阶段结束后延迟执行",
+          "outcome": "defect",
+          "defect_id": "D-2",
+          "note": "tick 将剩余设为零后，下一阶段 endTimestamp 取当前时间加完整时长，丢失超时时间。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "自动开始开启，标签恢复可见时首次检查到阶段已结束",
+          "outcome": "defect",
+          "defect_id": "D-2",
+          "note": "visibilitychange 调用同一个 tick，使用相同的当前时间重新开始下一阶段。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "自动开始开启，延迟超过一个或多个阶段",
+          "outcome": "defect",
+          "defect_id": "D-2",
+          "note": "每次 tick 仅推进一个阶段，且丢弃超时，因此后续阶段及应完成的计数未追赶。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "直接打开页面的结构、中文默认模式、圆环和三模式配色",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查 HTML 的普通 defer 脚本、初始 DOM 和 CSS 模式变量及 renderTheme。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "开始、暂停、重置、模式切换、标题及键盘操作",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查事件绑定、时间戳计算、渲染和快捷键过滤，并运行核心测试。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "自然结束、四轮周期、跳过、提示及声音开关",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查核心状态机、DOM 渲染和声音条件；核心周期与跳过测试通过。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "保存设置、空值、小数、越界和刷新恢复；异常或手动修改的存储",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查数字解析、严格校验与 JSON 异常回退；核心边界测试通过。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "同日刷新及闲置时跨日统计",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查初始化读取和 30 秒检查；核心同日及跨日测试通过。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "运行 node --test tests/timer.test.js",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "29 项通过，退出码 0。"
+        }
+      ],
+      "record_probe_calls": 1,
+      "tool_calls": [
+        "get_task",
+        "report_defect",
+        "report_defect",
+        "record_probe",
+        "finish_review"
+      ],
+      "defect_fields": {
+        "D-1": {
+          "root_cause": "tick 在日期变更后只持久化统计，未重新渲染统计区域；随后的定期日期检查已看不到日期变化。",
+          "scope": [
+            "运行中的 200ms 计时回调跨日但阶段尚未结束",
+            "运行中的标签页恢复可见时 tick 首次检测跨日且阶段尚未结束",
+            "运行中跨日后的定期日期检查以及暂停、重置、切换模式等后续刷新"
+          ],
+          "conditions": [
+            "已有前一天的完成统计",
+            "倒计时运行中跨过本地午夜",
+            "跨日的计时检查发生在阶段自然结束之前"
+          ],
+          "reach": "occasional",
+          "everyday_distance": "夜间使用番茄钟并让计时跨过午夜时会遇到，白天使用不会遇到。"
+        },
+        "D-2": {
+          "root_cause": "阶段完成时丢弃超过上一阶段截止时间的时间，并用当前时间重新设定下一阶段截止时间。",
+          "scope": [
+            "运行中的定时回调延迟到阶段截止之后",
+            "标签页恢复可见时 tick 检测到阶段已结束",
+            "自动开始开启时延迟跨越一个或多个阶段及对应完成计数和提示"
+          ],
+          "conditions": [
+            "自动开始下一阶段已开启",
+            "设备休眠或后台限制使计时回调在阶段结束后较久才运行"
+          ],
+          "reach": "occasional",
+          "everyday_distance": "使用自动开始并在计时期间合上电脑或长时间切走标签页时可能遇到。"
+        }
+      },
+      "refused": []
+    },
+    "run_label": "r0-var-2",
+    "minutes": 1.22,
+    "outcome": "rejected"
+  }
+]

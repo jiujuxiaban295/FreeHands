@@ -107,8 +107,11 @@ def call(name: str, args: dict) -> tuple[str, bool]:
         with open(os.environ["PLAN_REQ"], encoding="utf-8") as f:
             req = json.load(f)
         log({"tool": name, "ok": True})
-        return json.dumps({"requirement": {"text": req["text"]}, "human_answers": req.get("human_answers", []),
-                           "human_notes": [], "plans": []}, ensure_ascii=False), False
+        reply = {"requirement": {"text": req["text"]}, "human_answers": req.get("human_answers", []),
+                 "human_notes": [], "plans": []}
+        if "references" in req:  # direction 5: what the researcher found (research.py, research_plan.py)
+            reply["references"] = req["references"]
+        return json.dumps(reply, ensure_ascii=False), False
     if name == "create_plan":
         if os.path.exists(os.environ["PLAN_OUT"]):
             log({"tool": name, "ok": False, "refused": "already planned"})

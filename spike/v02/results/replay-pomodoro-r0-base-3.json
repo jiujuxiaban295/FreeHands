@@ -1,0 +1,70 @@
+[
+  {
+    "label": "pomodoro-T-2-r0-formal-r0-base-3",
+    "case": "pomodoro:T-2:0",
+    "variant": "formal",
+    "harness": "codex",
+    "model": "gpt-6.1-terra",
+    "effort": "medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 55.1,
+    "tokens_in": 528688,
+    "tokens_cached": 482560,
+    "tokens_out": 1287,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "report_defect",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "Review complete: changes requested for three issues involving midnight statistics, refreshing during a long-break cycle, and automatic progression after a background delay.\n\nThe core test suite passed all 29 tests.",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 29,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0,
+        "runner": "node"
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-11",
+        "file": "app.js",
+        "summary": "运行中的计时跨过午夜时，tickTimer 已将今日数量和本轮进度清零，但 tick 只重绘计时器；30 秒的日期检查随后也因日期已更新而不重绘统计。页面会继续显示昨天的番茄数和进度，直到阶段结束或用户触发其他完整重绘。",
+        "status": "open",
+        "extreme": []
+      },
+      {
+        "id": "D-2",
+        "check_id": "C-6",
+        "file": "timer.js",
+        "summary": "第四次专注结束进入长休息后刷新页面，恢复的状态变为专注但本轮进度仍为 4；再完成一次专注便再次进入长休息，进度变为 5，而没有完成或跳过上一轮长休息。可用当天 completedFocusCount=4、completedInCycle=4 创建初始状态后完成一次专注复现。",
+        "status": "open",
+        "extreme": []
+      },
+      {
+        "id": "D-3",
+        "check_id": "C-9",
+        "file": "app.js",
+        "summary": "开启自动开始后，如果浏览器在后台或设备睡眠期间暂停计时回调，返回页面时已过去的下一阶段时间被丢弃：例如 1 分钟专注开始后暂停回调 90 秒，恢复时短休息仍从完整时长开始，而不是已经运行 30 秒。tick 在处理完成后使用当前时间重新设置下一阶段截止时间。",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [R-1 review] codex: ok in 55s, 528,688 in (482,560 cached) / 1,287 out tokens, onto calls: get_task, report_defect, report_defect, report_defect, finish_review\n",
+    "run_label": "r0-base-3",
+    "minutes": 0.92,
+    "outcome": "rejected"
+  }
+]
