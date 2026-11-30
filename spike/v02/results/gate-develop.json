@@ -1,0 +1,110 @@
+{
+ "sounds": {
+  "ok": true,
+  "seconds": 199,
+  "tokens_in": 1426981,
+  "tokens_cached": 1375360,
+  "tokens_out": 26574,
+  "error": "",
+  "text": "已完成：长休息默认时长改为 20 分钟；设置面板新增“铃声 / 木鱼 / 电子音”三种提示音，使用 Web Audio 合成并支持试听，选择会随设置保存到 `localStorage`。已补充核心与应用层 `node:test` 测试，`node --test` 全部 46 项通过。",
+  "diff": "7 files changed, 315 insertions(+), 23 deletions(-)",
+  "files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "styles.css",
+   "tests/app.test.js",
+   "tests/core.test.js"
+  ],
+  "tests_after": {
+   "rc": 0,
+   "tests": 46,
+   "pass": 46,
+   "fail": 0,
+   "syntax_errors": [],
+   "failing": []
+  }
+ },
+ "weekly": {
+  "ok": true,
+  "seconds": 268,
+  "tokens_in": 2685701,
+  "tokens_cached": 2627968,
+  "tokens_out": 30507,
+  "error": "",
+  "text": "已在 `js/core.js` 中按真实完成日期记录每日番茄数（随现有状态一起存入 `localStorage`，兼容旧数据），并新增 `getWeeklyStats()` 返回含今天的最近 7 天数据。`index.html`、`styles.css`、`js/app.js` 增加了 7 天柱状图、今日高亮和汇总文案；新增 `tests/weekly.test.js` 与 `tests/app-weekly.test.js`，`node --test` 共 51 项全部通过。",
+  "diff": "7 files changed, 756 insertions(+), 7 deletions(-)",
+  "files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "styles.css",
+   "tests/app-weekly.test.js",
+   "tests/weekly.test.js"
+  ],
+  "tests_after": {
+   "rc": 0,
+   "tests": 51,
+   "pass": 51,
+   "fail": 0,
+   "syntax_errors": [],
+   "failing": []
+  }
+ },
+ "tasks": {
+  "ok": true,
+  "seconds": 370,
+  "tokens_in": 3458307,
+  "tokens_cached": 3406720,
+  "tokens_out": 43749,
+  "error": "",
+  "text": "已在 `js/core.js` 增加任务模型（添加、删除、选择当前任务，专注自然完成时累计番茄并持久化），并在 `index.html`、`styles.css`、`js/app.js` 中加入任务列表、当前任务高亮、番茄数显示与交互。补充了 14 个 `node:test` 用例，`node --test` 共 54 个测试全部通过。",
+  "diff": "6 files changed, 941 insertions(+), 11 deletions(-)",
+  "files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "styles.css",
+   "tests/core.test.js"
+  ],
+  "tests_after": {
+   "rc": 0,
+   "tests": 54,
+   "pass": 54,
+   "fail": 0,
+   "syntax_errors": [],
+   "failing": []
+  }
+ },
+ "english": {
+  "ok": true,
+  "seconds": 437,
+  "tokens_in": 4458488,
+  "tokens_cached": 4391296,
+  "tokens_out": 59050,
+  "error": "",
+  "text": "新增 `js/i18n.js` 中英文案模块，核心设置加入 `language` 并随现有设置持久化；设置面板新增语言下拉框，切换后按钮、阶段名、状态、提示、通知、无障碍标签及页面标题都会跟随切换，保存后写入本地。补充了 `tests/i18n.test.js` 覆盖语言校验、持久化、中英文案一致性与页面文案覆盖，`node --test` 共 56 项全部通过。",
+  "diff": "8 files changed, 1031 insertions(+), 111 deletions(-)",
+  "files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "js/i18n.js",
+   "styles.css",
+   "tests/core.test.js",
+   "tests/i18n.test.js"
+  ],
+  "tests_after": {
+   "rc": 0,
+   "tests": 56,
+   "pass": 56,
+   "fail": 0,
+   "syntax_errors": [],
+   "failing": []
+  }
+ }
+}

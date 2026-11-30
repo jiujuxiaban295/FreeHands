@@ -1,0 +1,63 @@
+{
+ "path": "(this shell's PATH, not recorded)",
+ "home_overridden": false,
+ "tools": {
+  "curl": "/usr/bin/curl",
+  "bash": "/bin/bash",
+  "npm": "~/.local/bin/npm",
+  "node": "~/.local/bin/node",
+  "brew": "/opt/homebrew/bin/brew",
+  "node_version": "26.8.2"
+ },
+ "harnesses": [
+  {
+   "harness": "agy",
+   "role": "planner",
+   "freehands_starts": "agy acp (looked up on PATH)",
+   "on_path": "~/.local/bin/agy",
+   "found_elsewhere": [],
+   "launchable": true,
+   "version": "1.5.19",
+   "version_seconds": 0.309,
+   "verified_version": "1.5.18",
+   "drift": true,
+   "login": "unknown: no local status command, needs a real session (freehands.probe)",
+   "state": "ok"
+  },
+  {
+   "harness": "dsh",
+   "role": "implementer",
+   "freehands_starts": "$FREEHANDS_DSH, else the DeepSeek Harness app's bundled CLI, else dsh on PATH",
+   "on_path": null,
+   "found_elsewhere": [
+    "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+   ],
+   "launchable": true,
+   "version": "0.2.2-rc.5",
+   "version_seconds": 0.201,
+   "verified_version": "0.2.2-rc.5",
+   "drift": false,
+   "login": "unknown: no local status command, needs a real session (freehands.probe)",
+   "state": "ok"
+  },
+  {
+   "harness": "codex",
+   "role": "reviewer",
+   "freehands_starts": "codex exec (looked up on PATH)",
+   "on_path": "~/.local/bin/codex",
+   "found_elsewhere": [],
+   "launchable": true,
+   "version": "0.172.0",
+   "version_seconds": 0.035,
+   "verified_version": "0.172.0",
+   "drift": false,
+   "login": {
+    "ok": true,
+    "says": "Logged in using ChatGPT",
+    "seconds": 0.068
+   },
+   "state": "ok"
+  }
+ ],
+ "seconds": 0.628
+}

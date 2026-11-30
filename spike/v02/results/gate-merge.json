@@ -1,0 +1,121 @@
+[
+ {
+  "first": "weekly",
+  "second": "tasks",
+  "shared_files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "styles.css"
+  ],
+  "conflict": true,
+  "files": [
+   "README.md",
+   "js/app.js",
+   "js/core.js",
+   "styles.css"
+  ],
+  "hunks": 9,
+  "lines": 524
+ },
+ {
+  "first": "weekly",
+  "second": "sounds",
+  "shared_files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "styles.css"
+  ],
+  "conflict": true,
+  "files": [
+   "README.md",
+   "js/app.js",
+   "js/core.js"
+  ],
+  "hunks": 5,
+  "lines": 26
+ },
+ {
+  "first": "weekly",
+  "second": "english",
+  "shared_files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "styles.css"
+  ],
+  "conflict": true,
+  "files": [
+   "README.md",
+   "js/app.js",
+   "js/core.js"
+  ],
+  "hunks": 5,
+  "lines": 24
+ },
+ {
+  "first": "tasks",
+  "second": "sounds",
+  "shared_files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "styles.css",
+   "tests/core.test.js"
+  ],
+  "conflict": true,
+  "files": [
+   "README.md",
+   "js/app.js",
+   "js/core.js"
+  ],
+  "hunks": 5,
+  "lines": 25
+ },
+ {
+  "first": "tasks",
+  "second": "english",
+  "shared_files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "styles.css",
+   "tests/core.test.js"
+  ],
+  "conflict": true,
+  "files": [
+   "README.md",
+   "js/app.js",
+   "js/core.js"
+  ],
+  "hunks": 7,
+  "lines": 67
+ },
+ {
+  "first": "sounds",
+  "second": "english",
+  "shared_files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js",
+   "styles.css",
+   "tests/core.test.js"
+  ],
+  "conflict": true,
+  "files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js"
+  ],
+  "hunks": 11,
+  "lines": 47
+ }
+]

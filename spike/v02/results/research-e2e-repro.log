@@ -1,0 +1,28 @@
+== 6dace48 T-1 round 0: 实现零依赖中文番茄
+WRONG overdue focus, auto break: break has 3:00 left  (got {"mode":"shortBreak","left":300})
+WRONG focus ended 23:55, seen 08:00 next day: today's count is 0  (got {"completedFocusToday":1})
+WRONG away 6.5 min with both auto-starts: focus with 0:30 left  (got {"mode":"shortBreak","left":300})
+WRONG pause an overdue focus before a tick: counted  (got {"completedFocusToday":0,"mode":"focus"})
+WRONG 3 done, skip the 4th, finish the next: long break  (got {"afterSkip":"longBreak","mode":"shortBreak","cycle":1})
+ok    reload during the long break, finish the next focus: short break
+== 6258d1a T-2 round 1: 修复提示音中途开启
+WRONG overdue focus, auto break: break has 3:00 left  (got {"mode":"shortBreak","left":300})
+WRONG focus ended 23:55, seen 08:00 next day: today's count is 0  (got {"completedFocusToday":1})
+WRONG away 6.5 min with both auto-starts: focus with 0:30 left  (got {"mode":"shortBreak","left":300})
+ok    pause an overdue focus before a tick: counted
+WRONG 3 done, skip the 4th, finish the next: long break  (got {"afterSkip":"longBreak","mode":"shortBreak","cycle":1})
+ok    reload during the long break, finish the next focus: short break
+== cc8d7bd T-2 round 2: 修复自动衔接阶段按
+ok    overdue focus, auto break: break has 3:00 left
+ok    focus ended 23:55, seen 08:00 next day: today's count is 0
+WRONG away 6.5 min with both auto-starts: focus with 0:30 left  (got {"mode":"shortBreak","left":0})
+ok    pause an overdue focus before a tick: counted
+ok    3 done, skip the 4th, finish the next: long break
+ok    reload during the long break, finish the next focus: short break
+== acedcfd T-2 round 3: 修复后台长时间停留
+ok    overdue focus, auto break: break has 3:00 left
+ok    focus ended 23:55, seen 08:00 next day: today's count is 0
+ok    away 6.5 min with both auto-starts: focus with 0:30 left
+ok    pause an overdue focus before a tick: counted
+ok    3 done, skip the 4th, finish the next: long break
+ok    reload during the long break, finish the next focus: short break

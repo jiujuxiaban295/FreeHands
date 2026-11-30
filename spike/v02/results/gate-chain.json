@@ -1,0 +1,120 @@
+[
+ {
+  "merge": "sounds",
+  "after": [],
+  "conflict": false,
+  "tests": {
+   "rc": 0,
+   "tests": 46,
+   "pass": 46,
+   "fail": 0,
+   "syntax_errors": [],
+   "failing": []
+  },
+  "expected_tests": 46
+ },
+ {
+  "merge": "weekly",
+  "after": [
+   "sounds"
+  ],
+  "conflict": true,
+  "files": [
+   "README.md",
+   "js/app.js",
+   "js/core.js"
+  ],
+  "hunks": 5,
+  "lines": 26,
+  "resolve": {
+   "ok": true,
+   "seconds": 38,
+   "tokens_in": 337582,
+   "tokens_cached": 292480,
+   "tokens_out": 2980,
+   "error": "",
+   "text": "已解决三处冲突：`js/core.js` 同时保留提示音类型常量与 7 天统计常量，`js/app.js` 合并界面元素列表，`README.md` 的功能、测试与文件说明两边内容全部保留。`node --test` 已全部通过（57 项，0 失败）。"
+  },
+  "markers_left": [],
+  "tests": {
+   "rc": 0,
+   "tests": 57,
+   "pass": 57,
+   "fail": 0,
+   "syntax_errors": [],
+   "failing": []
+  },
+  "expected_tests": 57
+ },
+ {
+  "merge": "tasks",
+  "after": [
+   "sounds",
+   "weekly"
+  ],
+  "conflict": true,
+  "files": [
+   "README.md",
+   "js/app.js",
+   "js/core.js",
+   "styles.css"
+  ],
+  "hunks": 10,
+  "lines": 535,
+  "resolve": {
+   "ok": true,
+   "seconds": 76,
+   "tokens_in": 728949,
+   "tokens_cached": 684800,
+   "tokens_out": 9335,
+   "error": "",
+   "text": "冲突都按“两边都保留，并接通相关逻辑”的方式解决：`core.js` 同时保留提示音、近 7 天统计和任务数据，并把 `dailyCounts`、`tasks`、`currentTaskId` 一起持久化；`app.js` 每次渲染时同时更新柱状图和任务列表；`styles.css` 与 `README.md` 也并列保留两套功能。运行 `node --test` 后，71 项测试全部通过。"
+  },
+  "markers_left": [],
+  "tests": {
+   "rc": 0,
+   "tests": 71,
+   "pass": 71,
+   "fail": 0,
+   "syntax_errors": [],
+   "failing": []
+  },
+  "expected_tests": 71
+ },
+ {
+  "merge": "english",
+  "after": [
+   "sounds",
+   "weekly",
+   "tasks"
+  ],
+  "conflict": true,
+  "files": [
+   "README.md",
+   "index.html",
+   "js/app.js",
+   "js/core.js"
+  ],
+  "hunks": 14,
+  "lines": 116,
+  "resolve": {
+   "ok": true,
+   "seconds": 366,
+   "tokens_in": 5398746,
+   "tokens_cached": 5326208,
+   "tokens_out": 36512,
+   "error": "",
+   "text": "已解决：合并了 README 两边的说明；在 `index.html` 中保留统计、任务和提示音控件，并为新增界面补齐中英文文案；在 `core.js` 中同时保留语言、提示音、周统计和任务设置；在 `app.js` 中保留周统计和任务记账，并把周几、任务、通知、试听等动态文案统一接入 i18n，语言切换时重新渲染。已运行 `node --test`，全部 87 项测试通过。"
+  },
+  "markers_left": [],
+  "tests": {
+   "rc": 0,
+   "tests": 87,
+   "pass": 87,
+   "fail": 0,
+   "syntax_errors": [],
+   "failing": []
+  },
+  "expected_tests": 87
+ }
+]

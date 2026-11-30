@@ -1,0 +1,34 @@
+
+== This machine
+   system: Darwin arm64
+   brew: none   curl: /usr/bin/curl   npm: none (node none)
+   uv: none   pipx: none   python: /usr/bin/python3 3.9
+   terminal: none (the real installer would print this plan and stop, unless run with --yes)
+
+== Harnesses
+   agy: missing
+   dsh: found /Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh, version 0.2.2-rc.5, NOT on PATH: FreeHands must use the absolute path
+   codex: missing
+
+== Install the missing harnesses
+   the real installer asks once: 'Install agy codex? [Y/n]'  (one answer for all, no sudo)
+   agy:
+   would run: curl -fsSL https://antigravity.google/cli/install.sh | bash
+   then: check again, and stop with the command's own output if it failed
+   codex: cannot install by itself -> needs brew or npm (or Codex's standalone installer)
+
+== Install FreeHands
+   would run: curl -LsSf https://astral.sh/uv/install.sh | sh && uv tool install <freehands package or git URL>
+
+== Record what was found
+   the record FreeHands would read at start, so a desktop launch with a short PATH still finds them:
+   {"agy": "", "dsh": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh", "codex": ""}
+
+== Sign in (cannot be done for you)
+   codex: after installing, run: codex login  (opens the browser)
+   agy: no local way to tell; first run of 'agy' signs in with a Google account in the browser
+   dsh: no local way to tell; set the DeepSeek API key in 'dsh web' settings
+
+== Last: the same check FreeHands runs at every start
+   would run: freehands doctor   (here: python3 spike/v02/doctor.py)
+

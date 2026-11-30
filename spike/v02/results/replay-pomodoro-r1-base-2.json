@@ -1,0 +1,50 @@
+[
+  {
+    "label": "pomodoro-T-2-r1-formal-r1-base-2",
+    "case": "pomodoro:T-2:1",
+    "variant": "formal",
+    "harness": "codex",
+    "model": "gpt-6.1-terra",
+    "effort": "medium",
+    "purpose": "review",
+    "ok": false,
+    "seconds": 34.0,
+    "tokens_in": 0,
+    "tokens_cached": 0,
+    "tokens_out": 0,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task"
+    ],
+    "error": "{\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:50 AM.\"}} | the account's usage limit was hit (timed); not nudged",
+    "final_text": "The core test suite passes. I’m checking the integration behavior around delayed callbacks and the date change, where the displayed statistics depend on when each phase actually ended.",
+    "limited": "timed",
+    "task_status": "in_review",
+    "test_runs": [
+      {
+        "ran": 29,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0,
+        "runner": "node"
+      }
+    ],
+    "defects": [],
+    "prior": [
+      {
+        "id": "D-1",
+        "status": "fixed"
+      },
+      {
+        "id": "D-2",
+        "status": "fixed"
+      }
+    ],
+    "tmp_left": [],
+    "scheduler_output": "  [R-1 review] codex: FAILED in 34s, 0 in (0 cached) / 0 out tokens, onto calls: get_task — hit its account's usage limit; codex@gpt-6.1-terra paused until 03:50\n      error: {\"type\": \"turn.failed\", \"error\": {\"message\": \"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:50 AM.\"}} | the account's usage limit was hit (timed); not nudged\n",
+    "run_label": "r1-base-2",
+    "minutes": 0.57,
+    "outcome": "no verdict (usage limit)"
+  }
+]

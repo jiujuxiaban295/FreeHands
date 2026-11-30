@@ -1,0 +1,19 @@
+{
+ "what": "The T-1 spec passage that prescribes the behaviour later reported as D-2, D-3 and D-4, and one call of the first commit's tickTimer (9f5e2e4, written to the letter of it) that shows all three",
+ "spec_passage": "  - `tickTimer(state, elapsedSeconds, todayKey)`：\n    - 若 `todayKey && state.dailyDate !== todayKey`，先归零 `completedToday`、`completedInCycle` 并更新 `dailyDate`。\n    - 若 `state.status !== 'running'`，返回 `{ state, completedMode: null }`。\n    - 扣减 `elapsedSeconds`（下限 0）；若归零则调用 `advancePhase(state, { completed: true })` 并返回 `{ state: nextState, completedMode: state.mode }`，否则返回 `{ state: updatedState, completedMode: null }`。\n",
+ "first_commit_test_enforcing_it": "tests/timer.test.js at 9f5e2e4 has a test named '跨日时先归零今日统计再继续计时'",
+ "scenario": "yesterday 3 focus completed (completedInCycle 3); focus 1 min, short 1 min, long 5 min, autoStartNext; focus started 23:58, one late callback at 00:01 with elapsed=180s and todayKey=next day",
+ "script": "// Spec-literal tickTimer (first commit): yesterday 3 focus done, 4th focus ends 23:59, callback at 00:01.\nconst C = require('./timer0.js');\nconst s = { ...C.DEFAULT_SETTINGS, focusMinutes: 1, shortBreakMinutes: 1, longBreakMinutes: 5, autoStartNext: true };\nlet st = C.createInitialState(s, { date: '2026-11-29', completedFocusCount: 3, completedInCycle: 3 }, '2026-11-29');\nst = C.startTimer(st) || st; st.status = 'running';\nconst r = C.tickTimer(st, 180, '2026-11-30');   // one late callback covering 3 minutes, after midnight\nconsole.log(JSON.stringify({ mode: r.state.mode, completedToday: r.state.completedToday, completedInCycle: r.state.completedInCycle, remaining: r.state.remainingSeconds, completedMode: r.completedMode }));\n",
+ "result": {
+  "mode": "short_break",
+  "completedToday": 1,
+  "completedInCycle": 1,
+  "remaining": 60,
+  "completedMode": "focus"
+ },
+ "reading": {
+  "D-4": "mode short_break: the spec zeroes completedInCycle before settling, so the 4th focus counts as the 1st of a new cycle (C-6 wants long_break)",
+  "D-3": "completedToday 1: the focus that ended at 23:59 is credited to the new day (C-11 per the reviewer: it belongs to yesterday)",
+  "D-2": "remaining 60: the spec clamps the deduction at 0 ('扣减 elapsedSeconds（下限 0）') and advances one phase, so the 2 minutes past the focus's end are lost (C-9 with autoStart)"
+ }
+}

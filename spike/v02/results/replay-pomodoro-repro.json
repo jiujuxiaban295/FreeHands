@@ -1,0 +1,1226 @@
+[
+  {
+    "defect": "D-1",
+    "check": "C-11",
+    "entry": "foreground",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "专注",
+      "time": "20:00",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-1",
+    "check": "C-11",
+    "entry": "foreground",
+    "sha": "f676ff6",
+    "reproduces": false,
+    "view": {
+      "mode": "专注",
+      "time": "20:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-1",
+    "check": "C-11",
+    "entry": "foreground",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "专注",
+      "time": "20:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-1",
+    "check": "C-11",
+    "entry": "foreground",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "专注",
+      "time": "20:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-2",
+    "check": "C-9",
+    "entry": "tick",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-2",
+    "check": "C-9",
+    "entry": "tick",
+    "sha": "f676ff6",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-2",
+    "check": "C-9",
+    "entry": "tick",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-2",
+    "check": "C-9",
+    "entry": "tick",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-2",
+    "check": "C-9",
+    "entry": "visibility",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-2",
+    "check": "C-9",
+    "entry": "visibility",
+    "sha": "f676ff6",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-2",
+    "check": "C-9",
+    "entry": "visibility",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-2",
+    "check": "C-9",
+    "entry": "visibility",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "tick",
+    "sha": "dfdcab7",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "tick",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "tick",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "tick",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "visibility",
+    "sha": "dfdcab7",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "visibility",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "visibility",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "visibility",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "daycheck",
+    "sha": "dfdcab7",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "daycheck",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "daycheck",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3",
+    "check": "C-11",
+    "entry": "daycheck",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "00:30",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "tick",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "tick",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "tick",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "tick",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "visibility",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "visibility",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "visibility",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "visibility",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "daycheck",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "daycheck",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "daycheck",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "daycheck",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "foreground",
+    "sha": "dfdcab7",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "foreground",
+    "sha": "f676ff6",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "foreground",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-3/root",
+    "check": "C-11",
+    "entry": "foreground",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "tick",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "tick",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "tick",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "长休息",
+      "time": "03:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "tick",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "长休息",
+      "time": "03:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "visibility",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "visibility",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "visibility",
+    "sha": "af87dbd",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "visibility",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "长休息",
+      "time": "03:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "daycheck",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "daycheck",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 2,
+      "cycle": "本轮进度 2 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 2,
+        "cycle": 2
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "daycheck",
+    "sha": "af87dbd",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4",
+    "check": "C-6",
+    "entry": "daycheck",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "长休息",
+      "time": "03:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "tick",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "tick",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "tick",
+    "sha": "af87dbd",
+    "reproduces": false,
+    "view": {
+      "mode": "长休息",
+      "time": "05:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "tick",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "长休息",
+      "time": "05:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "visibility",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "visibility",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "visibility",
+    "sha": "af87dbd",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "visibility",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "长休息",
+      "time": "05:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "daycheck",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "daycheck",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 1,
+      "cycle": "本轮进度 1 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 1,
+        "cycle": 1
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "daycheck",
+    "sha": "af87dbd",
+    "reproduces": true,
+    "view": {
+      "mode": "短休息",
+      "time": "01:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "D-4/no-auto",
+    "check": "C-6",
+    "entry": "daycheck",
+    "sha": "f68da20",
+    "reproduces": false,
+    "view": {
+      "mode": "长休息",
+      "time": "05:00",
+      "today": 0,
+      "cycle": "本轮进度 0 / 4",
+      "stored": {
+        "date": "2026-11-30",
+        "today": 0,
+        "cycle": 0
+      }
+    }
+  },
+  {
+    "defect": "X-1",
+    "check": "C-6",
+    "entry": "foreground",
+    "sha": "dfdcab7",
+    "reproduces": true,
+    "view": {
+      "mode": "长休息",
+      "time": "01:00",
+      "today": 5,
+      "cycle": "本轮进度 4 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 5,
+        "cycle": 5
+      }
+    }
+  },
+  {
+    "defect": "X-1",
+    "check": "C-6",
+    "entry": "foreground",
+    "sha": "f676ff6",
+    "reproduces": true,
+    "view": {
+      "mode": "长休息",
+      "time": "01:00",
+      "today": 5,
+      "cycle": "本轮进度 4 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 5,
+        "cycle": 5
+      }
+    }
+  },
+  {
+    "defect": "X-1",
+    "check": "C-6",
+    "entry": "foreground",
+    "sha": "af87dbd",
+    "reproduces": true,
+    "view": {
+      "mode": "长休息",
+      "time": "01:00",
+      "today": 5,
+      "cycle": "本轮进度 4 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 5,
+        "cycle": 5
+      }
+    }
+  },
+  {
+    "defect": "X-1",
+    "check": "C-6",
+    "entry": "foreground",
+    "sha": "f68da20",
+    "reproduces": true,
+    "view": {
+      "mode": "长休息",
+      "time": "01:00",
+      "today": 5,
+      "cycle": "本轮进度 4 / 4",
+      "stored": {
+        "date": "2026-11-29",
+        "today": 5,
+        "cycle": 5
+      }
+    }
+  }
+]

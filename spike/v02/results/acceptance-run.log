@@ -1,0 +1,224 @@
+# direction 3 (acceptance) spike run log, 2026-11-30. No model was called.
+
+===== spike tests: python3 -m unittest spike/v02/test_acceptance.py -v =====
+test_accepting_ends_it (spike.v02.test_acceptance.Accept.test_accepting_ends_it) ... ok
+test_g1_counts_acceptance_as_planned (spike.v02.test_acceptance.Accept.test_g1_counts_acceptance_as_planned) ... ok
+test_the_report_waits_for_the_person_and_main_already_has_the_work (spike.v02.test_acceptance.Accept.test_the_report_waits_for_the_person_and_main_already_has_the_work) ... ok
+test_while_it_waits_its_worktrees_are_gone_and_its_branches_kept (spike.v02.test_acceptance.Accept.test_while_it_waits_its_worktrees_are_gone_and_its_branches_kept) ... ok
+test_opt_in_silence_accepts_as_the_system (spike.v02.test_acceptance.AutoAccept.test_opt_in_silence_accepts_as_the_system) ... ok
+test_no_conflict_but_the_rework_built_on_the_other_requirements_file (spike.v02.test_acceptance.ConflictRefreshed.test_no_conflict_but_the_rework_built_on_the_other_requirements_file) ... ok
+test_the_second_merge_conflicts_and_a_person_is_asked (spike.v02.test_acceptance.ConflictWithoutHold.test_the_second_merge_conflicts_and_a_person_is_asked) ... ok
+test_the_new_one_carries_the_old_ones_context (spike.v02.test_acceptance.NewRequirement.test_the_new_one_carries_the_old_ones_context) ... ok
+test_the_old_one_waits_again_unchanged (spike.v02.test_acceptance.NewRequirement.test_the_old_one_waits_again_unchanged) ... ok
+test_the_words_become_a_new_requirement_verbatim (spike.v02.test_acceptance.NewRequirement.test_the_words_become_a_new_requirement_verbatim) ... ok
+test_a_requirement_on_other_files_goes_on (spike.v02.test_acceptance.Queue.test_a_requirement_on_other_files_goes_on) ... ok
+test_after_acceptance_the_held_one_starts_from_main_with_the_rework (spike.v02.test_acceptance.Queue.test_after_acceptance_the_held_one_starts_from_main_with_the_rework) ... ok
+test_one_on_the_same_files_waits_for_the_persons_answer (spike.v02.test_acceptance.Queue.test_one_on_the_same_files_waits_for_the_persons_answer) ... ok
+test_rework_after_main_moved_brings_main_in_first (spike.v02.test_acceptance.Queue.test_rework_after_main_moved_brings_main_in_first) ... ok
+test_silence_accepts_nothing (spike.v02.test_acceptance.Queue.test_silence_accepts_nothing) ... ok
+test_intake_rules (spike.v02.test_acceptance.Rules.test_intake_rules) ... ok
+test_no_feedback_no_intake_and_an_empty_send_back_is_refused (spike.v02.test_acceptance.Rules.test_no_feedback_no_intake_and_an_empty_send_back_is_refused) ... ok
+test_only_the_person_accepts_or_sends_back (spike.v02.test_acceptance.Rules.test_only_the_person_accepts_or_sends_back) ... ok
+test_the_send_back_limit (spike.v02.test_acceptance.Rules.test_the_send_back_limit) ... ok
+test_a_new_report_and_awaiting_again_then_accept (spike.v02.test_acceptance.SendBack.test_a_new_report_and_awaiting_again_then_accept) ... ok
+test_frozen_checks_the_person_check_is_their_words_and_the_planner_wrote_none (spike.v02.test_acceptance.SendBack.test_frozen_checks_the_person_check_is_their_words_and_the_planner_wrote_none) ... ok
+test_g1 (spike.v02.test_acceptance.SendBack.test_g1) ... ok
+test_the_integration_task_reworks_through_the_existing_loop (spike.v02.test_acceptance.SendBack.test_the_integration_task_reworks_through_the_existing_loop) ... ok
+test_the_second_merge_reaches_main (spike.v02.test_acceptance.SendBack.test_the_second_merge_reaches_main) ... ok
+test_the_words_are_stored_verbatim_as_the_persons (spike.v02.test_acceptance.SendBack.test_the_words_are_stored_verbatim_as_the_persons) ... ok
+test_unrecorded_refresh_is_undone_by_the_next_commit (spike.v02.test_acceptance.SoftResetTrap.test_unrecorded_refresh_is_undone_by_the_next_commit) ... ok
+
+----------------------------------------------------------------------
+Ran 26 tests in 37.239s
+
+OK
+
+===== git probe on a clone of the pomodoro repository: python3 spike/v02/acceptance.py git-probe <repo> <scratch> =====
+{
+ "remote_heads": [
+  "origin f68da20",
+  "origin/freehands/48d47d/R-1 f68da20",
+  "origin/freehands/48d47d/T-1 9f5e2e4",
+  "origin/main f68da20"
+ ],
+ "req_branch_is_main": true,
+ "main_same": {
+  "rework_starts_at": "f68da20",
+  "refresh_rc": 0,
+  "second_merge_ff_rc": 0,
+  "main_after": [
+   "42fdd80 rework round",
+   "f68da20 T-2 round 3: 修复后台挂起跨午夜时提前清零本轮进度导致第 4 次专注误入短休息的问题：计时运行中延迟跨日清零，由按阶段结束时刻补算的 catchUpTimer 结算，并补充回归测试。",
+   "af87dbd T-2 round 2: 修复后台回调跨午夜补算时把昨日完成的专注计入今日的问题：按各阶段实际结束时刻归属日期，并新增回归测试全部通过。"
+  ]
+ },
+ "main_moved": {
+  "rework_starts_at": "f68da20",
+  "refresh_rc": 0,
+  "second_merge_ff_rc": 0,
+  "main_after": [
+   "4b26212 rework round",
+   "7873cbf Merge main before rework",
+   "c46da96 R-2 merged"
+  ]
+ }
+}
+
+===== send-back on a copy of the pomodoro store (sqlite backup) + clone, fake agents: python3 spike/v02/acceptance.py real-store <home>/.freehands <repo> <scratch> NOTE =====
+{
+ "before": {
+  "status": "delivered",
+  "integ": {
+   "id": "T-2",
+   "status": "merged",
+   "round": 3,
+   "round_limit": 4
+  },
+  "main": "f68da20"
+ },
+ "send_back": {
+  "requirement_id": "R-1",
+  "status": "approved",
+  "note_id": "N-1",
+  "left": 2
+ },
+ "exit": 3,
+ "scheduler_output": [
+  "step 1: R-1 `approved`, the person sent it back (N-1)",
+  "  freehands/48d47d/R-1 brought up to main: f68da206ab (already up to date)",
+  "step 2: R-1 `approved`, the person sent it back (N-1)",
+  "  [R-1 intake] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_requirement, get_task, file_feedback",
+  "step 3: R-1 `approved`, T-1 `merged`, T-2 `rework`",
+  "  [R-1 implement] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_task, mark_fixed, submit_change",
+  "step 4: R-1 `approved`, T-1 `merged`, T-2 `rework`",
+  "  committed 9019908747 and sent to review",
+  "step 5: R-1 `approved`, T-1 `merged`, T-2 `in_review`",
+  "  [R-1 review] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_task, verify_fix, finish_review",
+  "step 6: R-1 `approved`, T-1 `merged`, T-2 `accepted`",
+  "  merged freehands/48d47d/R-1 into main at 9019908747",
+  "step 7: R-1 `approved`, T-1 `merged`, T-2 `merged`",
+  "  [R-1 report] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_task, write_report",
+  "",
+  "=== delivery report ===",
+  "交付了，打开就能用。",
+  "step 8: R-1 `awaiting_acceptance`",
+  "  WAITING FOR A PERSON — R-1 is delivered (report 2); look at it, then",
+  "    accept with: freehands accept R-1",
+  "    or send it back with: freehands rework R-1 --note WHAT-IS-WRONG (2 left)"
+ ],
+ "after": {
+  "status": "awaiting_acceptance",
+  "integ": {
+   "id": "T-2",
+   "status": "merged",
+   "round": 4,
+   "round_limit": 6
+  },
+  "checks_added": [
+   {
+    "id": "C-14",
+    "source": "human",
+    "text": "电脑合上睡了一晚，第二天打开，第 4 个番茄钟之后进的是短休息，不是长休息"
+   }
+  ],
+  "defects_new": [
+   {
+    "id": "D-5",
+    "task_id": "T-2",
+    "change_id": "CH-5",
+    "check_id": "C-14",
+    "file": "app.js",
+    "summary": "app.js: what the person describes still happens",
+    "status": "closed",
+    "failed_fixes": 0,
+    "fix_note": "fixed",
+    "verify_note": "checked",
+    "disputed": 0,
+    "dispute_reason": null,
+    "ruling_note": null,
+    "ruling_quote": null,
+    "closed_by": "reviewer"
+   }
+  ],
+  "changes": [
+   {
+    "id": "CH-2",
+    "sha": "dfdcab78630d63f433bb08c67151da4e304fdd73",
+    "round": 0,
+    "author": "system",
+    "summary": "the merged parts"
+   },
+   {
+    "id": "CH-3",
+    "sha": "f676ff6162734d6e5363d3f6445b9068574ada3d",
+    "round": 1,
+    "author": "dsh",
+    "summary": "修复了计时跨日时统计区不刷新、以及自动开始下一阶段因回调延迟而丢失已过时间的问题"
+   },
+   {
+    "id": "CH-4",
+    "sha": "af87dbd3d3fcf5b6f327515126a1f903c3880249",
+    "round": 2,
+    "author": "dsh",
+    "summary": "修复后台回调跨午夜补算时把昨日完成的专注计入今日的问题：按各阶段实际结束时刻归属"
+   },
+   {
+    "id": "CH-5",
+    "sha": "f68da206ab9be6d127d0d92af96054f06d49f11c",
+    "round": 3,
+    "author": "dsh",
+    "summary": "修复后台挂起跨午夜时提前清零本轮进度导致第 4 次专注误入短休息的问题：计时运行"
+   },
+   {
+    "id": "CH-6",
+    "sha": "9019908747947d656a6e13701438187257fe5e33",
+    "round": 4,
+    "author": "fake",
+    "summary": "done"
+   }
+  ],
+  "sessions_new": [
+   [
+    12,
+    "intake",
+    1
+   ],
+   [
+    13,
+    "implement",
+    1
+   ],
+   [
+    14,
+    "review",
+    1
+   ],
+   [
+    15,
+    "report",
+    1
+   ]
+  ],
+  "main_log": [
+   "9019908 T-2 round 4: done",
+   "f68da20 T-2 round 3: 修复后台挂起跨午夜时提前清零本轮进度导致第 4 次专注误入短休息的问题：计时运行中延迟跨日清零，由按阶段结束时刻补算的 catchUpTimer 结算，并补充回归测试。",
+   "af87dbd T-2 round 2: 修复后台回调跨午夜补算时把昨日完成的专注计入今日的问题：按各阶段实际结束时刻归属日期，并新增回归测试全部通过。",
+   "f676ff6 T-2 round 1: 修复了计时跨日时统计区不刷新、以及自动开始下一阶段因回调延迟而丢失已过时间的问题；全部验收场景验证通过，node --test tests/timer.test.js 的 29 项测试退出码为 0。"
+  ],
+  "g1": {
+   "planned": {
+    "submit_requirement": 1,
+    "approve_plan": 1,
+    "send_back": 1
+   },
+   "unplanned": 1,
+   "unplanned_after_delivery": 0,
+   "send_backs": 1
+  }
+ }
+}
+
+===== existing suite: python3 -m unittest discover tests =====
+Ran 628 tests in 580.818s
+OK
+python3 -m unittest discover tests  137.85s user 118.98s system 44% cpu 9:40.95 total

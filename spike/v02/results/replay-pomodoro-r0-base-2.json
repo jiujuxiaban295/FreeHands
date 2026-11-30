@@ -1,0 +1,61 @@
+[
+  {
+    "label": "pomodoro-T-2-r0-formal-r0-base-2",
+    "case": "pomodoro:T-2:0",
+    "variant": "formal",
+    "harness": "codex",
+    "model": "gpt-6.1-terra",
+    "effort": "medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 39.1,
+    "tokens_in": 313142,
+    "tokens_cached": 272640,
+    "tokens_out": 970,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查完成，已请求修改两个问题：\n\n- 运行中的计时跨过午夜后，页面可能继续显示昨天的完成数和本轮进度。\n- 开启自动开始后，如果后台标签页或电脑休眠导致回调延迟，下一阶段会丢失已经过去的时间。\n\n核心测试全部通过：29 项，退出码为 0。",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 29,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0,
+        "runner": "node"
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-11",
+        "file": "app.js",
+        "summary": "计时运行时跨过午夜，tickTimer 会将统计清零并保存，但 tick() 在未完成阶段时只调用 renderTimer()，页面上的今日数量和本轮圆点仍显示昨天的数据；之后定时跨日检查也不会更新它们，直到用户触发其他完整重绘。",
+        "status": "open",
+        "extreme": []
+      },
+      {
+        "id": "D-2",
+        "check_id": "C-9",
+        "file": "app.js",
+        "summary": "开启自动开始后，若后台标签页或电脑休眠导致计时回调在阶段结束几分钟后才执行，下一阶段的结束时间从恢复执行的当前时刻重新计算，丢失已过去的时间；例如专注到期后 3 分钟才回到页面，短休息仍从 05:00 开始。",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [R-1 review] codex: ok in 39s, 313,142 in (272,640 cached) / 970 out tokens, onto calls: get_task, report_defect, report_defect, finish_review\n",
+    "run_label": "r0-base-2",
+    "minutes": 0.65,
+    "outcome": "rejected"
+  }
+]
