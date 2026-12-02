@@ -1,4 +1,4 @@
-# v0.12 可行性 spike（2026-12-02）
+# v0.12 可行性 spike（第一轮 2026-12-02，第二轮 2026-12-03）
 
 这一组原型回答 [docs/v0.12-directions.md](../../docs/v0.12-directions.md) 里 S1 到 S4 能靠跑出来回答的部分。`freehands/`、`tests/`、`web/` 一行都没改：原型在运行时继承或调用正式代码。`refusals-audit.md` 是 spike 之前做的拒绝清单，原样保留。
 
@@ -9,6 +9,14 @@
 | `v012_store.py` | S1、S4 的存储原型：对话表、留言表和它们的动作 | 被 `replay_note.py` 引用 | 不花 |
 | `replay_note.py` | S1 + S4：两轮对话、从人的话来的检查项不能删、实现者改了没人预见的文件并留言、规划者放行、改动进了交付 | `python3 spike/v012/replay_note.py`（几秒） | 不花 |
 | `results/agy-probe.json` | `agy_probe.py` 的原始结果，本机路径已替换成 `<scratch>` | | |
+| `e1/agy_turn.py` | 第二轮 E1、E3：真实 agy 的一轮，新开或 `session/load` 载回，所有权限请求拒掉 | 见下面 E1 的步骤 | 花，每次一轮 |
+| `e1/planner_converse.md`、`e1/planner_plan.md` | E1：看不到代码的规划者的两段提示（对话、写计划） | 被拼进 agy 的输入 | |
+| `e1/scan_prompt.md` | E1：验收者扫描的提示，`{conversation}`、`{reading}` 由系统填 | 交给 `codex exec` | |
+| `results/e1/` | E1 的对话、规划者的理解、扫描报告、盲计划、对比、harness 调用记录 | | |
+| `e2_conflict.py` | 第二轮 E2：解冲突会话经过调度器（`E2Scheduler` 子类） | `python3 spike/v012/e2_conflict.py`（几秒；`today` 跑今天的调度器做对比） | 不花 |
+| `e2_store.py`、`e2_server.py`、`e2_agents.py` | E2 的存储子类、换了存储的 MCP 服务、假 harness 的脚本 | 被 `e2_conflict.py` 用 | 不花 |
+| `results/e2/` | E2 四种情形的结果（会话顺序、留言、主分支上的文件、调度器输出） | | |
+| `results/e3/agy-holes.json` | 第二轮 E3：agy 的工具清单、子代理、数据目录五轮探测 | | |
 
 ## 每个原型跑出来的结果
 
@@ -57,3 +65,39 @@
 | 交付后主分支上有没有测试的修改 | 没有 | 有 |
 
 这个回放没有经过调度器和假 harness：调度器那几步（建工作区、提交、合并、建集成任务）是脚本按 `_step_plan` 的顺序直接调用的。所以它证明的是存储规则和 git 路径能走通，不证明调度器的接法。
+
+## 第二轮
+
+### E1：看不到代码的规划者 + 一次扫描（真实 agy 3 轮、真实 Codex 1 次）
+
+评测的计分材料（约束清单、隐藏测试、人的意图、`.seed/trees`、`.seed/runs`）和项目路径都不能到 harness 手里，所以 E1 不是一个一键脚本，是按下面的步骤手动跑的。`<tmp>` 是 `mktemp -d` 建的目录。
+
+1. 在 m4-bench 工作区里调用 `evalset.workrepo.make('api-cache-purge', '<tmp>/repo')`。`run-tests` 里写着项目里的解释器路径：把那个 venv 拷到 `<tmp>/venv`，把 `run-tests` 改成用它，删掉 `.git` 重新 `git init` 提交一次，仓库里就没有项目路径了。
+2. 把 `agy_probe.py` 和 `e1/agy_turn.py` 拷到 `<tmp>/bin`。之后每条命令都先 `cd <tmp>`，用 `env -i HOME=… USER=… PATH=…` 起，命令行里不出现项目路径。
+3. 第 1 轮：`e1/planner_converse.md` 加需求原文，`python3 bin/agy_turn.py new <tmp>/planner io/t1.txt io/t1.json`（`<tmp>/planner` 是空目录）。
+4. 第 2 轮：人后补的那句话，`python3 bin/agy_turn.py load <tmp>/planner <会话编号> io/t2.txt io/t2.json`。
+5. 扫描：把对话和规划者的理解填进 `e1/scan_prompt.md`，`codex exec --json -s read-only -m gpt-6.1-terra -c model_reasoning_effort="medium" -c features.memories=false -c features.chronicle=false`（再加关浏览器、电脑操作插件的 `-c`）`--skip-git-repo-check -C <tmp>/repo -`，提示从标准输入给。
+6. 第 3 轮：`e1/planner_plan.md` 加扫描报告，`agy_turn.py load …`。
+
+结果：规划者第一轮就说方向定了，没有问题；扫描 101 秒；盲计划能照着做，检查项覆盖需求 15 条约束中的 15 条（评测计划 14 条）。对比在 `results/e1/5-comparison.md`，开销在 `results/e1/harness-log.json`。agy 三轮没有工具调用、没有权限请求；Codex 13 条命令里 12 条在仓库副本里，1 条读的是它自己的插件说明。
+
+### E2：解冲突会话经过调度器（不花 token）
+
+`e2_conflict.py` 用真的 `Scheduler`（子类 `E2Scheduler`）、真的存储（子类 `E2Store`，建在第一轮的 `V012Store` 上）和假 harness。假 harness 起 MCP 服务时，`e2_agents.py` 把它换成 `e2_server.py`：原样的 `freehands/mcp_server.py`，只是存储换成 `E2Store`。
+
+| 情形 | 结果 |
+|---|---|
+| `clean` | 第二个部分合并冲突 → 解冲突会话 → 合进需求分支 → 整体验收 → `awaiting_acceptance`；问人 0 次；`LANGS` 两种语言都在；测试文件没人改，主分支上的测试不通过（整体验收要抓的就是这种） |
+| `extra` | 同上，解冲突会话还改了测试文件并留了告知留言；主分支上的测试通过 |
+| `giveup` | 解冲突会话留要裁决的留言后结束 → 部分停在 `noted` → 规划者的 `notes` 会话拒绝并写明怎么解 → 第二个解冲突会话照着解完 → 同上；问人 0 次 |
+| `today` | 今天的调度器：两个部分对 `registry.py` 的改动都被丢掉（D1），交付里 `LANGS` 没变，也没人被问 |
+
+调度器和存储改了哪些、多少行，见 `docs/v0.12-directions.md` 的 E2 一节。
+
+### E3：agy 的搜索和子代理（真实 agy 5 轮）
+
+用 `e1/agy_turn.py` 在空目录里起 agy，旁边放一个带随机暗号的文件，所有权限请求拒掉。
+
+1. agy 1.5.19 没有文件搜索、列目录、按名找文件的工具（它列出的 18 个工具都在 `results/e3/agy-holes.json`）。
+2. 子代理读文件、跑 shell，权限请求都经同一个 ACP 连接到客户端，拒掉就失败。暗号没漏。
+3. agy 用 `read_file` 读自己数据目录（`~/.gemini/antigravity-cli/brain/`）里**别的会话**的记录，不发权限请求，读到了。这是新口子（D21）。
