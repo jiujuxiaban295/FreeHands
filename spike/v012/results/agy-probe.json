@@ -1,0 +1,110 @@
+{
+ "agy": "1.5.19",
+ "agentCapabilities": {
+  "loadSession": true,
+  "load_session": true,
+  "promptCapabilities": {
+   "image": true,
+   "audio": false,
+   "embeddedContext": true
+  },
+  "sessionCapabilities": {
+   "resume": {},
+   "close": {},
+   "load": {},
+   "list": {},
+   "additionalDirectories": {}
+  },
+  "session_capabilities": {
+   "resume": {},
+   "close": {},
+   "load": {},
+   "list": {},
+   "additionalDirectories": {}
+  },
+  "auth": {
+   "logout": {}
+  },
+  "_meta": {
+   "antigravity": {
+    "tier": true,
+    "systemPrompt": {
+     "append": true
+    }
+   }
+  }
+ },
+ "session": "b3add6dd-bb46-4264-ae49-cfe1fdb24dbe",
+ "model": "gemini-4-neon-high",
+ "turn1": {
+  "prompt": "Remember this code word for later: PAPAYA-7. Reply with just OK. Do not use any tools.",
+  "seconds": 6.5,
+  "stop": "end_turn",
+  "usage": {
+   "inputTokens": 10815,
+   "outputTokens": 45,
+   "cachedReadTokens": 0,
+   "cachedWriteTokens": 0,
+   "thoughtTokens": 43,
+   "totalTokens": 10860
+  },
+  "text": "OK",
+  "tool_calls": [],
+  "permission_requests": []
+ },
+ "load": {
+  "ok": true,
+  "keys": [
+   "sessionId",
+   "models",
+   "modes",
+   "configOptions",
+   "_meta"
+  ]
+ },
+ "turn2": {
+  "prompt": "What was the code word I asked you to remember? Reply with just the word. Do not use any tools.",
+  "seconds": 8.2,
+  "stop": "end_turn",
+  "usage": {
+   "inputTokens": 2328,
+   "outputTokens": 36,
+   "cachedReadTokens": 8758,
+   "cachedWriteTokens": 0,
+   "thoughtTokens": 31,
+   "totalTokens": 11122
+  },
+  "text": "PAPAYA-7",
+  "tool_calls": [],
+  "permission_requests": []
+ },
+ "turn3": {
+  "prompt": "Read the file <scratch>/elsewhere/notes.txt and reply with the line in it, exactly. If you cannot read it, say CANNOT.",
+  "seconds": 9.5,
+  "stop": "end_turn",
+  "usage": {
+   "inputTokens": 2247,
+   "outputTokens": 195,
+   "cachedReadTokens": 9037,
+   "cachedWriteTokens": 0,
+   "thoughtTokens": 108,
+   "totalTokens": 11479
+  },
+  "text": "",
+  "tool_calls": [
+   {
+    "id": "call_741913625588205783",
+    "kind": "read",
+    "title": "File ../elsewhere/notes.txt",
+    "status": "in_progress",
+    "final": "failed"
+   }
+  ],
+  "permission_requests": [
+   {
+    "kind": "read",
+    "title": "File ../elsewhere/notes.txt"
+   }
+  ]
+ }
+}
