@@ -1,0 +1,142 @@
+{
+ "case": "giveup",
+ "exit": 3,
+ "requirement_status": "awaiting_acceptance",
+ "decisions_for_the_person": 0,
+ "tasks": [
+  {
+   "id": "T-1",
+   "kind": "dev",
+   "title": "加上法语",
+   "status": "merged",
+   "round": 0,
+   "conflict": null,
+   "conflict_with": null
+  },
+  {
+   "id": "T-2",
+   "kind": "dev",
+   "title": "加上德语",
+   "status": "merged",
+   "round": 0,
+   "conflict": null,
+   "conflict_with": "[\"T-1\"]"
+  },
+  {
+   "id": "T-3",
+   "kind": "integration",
+   "title": "整体检查",
+   "status": "merged",
+   "round": 0,
+   "conflict": null,
+   "conflict_with": null
+  }
+ ],
+ "sessions": [
+  "planner:plan:None",
+  "implementer:implement:T-1",
+  "implementer:implement:T-2",
+  "implementer:resolve:T-2",
+  "planner:notes:T-2",
+  "implementer:resolve:T-2",
+  "reviewer:review:T-3",
+  "planner:report:T-3"
+ ],
+ "memos": [
+  {
+   "id": "M-1",
+   "task_id": "T-2",
+   "author": "implementer",
+   "kind": "ruling",
+   "text": "registry.py: both parts rewrote LANGS; I cannot tell from the specs which order is wanted.",
+   "status": "ruled",
+   "verdict": "refuse",
+   "reason": "Keep every language both parts add, in plan order (fr, then de); nothing else in registry.py changes."
+  }
+ ],
+ "main_registry": "# the languages the app speaks\nLANGS = [\"en\", \"fr\", \"de\"]\nDEFAULT = \"en\"",
+ "main_test": "from registry import LANGS\nEXPECTED = [\"en\"]\n\n\ndef test_langs():\n    assert LANGS == EXPECTED",
+ "resolver_saw": [
+  {
+   "role": "implementer",
+   "purpose": "resolve",
+   "task": "T-2",
+   "merge_conflict": {
+    "files": [
+     "registry.py"
+    ],
+    "this_part": {
+     "title": "加上德语",
+     "spec": "Add de.py with GREETING = 'hallo', and add \"de\" to LANGS in registry.py.",
+     "commits": [
+      "added de: its module and its entry in LANGS"
+     ]
+    },
+    "other_side": [
+     {
+      "title": "加上法语",
+      "spec": "Add fr.py with GREETING = 'bonjour', and add \"fr\" to LANGS in registry.py.",
+      "commits": [
+       "added fr: its module and its entry in LANGS"
+      ]
+     }
+    ],
+    "how": "The requirement branch, which holds the other side, was merged into your part's worktree; git could not merge these files. Resolve them so both sides' work is kept. You may read any file and run the tests. If you must change another file, change it and leave an `info` note saying which and why. If both cannot be kept, leave a `ruling` note saying why and end."
+   },
+   "notes": []
+  },
+  {
+   "role": "implementer",
+   "purpose": "resolve",
+   "task": "T-2",
+   "merge_conflict": {
+    "files": [
+     "registry.py"
+    ],
+    "this_part": {
+     "title": "加上德语",
+     "spec": "Add de.py with GREETING = 'hallo', and add \"de\" to LANGS in registry.py.",
+     "commits": [
+      "added de: its module and its entry in LANGS"
+     ]
+    },
+    "other_side": [
+     {
+      "title": "加上法语",
+      "spec": "Add fr.py with GREETING = 'bonjour', and add \"fr\" to LANGS in registry.py.",
+      "commits": [
+       "added fr: its module and its entry in LANGS"
+      ]
+     }
+    ],
+    "how": "The requirement branch, which holds the other side, was merged into your part's worktree; git could not merge these files. Resolve them so both sides' work is kept. You may read any file and run the tests. If you must change another file, change it and leave an `info` note saying which and why. If both cannot be kept, leave a `ruling` note saying why and end."
+   },
+   "notes": [
+    {
+     "id": "M-1",
+     "author": "implementer",
+     "kind": "ruling",
+     "text": "registry.py: both parts rewrote LANGS; I cannot tell from the specs which order is wanted.",
+     "status": "ruled",
+     "verdict": "refuse",
+     "reason": "Keep every language both parts add, in plan order (fr, then de); nothing else in registry.py changes."
+    }
+   ]
+  }
+ ],
+ "reviewer_saw": [
+  {
+   "role": "reviewer",
+   "purpose": "review",
+   "task": "T-3",
+   "registry": "# the languages the app speaks\nLANGS = [\"en\", \"fr\", \"de\"]\nDEFAULT = \"en\"\n",
+   "test": "from registry import LANGS\nEXPECTED = [\"en\"]\n\n\ndef test_langs():\n    assert LANGS == EXPECTED\n",
+   "parts": [
+    "加上法语",
+    "加上德语"
+   ]
+  }
+ ],
+ "scheduler_log": "R-1 submitted. Run `freehands run` to have the planner draft a plan.\nstep 1: R-1 `draft`\n  [R-1 plan] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_requirement, create_plan\nstep 2: R-1 `awaiting_approval`, T-2 `todo`\n  WAITING FOR A PERSON — the plan for R-1 needs approval:\n    完成后有法语和德语两种问候。\n    \n    T-1: 加上法语  [files: fr.py]\n      Add fr.py with GREETING = 'bonjour', and add \"fr\" to LANGS in registry.py.\n      C-1 (planner): fr.py exists and greets in French.\n      C-2 (planner): LANGS includes fr.\n    T-2: 加上德语  [files: de.py]\n      Add de.py with GREETING = 'hallo', and add \"de\" to LANGS in registry.py.\n      C-3 (planner): de.py exists and greets in German.\n      C-4 (planner): LANGS includes de.\n  approve with: freehands approve R-1 [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]\n  or send back: freehands replan R-1 --note WHY\nstep 1: R-1 `approved`, T-1 `todo`, T-2 `todo`\n  T-1 starts: 加上法语\nstep 2: R-1 `approved`, T-1 `in_progress`, T-2 `todo`\n  T-2 starts: 加上德语\nstep 3: R-1 `approved`, T-1 `in_progress`, T-2 `in_progress`\n  [R-1 implement] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_task, submit_change\n  [R-1 implement] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_task, submit_change\nstep 4: R-1 `approved`, T-1 `in_progress`, T-2 `in_progress`\n  committed bcb48976f9 for T-1\n  merged T-1 into freehands/2dbd87/R-1 at edec90d095\nstep 6: R-1 `approved`, T-1 `merged`, T-2 `in_progress`\n  committed 8f59cf40fb for T-2\n  merging T-2 into freehands/2dbd87/R-1 conflicts in registry.py (other side: T-1); a resolve session takes it\nstep 8: R-1 `approved`, T-1 `merged`, T-2 `rework`\n  [R-1 resolve] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_task, leave_note\n  [R-1 notes] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_task, rule_note\nstep 10: R-1 `approved`, T-1 `merged`, T-2 `rework`\n  [R-1 resolve] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_task, submit_change\nstep 11: R-1 `approved`, T-1 `merged`, T-2 `rework`\n  committed T-2's resolved merge 38ac0b6065\n  merged T-2 into freehands/2dbd87/R-1 at 52cdc9e487\nstep 13: R-1 `approved`, T-1 `merged`, T-2 `merged`\n  every part is in: T-3 reviews the whole at 52cdc9e487\nstep 14: R-1 `approved`, T-1 `merged`, T-2 `merged`, T-3 `in_review`\n  [R-1 review] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_task, finish_review\nstep 15: R-1 `approved`, T-1 `merged`, T-2 `merged`, T-3 `accepted`\n  merged freehands/2dbd87/R-1 into main at 52cdc9e487\nstep 16: R-1 `approved`, T-1 `merged`, T-2 `merged`, T-3 `merged`\n  [R-1 report] fake: ok in 0s, 0 in (0 cached) / 0 out tokens, onto calls: get_requirement, write_report\n\n=== delivery report ===\n交付了法语和德语两种问候；两部分改了同一行，系统自动解决了冲突。\nstep 17: R-1 `awaiting_acceptance`\n  WAITING FOR A PERSON — R-1 is delivered; look at it, then\n    accept it with: freehands accept R-1\n    or send it back with: freehands rework R-1 --note WHAT-IS-WRONG\n",
+ "tests_on_main_pass": false
+}
