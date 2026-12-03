@@ -29,6 +29,10 @@ REQ = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开
 def settle(store, rid: str) -> None:
     """Design 5.13: a plan needs a settled direction. Here the planner says so at once, with nothing asked."""
     store.act("agy", "planner", "reply", requirement_id=rid, kind="settled", reading="Build what the requirement says.")
+    # Design 5.14: the reviewer's scan of the code comes between the settled direction and the plan.
+    store.act("scheduler", "system", "begin_scan", requirement_id=rid)
+    store.act("codex", "reviewer", "report_scan", requirement_id=rid, asked="P1: what the requirement says",
+              code="nothing in the repository bears on it yet")
 
 
 class StoreCase(unittest.TestCase):

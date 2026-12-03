@@ -42,7 +42,7 @@ from freehands.adapters import fake  # noqa: E402
 from freehands.store import AWAITING, TALKING, RuleError, Store  # noqa: E402
 from freehands.web import timeline  # noqa: E402
 from tests import scenarios  # noqa: E402
-from tests.test_rules import CHECKS, StoreCase  # noqa: E402
+from tests.test_rules import CHECKS, StoreCase, scan  # noqa: E402
 from tests.test_v012_stage0 import Flow as Stage0Flow, evidence, lang_part  # noqa: E402
 from tests.test_v012_stage0 import implementer, reviewer  # noqa: E402,F401  (the scripted agents of the other roles)
 
@@ -338,6 +338,7 @@ class LateSentence(Flow):
         fresh = self.store()
         rid = fresh.act("human", "human", "submit_requirement", text=REQ)["requirement_id"]
         fresh.act("agy", "planner", "reply", requirement_id=rid, kind="settled", reading="r")
+        scan(fresh, rid)
         part = {**lang_part("fr"), "checks_from_person": [{"text": "德语也要。", "quote": "德语必须有"}]}
         with self.assertRaises(RuleError) as caught:
             fresh.act("agy", "planner", "create_plan", requirement_id=rid, summary="s", tasks=[part])
@@ -505,6 +506,7 @@ def strip_stage3(path: str) -> None:
     db = sqlite3.connect(path)
     db.execute("DROP TABLE turns")
     db.execute("DROP TABLE readings")
+    db.execute("DROP TABLE scans")  # stage 4's, which a store that old does not have either
     for table, column in (("requirements", "settled"), ("requirements", "start_now"), ("requirements", "read_turn"),
                           ("sessions", "resumed")):
         db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
@@ -598,7 +600,10 @@ class Talk(StoreCase):
         return self.do("planner", "reply", requirement_id=rid, kind="ask", text=text)
 
     def settle(self, rid: str, reading: str = "what they want") -> dict:
-        return self.do("planner", "reply", requirement_id=rid, kind="settled", reading=reading)
+        """The planner says the direction is settled; the reviewer's scan that follows (design 5.14) is in."""
+        said = self.do("planner", "reply", requirement_id=rid, kind="settled", reading=reading)
+        scan(self.s, rid)
+        return said
 
     def say(self, rid: str, text: str = A1) -> dict:
         return self.do("human", "say", requirement_id=rid, text=text)
@@ -931,7 +936,8 @@ class CommandLine(Flow):
 
 class Words(unittest.TestCase):
     def test_before_the_plan_the_planner_has_reply_and_no_escalate(self):
-        self.assertEqual(tools.tools_for("planner", "converse"), ["get_requirement", "get_conversation", "reply"])
+        self.assertEqual(tools.tools_for("planner", "converse"),
+                         ["get_requirement", "get_conversation", "get_scan", "reply"])
         shown = tools.tools_for("planner", "plan")
         for name in ("get_requirement", "create_plan", "reply", "request_research"):
             self.assertIn(name, shown)

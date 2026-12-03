@@ -872,6 +872,8 @@ class FakeEndToEnd(Case):
         self.store = Store(self.paths.db)
         self.rid = self.store.act("human", "human", "submit_requirement", text=REQ)["requirement_id"]
         self.store.act("agy", "planner", "reply", requirement_id=self.rid, kind="settled", reading=REQ)  # design 5.13
+        self.store.act("scheduler", "system", "begin_scan", requirement_id=self.rid)  # design 5.14
+        self.store.act("codex", "reviewer", "report_scan", requirement_id=self.rid, asked="P1", code="nothing yet")
         self.token = self.store.act("scheduler", "system", "begin_session", requirement_id=self.rid, task_id=None,
                                     agent="fake", role="planner", purpose="plan")["token"]
         self.sched = scheduler.Scheduler(self.store, self.paths, out=io.StringIO())

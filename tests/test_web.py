@@ -359,6 +359,8 @@ class PlanForThePerson(WebCase):
         try:
             rid = store.act("human", "human", "submit_requirement", text="分几部分做。")["requirement_id"]
             store.act("planner", "planner", "reply", requirement_id=rid, kind="settled", reading="分几部分做。")
+            store.act("scheduler", "system", "begin_scan", requirement_id=rid)  # design 5.14: scanned before the plan
+            store.act("codex", "reviewer", "report_scan", requirement_id=rid, asked="P1", code="nothing yet")
             made = store.act("planner", "planner", "create_plan", requirement_id=rid,
                              summary=PLAN_SUMMARY, tasks=list(parts))
             return rid, made["parts"]

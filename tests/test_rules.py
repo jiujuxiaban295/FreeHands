@@ -38,6 +38,12 @@ DESIGN_MATRIX = {
     "start": {"human"},
     "reply": {"planner"},
     "get_conversation": {"planner", "system"},
+    # v0.12, stage 4 (design 5.7, 5.14): the reviewer's scan of the code before the plan
+    "begin_scan": {"system"},
+    "report_scan": {"reviewer"},
+    "skip_scan": {"system"},
+    "end_scan": {"system"},
+    "get_scan": {"planner", "system"},
     "get_requirement": {"planner", "reviewer", "researcher", "system"},  # the reviewer: in the plan check (design 5.10)
     "get_task": {"planner", "implementer", "reviewer", "system"},
     "start_work": {"system"},
@@ -89,9 +95,19 @@ DESIGN_MATRIX = {
 }
 
 
-def settle(store, rid: str, reading: str = "Build what the requirement says.") -> None:
-    """The planner says the direction is settled, so that a plan can be made (design 5.13)."""
+def settle(store, rid: str, reading: str = "Build what the requirement says.", scanned: bool = True) -> None:
+    """The planner says the direction is settled, and the reviewer's scan of the code that follows is in, so that a
+    plan can be made (design 5.13, 5.14). `scanned=False` stops before the scan (tests/test_v012_scan.py)."""
     store.act(ACTOR["planner"], "planner", "reply", requirement_id=rid, kind="settled", reading=reading)
+    if scanned:
+        scan(store, rid)
+
+
+def scan(store, rid: str, **report) -> dict:
+    """The system begins the scan for the planner's latest reading, and the reviewer hands in its report."""
+    store.act(ACTOR["system"], "system", "begin_scan", requirement_id=rid)
+    return store.act(ACTOR["reviewer"], "reviewer", "report_scan", requirement_id=rid,
+                     **{"asked": "P1: what the requirement says", "code": "pager.py: nothing there yet", **report})
 
 
 class StoreCase(unittest.TestCase):
@@ -559,7 +575,10 @@ class Approval(StoreCase):
         (old,) = seen["plans"]
         self.assertEqual((old["task_id"], old["status"]), (self.tid, "void"))
         self.assertEqual([c["text"] for c in old["checks"]], CHECKS)
-        self.s.act_session(token, "reply", kind="settled", reading="paginate, and size < 1 is an error")
+        # The report the reviewer made for the first reading still covers this: the planner keeps it (design 5.14).
+        kept = self.s.act_session(token, "reply", kind="settled", reading="paginate, and size < 1 is an error",
+                                  rescan=False)
+        self.assertEqual(kept["scan"], "kept")
         new = self.s.act_session(token, "create_task", title="t2", spec="s", files=["pager.py"],
                                  checks=CHECKS + ["size < 1 raises ValueError"])["task_id"]
         self.assertNotEqual(new, self.tid)
@@ -1530,6 +1549,7 @@ class Decisions(StoreCase):
         self.assertEqual(seen["human_answers"], [])
         self.assertIsNone(seen["open_question"])
         self.s.act_session(token, "reply", kind="settled", reading="paginate; bad arguments raise ValueError")
+        scan(self.s, rid)  # design 5.14: the reviewer's scan comes between the settled direction and the plan
         self.s.act_session(token, "create_task", title="t", spec="s", files=["a.py"], checks=CHECKS)
         self.assertEqual(self.s.requirement(rid)["status"], "awaiting_approval")
 
@@ -1910,6 +1930,7 @@ class Durability(StoreCase):
         self.plan(rid)
         events = [(e["actor"], e["role"], e["action"], e["ok"]) for e in self.s.events()]
         self.assertEqual(events, [("person", "human", "submit_requirement", 1), ("agy", "planner", "reply", 1),
+                                  ("scheduler", "system", "begin_scan", 1), ("codex", "reviewer", "report_scan", 1),
                                   ("agy", "planner", "create_task", 0), ("agy", "planner", "create_task", 1)])
         detail = json.loads(self.s.events()[-1]["detail"])
         self.assertEqual(detail["result"]["task_id"], "T-1")

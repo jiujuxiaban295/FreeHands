@@ -21,7 +21,7 @@ ROLE_OF = {"human": "human", "planner": "planner", "implementer": "implementer",
            "researcher": "researcher", "system": "system"}
 PURPOSE = {"converse": "和人对话", "plan": "拆计划", "ruling": "裁定", "report": "写交付报告", "implement": "实现", "review": "验收",
            "intake": "看打回的意见", "resolve": "解决合并冲突", "align": "开工前核对计划", "settle": "处理核对意见",
-           "research": "找可以借鉴的现成项目"}
+           "research": "找可以借鉴的现成项目", "scan": "写计划前扫描代码"}
 BORROW_WORDS = {"code": "拷代码", "library": "用作依赖", "structure": "参考结构", "edge_cases": "参考边界情况"}
 
 
@@ -86,8 +86,25 @@ def timeline(store: Store, rid: str) -> list[dict]:
             if args.get("kind") == "ask":
                 items.append({**base, "kind": "say", "verb": "问人", "text": args.get("text", "")})
             else:
-                items.append({**base, "kind": "say", "verb": "认为方向定了，写下它对需求的理解",
+                kept = "（沿用已有的扫描报告，不再扫描）" if result.get("scan") == "kept" else ""
+                items.append({**base, "kind": "say", "verb": "认为方向定了，写下它对需求的理解" + kept,
                               "text": args.get("reading", "")})
+        elif a == "begin_scan":  # design 5.14: the scan of the code, between "settled" and the plan
+            items.append({**base, "kind": "system",
+                          "text": f"方向定了，写计划之前请验收者先扫描代码；系统交给验收者的是存储里的对话（{len(result.get('turns') or [])} 轮，"
+                                  "逐字）和规划者的理解，规划者改不了这两样"})
+        elif a == "report_scan":
+            parts = [("人要了什么", args.get("asked", "")), ("相关的代码在哪", args.get("code", "")),
+                     ("代码里还要人定的事", args.get("decide", "") or "没有"),
+                     ("规划者的理解和人的话不一致的地方", args.get("departs", "") or "没有")]
+            items.append({**base, "kind": "say", "verb": "扫描了代码，交回报告",
+                          "text": "\n\n".join(f"【{title}】\n{text}" for title, text in parts)})
+        elif a == "skip_scan":
+            items.append({**base, "kind": "system", "text": "仓库里还没有任何文件，没有代码可看：这次扫描记为跳过，规划者直接写计划"})
+        elif a == "end_scan":
+            items.append({**base, "kind": "system",
+                          "text": "扫描代码没有交回报告，规划者在没有报告的情况下写计划；计划给人看时会说明这一点。"
+                                  + (f"原因：{args.get('note', '')}" if args.get("note") else "")})
         elif a == "answer_decision":
             items.append({**base, "kind": "answer", "decision": args.get("decision_id"), "choice": result.get("choice"),
                           "text": args.get("note", ""), "check": args.get("new_check", ""),
@@ -330,7 +347,10 @@ def summary(store: Store) -> list[dict]:
 
 DOING = {"converse": "读你说的话", "plan": "拆计划", "ruling": "检查代码", "report": "写交付说明", "implement": "写代码", "review": "检查代码",
          "intake": "看你说的问题", "resolve": "合并别的改动", "align": "核对计划", "settle": "核对计划",
-         "research": "找有没有现成的可以借鉴"}
+         "research": "找有没有现成的可以借鉴", "scan": "看现有的代码"}
+# Design 5.14: said to the person above a plan that was made without the scan of the code, so they read it at the
+# moment they decide whether to approve. The system's words, not the planner's.
+NOT_SCANNED = "**提醒：**写这份计划之前，我没能先看一遍现有的代码（试了两次都没有完成）。计划是只凭你说的话写的，和现有代码对不上的地方，要到动手时才会发现。"
 
 
 def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict]:
@@ -361,11 +381,13 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
             say(e, "requirement", who="human", text=args.get("text", ""))
         elif a == "create_task":  # v0.1: one task, its summary written for the person
             task = store.task(result["task_id"])
-            say(e, "plan", who="freehands", summary=task["summary"] or "", voided=task["status"] == "void")
+            caveat = NOT_SCANNED + "\n\n" if result.get("scan") == "failed" else ""
+            say(e, "plan", who="freehands", summary=caveat + (task["summary"] or ""), voided=task["status"] == "void")
         elif a == "create_plan":  # the parts, checks and specs are for the implementers: work log only
             ids = list((result.get("parts") or {}).values())
             voided = bool(ids) and all(store.task(i)["status"] == "void" for i in ids)
-            say(e, "plan", who="freehands", summary=args.get("summary", ""), voided=voided)
+            caveat = NOT_SCANNED + "\n\n" if result.get("scan") == "failed" else ""
+            say(e, "plan", who="freehands", summary=caveat + args.get("summary", ""), voided=voided)
         elif a == "approve_plan":
             add = (args.get("add") or []) + [t for ts in (args.get("add_to") or {}).values() for t in ts]
             say(e, "approval", who="human", add=add, drop=[check_text(tid or _task_of_check(store, c), c)

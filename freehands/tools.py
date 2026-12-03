@@ -38,7 +38,11 @@ TOOLS = {
         "newest at the end, whether the person said to start, and whether the direction is settled. For "
         "the planner also: `notes` (what implementers and reviewers left for you, on every part, and how you "
         "ruled), `plan_changes` (what you changed in the plan after the person approved it), and on each part "
-        "`changed_beyond_the_plan` (files it changed that the plan did not name for it).",
+        "`changed_beyond_the_plan` (files it changed that the plan did not name for it), and `scan` once a reviewer "
+        "scanned the code for you (how it ended; get_scan has the report). For a reviewer that scans the code before "
+        "the plan, it returns only what the system hands it, exactly as stored: the requirement text, `conversation` "
+        "(every turn of the person's and the planner's, word for word and in order), `planner_reading`, and its own "
+        "earlier report if it scanned this requirement before.",
         annotations=READ),
     "get_conversation": tool(
         "get_conversation",
@@ -52,16 +56,60 @@ TOOLS = {
         "their language and in plain everyday words; put everything you need to ask into this one turn, and ask "
         "only what would change the plan. The work then waits for them, and your session ends. `settled`: the "
         "direction is settled (not every detail has to be); `reading` is what you understand they want, with "
-        "every assumption you make where they left something open. It is kept as your reading of the requirement, "
-        "and the plan comes next. Once the person said to start (`conversation.person_said_start`), `ask` is "
-        "refused: settle, and plan with what you have.",
+        "every assumption you make where they left something open. It is kept as your reading of the requirement; "
+        "a reviewer then scans the code with it and with the conversation, both handed over exactly as stored, and "
+        "the plan comes after, in a session of its own. Once the person said to start "
+        "(`conversation.person_said_start`), `ask` is refused: settle, and plan with what you have.",
         {"kind": {"type": "string", "enum": ["ask", "settled"]},
          "text": {**STR, "description": "For `ask`: what you say to the person. Markdown, no ids, no code unless it is "
                                         "the point. At most 6000 characters."},
          "reading": {**STR, "description": "For `settled`: your reading of the requirement, in your own words: what "
                                            "they want, what they said it must and must not do, and the assumptions "
-                                           "you make. At most 6000 characters."}},
+                                           "you make. At most 6000 characters."},
+         "rescan": {"type": "boolean",
+                    "description": "For `settled`, when a scan report exists already (`scan` in get_requirement). "
+                                   "True, the default: the reviewer scans the code again with your new reading. "
+                                   "False: the report you have still covers everything the person said since, so it "
+                                   "is kept and no scan is made. With no report to keep, the code is scanned either "
+                                   "way."}},
         ("kind",)),
+    "get_scan": tool(
+        "get_scan",
+        "Read the reviewer's scan of the code, made before the plan with the conversation and your reading: `status` "
+        "(`done`; `skipped`, the repository has no files yet; `failed`, the scan did not come back, and "
+        "`no_report_because` says why), which reading the report was made for, and `report`, its four sections: "
+        "`asked` (what the person asked, their words quoted), `code` (where the work lands: paths, names, "
+        "signatures, what the code does today, the project's own checks, traps), `decide` (what in the code the "
+        "person should still decide) and `departs` (where your reading departs from the person's words). A long "
+        "report comes back as the sizes of its sections: read each with `section`.",
+        {"section": {"type": "string", "enum": ["asked", "code", "decide", "departs"],
+                     "description": "One section only. Leave out for the whole report."}},
+        annotations=READ),
+    "report_scan": tool(
+        "report_scan",
+        "Hand in your scan of the repository, once, in four sections, in the person's language. Facts with file "
+        "paths, no plan. All or nothing: a refused report keeps nothing, and the refusal says what to change. Your "
+        "session ends with this call.",
+        {"asked": {**STR, "description": "What the person asked, from their words alone: every outcome, rule, "
+                                         "boundary and exclusion, one short line each, numbered P1, P2, ..., each "
+                                         "with their exact words quoted. At most 4000 characters."},
+         "code": {**STR, "description": "Where the work lands and what it must follow: file path, the class, "
+                                        "function, setting or test helper, its exact signature or shape, why it "
+                                        "matters here; what the code does today where the requirement depends on it; "
+                                        "the checks the project runs on these paths; what would make the most direct "
+                                        "way of writing or testing this fail; other places that mention the feature. "
+                                        "Only what you read; mark what you infer. If nothing in the repository bears "
+                                        "on the requirement, say so in one line. At most 8000 characters."},
+         "decide": {**STR, "description": "What in the code the person should still decide: only choices that change "
+                                          "what they get, that the code forces or makes non-obvious, and that the "
+                                          "conversation does not settle. For each: the question in plain words, the "
+                                          "options, what the code does today, the option you would pick. Empty if "
+                                          "there is none. At most 4000 characters."},
+         "departs": {**STR, "description": "Where the planner's reading departs from the person's words, or is silent "
+                                           "about something the code makes matter: quote the person, quote the "
+                                           "reading, say how they differ. Empty if the reading matches. At most "
+                                           "4000 characters."}},
+        ("asked", "code")),
     "get_task": tool(
         "get_task",
         "Read your task: its spec, the files the plan names for it (a hint, not a limit), its acceptance checks, the "
@@ -360,8 +408,11 @@ TOOLS = {
 BY_PURPOSE = {
     # v0.12, stage 3 (design 5.13): before the plan the planner talks with the person, a turn per session; once
     # the direction is settled it plans. Asking is `reply` here: `escalate` is for the work after approval.
-    ("planner", "converse"): ["get_requirement", "get_conversation", "reply"],
-    ("planner", "plan"): ["get_requirement", "get_conversation", "create_plan", "reply", "request_research"],
+    ("planner", "converse"): ["get_requirement", "get_conversation", "get_scan", "reply"],
+    # v0.12, stage 4 (design 5.14): between the two, a reviewer scans the code; the plan session reads its report.
+    ("reviewer", "scan"): ["get_requirement", "report_scan"],
+    ("planner", "plan"): ["get_requirement", "get_conversation", "get_scan", "create_plan", "reply",
+                          "request_research"],
     ("researcher", "research"): ["get_requirement", "add_reference", "finish_research"],
     # v0.12 (design 5.12): the planner rules on a task's notes, and may change what it planned while it does.
     ("planner", "ruling"): ["get_requirement", "get_task", "rule_note", "dismiss_defect", "extend_rounds",
