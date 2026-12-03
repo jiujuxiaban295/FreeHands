@@ -36,11 +36,18 @@ import time
 from . import adapters, gitops, prompts
 from .adapters.base import DEFAULT_CHURN_S, DEFAULT_STALL_S, DEFAULT_TIMEOUT_S, Launch, Run, kill_group
 from .adapters.dsh import FORBIDDEN
-from .store import AWAITING, TALKING, TERMINAL_REQUIREMENT, RuleError, Store
+from .store import AWAITING, SCAN_OVER, TALKING, TERMINAL_REQUIREMENT, RuleError, Store
 
 # A research session's hard limit: the person is waiting for the plan. Three minutes at first (E6); five since
 # M10's real runs (2026-11-30), where two of four researchers were cut off at three, reading, with nothing recorded.
 RESEARCH_TIMEOUT_S = 300
+# The scan before the plan (design 5.14): the person is waiting for the plan here too. The one scan of the spike
+# (E1, a large repository) took 101 seconds; ten minutes leaves room, and a scan cut off is tried once more.
+SCAN_TIMEOUT_S = 600
+SCAN_TRIES = 2  # scan sessions that end without a report before the plan is made without one
+# Files that only tell git what to do. A repository with nothing else at its top has no code to scan: a project
+# `freehands init` just made holds one .gitignore.
+NOT_CODE = (".gitignore", ".gitattributes", ".gitkeep")
 
 SYS = ("scheduler", "system")
 WAITING = 3
@@ -507,6 +514,9 @@ class Scheduler:
             self.start(rid, None, "planner", "converse", review)
             return "started"
         if req["status"] == "draft":
+            scan = self.store.scan(rid)
+            if scan is None or scan["status"] not in SCAN_OVER:  # design 5.14: settled, so the code is scanned first
+                return self.step_scan(rid, scan)
             research = self.store.research(rid)
             if research and research["status"] == "researching":  # design 5.11: after the questions, before the plan
                 return self.step_research(rid, research)
@@ -672,6 +682,45 @@ class Scheduler:
             self.review_at_main(rid)
             self.start(rid, None, "planner", "settle", self.paths.review_for(rid))
         return "started"
+
+    def step_scan(self, rid: str, scan: dict | None) -> str:
+        """The reviewer's scan of the code, between "the direction is settled" and the plan (design 5.14). It
+        cannot hold the plan up for good, and it never sends anybody to the person: a repository with nothing in
+        it is recorded as skipped; a session that ends without a report is tried once more; after that the scan
+        is recorded as failed and the planner plans without it (the person is told so where they read the plan).
+        An interrupted session and one cut short by a usage limit do not count as tries."""
+        has_code = self.has_code()
+        if scan is None or scan["status"] == "cancelled":
+            begun = self.store.act(*SYS, "begin_scan", requirement_id=rid)
+            self.say(f"  {rid}: the direction is settled; the reviewer scans the code before the plan "
+                     f"(scan #{begun['scan']}, for reading #{begun['reading']})")
+            if has_code:
+                return "continue"
+        if not has_code:
+            self.store.act(*SYS, "skip_scan", requirement_id=rid,
+                           note="the repository holds no files yet: there is no code to read")
+            self.say(f"  {rid}: no scan: the repository holds no files yet; planning goes on")
+            return "continue"
+        tried = [x for x in self.store.sessions(rid) if x["purpose"] == "scan" and x["ended"] is not None
+                 and x["started"] >= scan["started"] and not x["limited"] and "interrupted" not in (x["error"] or "")]
+        if len(tried) >= SCAN_TRIES:
+            last = tried[-1]
+            why = (last["error"] or "").strip()[:300] or "its session ended without handing in a report"
+            self.store.act(*SYS, "end_scan", requirement_id=rid,
+                           note=f"the reviewer's scan did not come back with a report, {len(tried)} times: {why}")
+            self.say(f"  {rid}: the scan did not come back with a report ({len(tried)} tries); the plan is made "
+                     "without it, and the person is told so with the plan")
+            return "continue"
+        self.room("reviewer")
+        self.review_at_main(rid)
+        self.start(rid, None, "reviewer", "scan", self.paths.review_for(rid))
+        return "started"
+
+    def has_code(self) -> bool:
+        """Is there anything in the main branch for a reviewer to read? Not in a project that was just made: no
+        files at all, or only the ones that tell git what to do."""
+        top = gitops.git(self.paths.repo, "ls-tree", "--name-only", self.main).splitlines()
+        return any(name not in NOT_CODE for name in top)
 
     def step_research(self, rid: str, row: dict) -> str:
         """The researcher, once the planner asked for it (design 5.11). It cannot hold the plan up: a session that
@@ -1222,7 +1271,14 @@ class Scheduler:
                 return req["status"] != "draft" or bool(req["settled"])
             if purpose == "plan":  # planned (or asked), or handed over to the researcher (design 5.11)
                 research = store.research(rid)
-                return req["status"] != "draft" or bool(research and research["status"] == "researching")
+                if req["status"] != "draft" or bool(research and research["status"] == "researching"):
+                    return True
+                # Or it gave a new reading in this session (the person spoke meanwhile): that reading is scanned
+                # before any plan (design 5.14), so the session has nothing left to do.
+                scan = store.scan(rid)
+                return bool(req["settled"]) and (scan is None or scan["status"] not in SCAN_OVER)
+            if purpose == "scan":  # handed in, or dropped because the person spoke meanwhile (design 5.14)
+                return not store._one("SELECT 1 FROM scans WHERE requirement_id = ? AND status = 'scanning'", rid)
             if purpose == "research":
                 research = store.research(rid)
                 return research is None or research["status"] != "researching"
@@ -1317,6 +1373,8 @@ class Scheduler:
                         effort=self.store.config(f"effort.{role}"))
         if purpose == "research":
             settings["timeout"] = float(self.store.config("research.timeout", str(RESEARCH_TIMEOUT_S)))
+        if purpose == "scan":
+            settings["timeout"] = float(self.store.config("scan.timeout", str(SCAN_TIMEOUT_S)))
 
         def body() -> None:
             """The session's thread. Everything that reads or writes the store here does it on this
@@ -1444,6 +1502,10 @@ def plan_lines(store: Store, rid: str) -> list[str]:
     tasks = [t for t in store._active_tasks(rid) if t["kind"] != "integration"]
     if not tasks:
         return ["(no task yet)"]
+    scan = store.scan(rid)
+    if scan and scan["status"] == "failed":  # design 5.14: said to the person where they read the plan
+        lines += ["NOTE: this plan was made without the reviewer's scan of the existing code: the scan did not come "
+                  "back with a report. It rests on the conversation alone.", ""]
     summary = store.requirement(rid).get("summary")
     if summary:
         lines.extend(summary.splitlines())
@@ -1485,6 +1547,15 @@ def report(store: Store, rid: str | None = None) -> list[str]:
                          f"time(s), the planner asked {sum(t['who'] == 'planner' for t in turns)} time(s)"
                          + (", the person said start" if any(t["kind"] == "start" for t in turns) else "")
                          + f" | planner sessions that went on from an earlier one: {sum(bool(x['resumed']) for x in sessions)}")
+        scans = store.scans(req["id"])
+        if scans:  # design 5.14: the scans of the code before the plan, and what they cost
+            made_for = {x["n"]: x["reading"] for x in scans}
+            kept = sum(1 for r in store.readings(req["id"]) if r["scan"] and made_for.get(r["scan"]) != r["n"])
+            ran = [x for x in sessions if x["purpose"] == "scan"]
+            lines.append(f"  scans of the code before the plan: {len(scans)} (" + ", ".join(
+                f"{sum(x['status'] == k for x in scans)} {k}" for k in ("done", "skipped", "failed", "cancelled", "scanning")
+                if any(x["status"] == k for x in scans)) + f"), kept for a later reading {kept} time(s) | scan sessions: "
+                f"{len(ran)}, {sum(x['seconds'] or 0 for x in ran):.0f}s, {sum(x['tokens_in'] or 0 for x in ran):,} tokens in")
         notes = [m for m in store.memos(req["id"]) if m["kind"] != "info"]
         if notes:  # design 5.12: what stopped for the planner, and how it ruled
             ruled = {v: sum(1 for m in notes if m["verdict"] == v) for v in ("let_through", "refuse")}

@@ -156,6 +156,19 @@ def settle_at_once(agent: Agent) -> str:
     return "settled"
 
 
+def scan_at_once(agent: Agent) -> str:
+    """What a scenario does in the scan before the plan (design 5.14) when it was written without one, or the test
+    is about something later: it reads what the system hands the reviewer and hands in a report that says only
+    that. A scenario that scans for itself sets `scans = True` on its function and is called for `scan` sessions
+    like for any other."""
+    brief = agent.call("get_requirement")
+    said = [t["text"] for t in brief["conversation"] if t["who"] == "person" and t["text"]]
+    agent.call("report_scan", asked="\n".join(f"P{i + 1}: {text}" for i, text in
+                                               enumerate([brief["requirement"]["text"], *said])),
+               code="(scripted scan: the repository was not read)")
+    return "scanned"
+
+
 class Refused(Exception):
     pass
 
@@ -173,6 +186,8 @@ def main() -> None:
         agent = Agent(server, os.environ["FREEHANDS_FAKE_ROLE"], os.environ["FREEHANDS_FAKE_PURPOSE"])
         if agent.purpose == "converse" and not getattr(scenario, "converses", False):
             text = settle_at_once(agent)
+        elif agent.purpose == "scan" and not getattr(scenario, "scans", False):
+            text = scan_at_once(agent)
         else:
             text = scenario(agent) or ""
         agent.remember()

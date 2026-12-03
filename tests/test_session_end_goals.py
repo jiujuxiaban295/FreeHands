@@ -124,6 +124,13 @@ class PlanGoal(GoalCase):
         self.do("planner", "get_requirement", requirement_id=rid)
         self.do("planner", "reply", requirement_id=rid, kind="settled", reading="1-based pages")
         self.assertTrue(reached(), "it said the direction is settled: the plan is next")
+        # Design 5.14: the scan comes first. A plan session has nothing to do until it is in, and ends at once.
+        self.assertTrue(self.goal(rid, None, "plan")(), "no scan yet: a plan session cannot plan")
+        scanning = self.goal(rid, None, "scan")
+        self.do("system", "begin_scan", requirement_id=rid)
+        self.assertFalse(scanning(), "the scan is under way")
+        self.do("reviewer", "report_scan", requirement_id=rid, asked="P1", code="pager.py: nothing there yet")
+        self.assertTrue(scanning(), "the report is in")
         self.assertFalse(self.goal(rid, None, "plan")())
 
 

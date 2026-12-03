@@ -65,6 +65,15 @@ the planner's questions until the plan is made. A plan needs a settled direction
 the plan shown says so instead of approving: the plan is voided, the conversation goes on, and the planner plans
 again. Between approval and delivery the person speaks only when asked.
 
+The scan before the plan (v0.12, stage 4, design 5.14): once the planner says the direction is settled, a reviewer
+reads the repository before any plan is written (`scans`, a session of purpose `scan`). The system hands it two
+things, and the planner can change neither: the conversation, every turn as it is kept in `turns`, and the
+planner's reading as it is kept in `readings`. The reviewer changes no code and hands in a report (`report_scan`):
+what the person asked, where the code is, what in the code the person should still decide, where the reading
+departs from the person's words. No plan is accepted before the scan that goes with the planner's latest reading
+has ended: with a report, or with the system's word on why there is none (a repository with no files yet; a scan
+that failed twice). Each new reading is scanned anew unless the planner says the report it has still covers it.
+
 Before the first part of a plan starts (direction 2, design 5.10): an aligner (a reviewer's session, `align`)
 flags conflicts and ambiguities in the parts' specs; the planner (`settle`) adopts each, revising the spec by
 exact replacement, or keeps it. Only opinions: checks are never touched, and nobody asks the person.
@@ -100,6 +109,10 @@ MAX_NOTED = 5  # times a task may stop for the planner, with no person asked abo
 MAX_NOTE = 1500  # characters of a note
 MAX_TURN = 6000  # characters of one turn of the planner's in the conversation, and of its reading
 PAGE_CHARS = 8000  # about how much of the conversation get_conversation returns in one call
+# The four sections of a scan report (design 5.14), and how long each may be: short enough that the planner's
+# harness shows a section whole. `asked` and `code` are needed; an empty `decide` or `departs` means "nothing".
+SCAN_SECTIONS = {"asked": 4000, "code": 8000, "decide": 4000, "departs": 4000}
+SCAN_OVER = ("done", "skipped", "failed")  # a scan that ended: with a report, or with the reason there is none
 NOTE_KINDS = ("info", "ruling", "person")
 # A limit of the system's that reaches the planner as a note. The second time the same one does, the person decides.
 LIMIT_TOPICS = ("failed_fix", "stalled", "rounds")
@@ -197,6 +210,10 @@ CREATE TABLE IF NOT EXISTS turns (
 CREATE TABLE IF NOT EXISTS readings (
     n INTEGER PRIMARY KEY AUTOINCREMENT, requirement_id TEXT NOT NULL REFERENCES requirements(id),
     text TEXT NOT NULL, after_turn INTEGER NOT NULL, ts REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS scans (
+    n INTEGER PRIMARY KEY AUTOINCREMENT, requirement_id TEXT NOT NULL REFERENCES requirements(id),
+    reading INTEGER NOT NULL, status TEXT NOT NULL, asked TEXT, code TEXT, decide TEXT, departs TEXT, note TEXT,
+    started REAL NOT NULL, ended REAL);
 CREATE TABLE IF NOT EXISTS events (
     n INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL,
     action TEXT NOT NULL, ok INTEGER NOT NULL, session INTEGER, detail TEXT NOT NULL);
@@ -211,6 +228,12 @@ ALLOWED = {
     "start": {"human"},
     "reply": {"planner"},
     "get_conversation": {"planner", "system"},
+    # v0.12, stage 4 (design 5.14): the reviewer's scan of the code, after the direction is settled, before the plan.
+    "begin_scan": {"system"},
+    "report_scan": {"reviewer"},
+    "skip_scan": {"system"},
+    "end_scan": {"system"},
+    "get_scan": {"planner", "system"},
     "answer_decision": {"human"},
     "get_requirement": {"planner", "reviewer", "researcher", "system"},
     "create_task": {"planner"},
@@ -263,7 +286,7 @@ ALLOWED = {
     "finish_research": {"researcher"},
     "end_research": {"system"},
 }
-READ_ONLY = {"get_requirement", "get_task", "get_conversation"}
+READ_ONLY = {"get_requirement", "get_task", "get_conversation", "get_scan"}
 # A handler may return facts for the event log alone under this key: the caller never sees them.
 LOG_ONLY = "_log_only"
 # Actions whose arguments are bound by the session, never chosen by the model.
@@ -457,7 +480,10 @@ class Store:
                 # requirement of an older store has no conversation: it reads as "not settled, nothing said".
                 ("requirements", "settled", "INTEGER NOT NULL DEFAULT 0"),
                 ("requirements", "start_now", "INTEGER NOT NULL DEFAULT 0"),
-                ("requirements", "read_turn", "INTEGER NOT NULL DEFAULT 0"), ("sessions", "resumed", "INTEGER"))
+                ("requirements", "read_turn", "INTEGER NOT NULL DEFAULT 0"), ("sessions", "resumed", "INTEGER"),
+                # v0.12, stage 4: the scan that goes with a reading (made for it, or an earlier one the planner
+                # kept). A reading of an older store has none: its scan is made before the next plan.
+                ("readings", "scan", "INTEGER"))
 
     def _missing_columns(self) -> list[tuple[str, str, str]]:
         have: dict[str, set[str]] = {}
@@ -799,6 +825,172 @@ class Store:
         return {**{k: v for k, v in view.items() if k != "turns"}, "turns": page, "more_after": more,
                 "of": len(view["turns"])}
 
+    # --- the scan before the plan (v0.12, stage 4, design 5.14) ---------------------------------------
+
+    def _latest_reading(self, rid: str) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM readings WHERE requirement_id = ? ORDER BY n DESC LIMIT 1", rid)
+
+    def _scan(self, rid: str) -> sqlite3.Row | None:
+        """The scan that goes with the planner's latest reading: the one made for it, or an earlier one the
+        planner kept when it gave that reading. None while the reading has none yet."""
+        reading = self._latest_reading(rid)
+        if reading is None or reading["scan"] is None:
+            return None
+        return self._one("SELECT * FROM scans WHERE n = ?", reading["scan"])
+
+    def _reported(self, rid: str) -> sqlite3.Row | None:
+        """The latest scan of this requirement that ended with a report."""
+        return self._one("SELECT * FROM scans WHERE requirement_id = ? AND status = 'done' ORDER BY n DESC LIMIT 1", rid)
+
+    def _scanned(self, rid: str) -> None:
+        """No plan before the scan that goes with the planner's latest reading has ended (design 5.14): with the
+        reviewer's report, or with the system's word on why there is none. The planner cannot make one go faster
+        or do without it; all it does is end its session, and the scheduler runs the scan."""
+        scan = self._scan(rid)
+        if scan is None or scan["status"] not in SCAN_OVER:
+            raise RuleError("the reviewer scans the code before the plan, and the scan for your latest reading has "
+                            "not ended yet" + (" (it is under way)" if scan is not None and scan["status"] == "scanning"
+                                               else "") + ". End your session now: the system runs the scan, and "
+                            "you make the plan in the session after it, where get_scan shows its report")
+
+    def _scanning(self, rid: str) -> sqlite3.Row:
+        row = self._one("SELECT * FROM scans WHERE requirement_id = ? AND status = 'scanning' ORDER BY n DESC LIMIT 1", rid)
+        if row is None:
+            raise RuleError("no scan of the code is under way on this requirement (it ended, or the person spoke "
+                            "meanwhile and it was dropped); end your session")
+        return row
+
+    def _begin_scan(self, ctx) -> dict:
+        """The system starts the scan that goes with the planner's latest reading. What the reviewer is handed is
+        fixed here, by number: that reading, and every turn said so far. Neither can change afterwards, since
+        nothing in the store changes a turn or a reading."""
+        rid = self._req_of(ctx)
+        req = self._requirement(rid)
+        if req["status"] != "draft" or not req["settled"]:
+            raise RuleError(f"requirement {rid} is `{req['status']}`" + ("" if req["settled"] else ", and the planner "
+                            "has not said the direction is settled") + "; the code is scanned once the direction is "
+                            "settled, before the plan")
+        reading = self._latest_reading(rid)
+        if reading is None:
+            raise RuleError(f"the planner has given no reading of {rid} yet")
+        current = self._scan(rid)
+        if current is not None and current["status"] != "cancelled":
+            raise RuleError(f"the planner's latest reading of {rid} has its scan already (it is `{current['status']}`)")
+        # One scan at a time: one still under way for an earlier reading has been overtaken by this reading.
+        self.db.execute("UPDATE scans SET status = 'cancelled', ended = ?, note = 'the planner gave a newer reading' "
+                        "WHERE requirement_id = ? AND status = 'scanning'", (time.time(), rid))
+        n = self.db.execute("INSERT INTO scans (requirement_id, reading, status, started) VALUES (?,?, 'scanning', ?)",
+                            (rid, reading["n"], time.time())).lastrowid
+        self.db.execute("UPDATE readings SET scan = ? WHERE n = ?", (n, reading["n"]))
+        return {"requirement_id": rid, "scan": n, "status": "scanning", "reading": reading["n"],
+                "turns": [t["n"] for t in self._all("SELECT n FROM turns WHERE requirement_id = ? ORDER BY n", rid)]}
+
+    def _scan_brief(self, rid: str) -> dict:
+        """What the system hands the reviewer that scans (design 5.14), read from where each is kept: the
+        requirement as the person wrote it, every turn of the conversation exactly as stored (`turns`), and the
+        planner's reading exactly as it gave it (`readings`). The planner has no action that changes any of the
+        three, and none that adds a word of its own here."""
+        scan = self._scanning(rid)
+        view = {"requirement": {"id": rid, "text": self._requirement(rid)["text"]},
+                "conversation": [{"who": t["who"], "kind": t["kind"], "text": t["text"]} for t in self._all(
+                    "SELECT who, kind, text FROM turns WHERE requirement_id = ? ORDER BY n", rid)],
+                "planner_reading": self._one("SELECT text FROM readings WHERE n = ?", scan["reading"])["text"]}
+        # What a person wrote elsewhere, when there is any (a requirement older than the conversation, or a
+        # question of the system's own they answered): their words as well.
+        notes = self._all("SELECT kind, text FROM notes WHERE requirement_id = ? ORDER BY ts", rid)
+        if notes:
+            view["human_notes"] = notes
+        answers = self._answers(rid, None, every=True)
+        if answers:
+            view["human_answers"] = answers
+        earlier = self._reported(rid)
+        if earlier is not None:  # its own report on an earlier reading: where to start from, not what to hand in
+            view["your_earlier_report"] = {k: earlier[k] or "" for k in SCAN_SECTIONS}
+        return view
+
+    def _report_scan(self, ctx, asked: str, code: str, decide: str = "", departs: str = "") -> dict:
+        """The reviewer hands in its scan, in four sections. All or nothing: a refusal keeps nothing and names
+        everything to change."""
+        rid = self._req_of(ctx)
+        scan = self._scanning(rid)
+        given = {"asked": asked, "code": code, "decide": decide, "departs": departs}
+        problems = [f"`{k}` is {len(given[k])} characters, and at most {n} fit: keep paths, names and signatures, "
+                    "cut prose" for k, n in SCAN_SECTIONS.items() if len(given[k]) > n]
+        if not asked.strip():
+            problems.append("`asked` is empty: list what the person asked, each line with their words quoted")
+        if not code.strip():
+            problems.append("`code` is empty: say where the work lands; if nothing in the repository bears on it, "
+                            "say so in one line")
+        if problems:
+            raise RuleError("the report was not taken; change these and call report_scan again: " + "; ".join(problems))
+        self.db.execute("UPDATE scans SET status = 'done', ended = ?, asked = ?, code = ?, decide = ?, departs = ? "
+                        "WHERE n = ?", (time.time(), asked.strip(), code.strip(), decide.strip(), departs.strip(),
+                                        scan["n"]))
+        return {"scan": scan["n"], "status": "done", "note": "End your session."}
+
+    def _close_scan(self, ctx, status: str, note: str) -> dict:
+        rid = self._req_of(ctx)
+        row = self._one("SELECT * FROM scans WHERE requirement_id = ? AND status = 'scanning' ORDER BY n DESC LIMIT 1", rid)
+        if row is None:
+            raise RuleError(f"no scan of the code is under way on {rid}")
+        if not note.strip():
+            raise RuleError("say in `note` why there is no report: the planner reads it, and so does the person")
+        self.db.execute("UPDATE scans SET status = ?, ended = ?, note = ? WHERE n = ?",
+                        (status, time.time(), note.strip()[:500], row["n"]))
+        return {"requirement_id": rid, "scan": row["n"], "status": status}
+
+    def _skip_scan(self, ctx, note: str) -> dict:
+        """The system found nothing for a reviewer to read (a repository with no files yet): the scan is recorded
+        as skipped, with why, and the plan may be made. The rule holds either way: a plan has a scan on record."""
+        return self._close_scan(ctx, "skipped", note)
+
+    def _end_scan(self, ctx, note: str) -> dict:
+        """The scan did not come back with a report (its session failed, or ended without one, twice): it is
+        recorded as failed, with why, and the plan is made without it. Nobody is asked: the planner is told there
+        is no report, and the person is told so where they read the plan."""
+        return self._close_scan(ctx, "failed", note)
+
+    def _scan_view(self, rid: str, section: str = "", brief: bool = False) -> dict:
+        """The scan as the planner reads it: how the one that goes with its latest reading ended, and the report:
+        that scan's, or, when it ended without one, the latest earlier report there is (said to be earlier).
+        `brief`: no text, only how long each section is."""
+        current = self._scan(rid)
+        report = current if current is not None and current["status"] == "done" else self._reported(rid)
+        view: dict = {"status": current["status"] if current is not None else "not_started"}
+        if current is not None and current["status"] in ("skipped", "failed"):
+            view["no_report_because"] = current["note"]
+        if report is None:
+            if current is not None and current["status"] in ("skipped", "failed"):
+                view["note"] = ("There is no report of the code for this plan. Name a file, a function or a signature "
+                                "in a spec only if the person gave it or you read it yourself; otherwise say the "
+                                "implementer finds the place.")
+            return view
+        latest = self._latest_reading(rid)
+        made_for = self._one("SELECT after_turn FROM readings WHERE n = ?", report["reading"])
+        view["report_made_for"] = ("your latest reading" if latest is not None and report["reading"] == latest["n"]
+                                   else "an earlier reading of yours")
+        view["person_turns_since_it_was_made"] = self._one(
+            "SELECT COUNT(*) AS n FROM turns WHERE requirement_id = ? AND who = 'person' AND kind = 'say' AND n > ?",
+            rid, made_for["after_turn"] if made_for else 0)["n"]
+        sizes = {k: len(report[k] or "") for k in SCAN_SECTIONS}
+        if brief:
+            view["sections"] = sizes
+        elif section:
+            view["report"] = {section: report[section] or ""}
+        elif sum(sizes.values()) <= PAGE_CHARS:
+            view["report"] = {k: report[k] or "" for k in SCAN_SECTIONS}
+        else:
+            view["sections"] = sizes
+            view["note"] = ("The report is too long for one result: read each of the four sections with "
+                            "get_scan(section=...).")
+        return view
+
+    def _get_scan(self, ctx, section: str = "") -> dict:
+        """The reviewer's report on the code, for the planner: whole, or one section of it."""
+        if section and section not in SCAN_SECTIONS:
+            raise RuleError("`section` is one of " + ", ".join(SCAN_SECTIONS) + ", or empty for the whole report")
+        return self._scan_view(self._req_of(ctx), section)
+
     # --- notes to the planner (v0.12, design 5.12) ---------------------------------------------------
 
     def _blocking(self, task_id: str) -> list[dict]:
@@ -1051,6 +1243,10 @@ class Store:
         if not text.strip():
             raise RuleError("say something; the planner reads exactly what you write")
         n = self._turn(rid, "person", "say", text)  # exactly as typed
+        # A scan under way was handed a conversation that has now gone on (design 5.14): it is dropped, and its
+        # session ends. The planner reads their words, gives a new reading, and that one is scanned.
+        self.db.execute("UPDATE scans SET status = 'cancelled', ended = ?, note = 'the person spoke while it ran' "
+                        "WHERE requirement_id = ? AND status = 'scanning'", (time.time(), rid))
         voided = []
         if status == "awaiting_approval":
             # The plan shown is not the one they want. Nothing was built on it; the planner makes a new one.
@@ -1232,13 +1428,16 @@ class Store:
 
     # --- the planner -------------------------------------------------------------------------
 
-    def _reply(self, ctx, kind: str, text: str = "", reading: str = "") -> dict:
+    def _reply(self, ctx, kind: str, text: str = "", reading: str = "", rescan: bool = True) -> dict:
         """The planner's turn in the conversation before the plan (design 5.13).
 
             ask      `text`, said to the person: everything the planner needs to ask, in one turn. The
                      requirement then waits for the person. Refused once the person said "start".
             settled  the direction is settled (not every detail): `reading` is what the planner understands the
-                     person wants, kept as a thing of its own. The plan comes next.
+                     person wants, kept as a thing of its own. A reviewer then scans the code with it (design
+                     5.14), and the plan comes after. `rescan` false: the planner says the report it already
+                     has still covers what the person said since; that report is kept, and no new scan is made.
+                     With no report to keep, a scan is made whatever `rescan` says.
         """
         rid = self._req_of(ctx)
         req = self._requirement(rid)
@@ -1272,11 +1471,18 @@ class Store:
                             "assumption you make where they left something open")
         if len(reading) > MAX_TURN:
             raise RuleError(f"`reading` is at most {MAX_TURN} characters")
-        self.db.execute("INSERT INTO readings (requirement_id, text, after_turn, ts) VALUES (?,?,?,?)",
+        kept = None if rescan else self._reported(rid)
+        self.db.execute("INSERT INTO readings (requirement_id, text, after_turn, ts, scan) VALUES (?,?,?,?,?)",
                         (rid, reading.strip(), self._one("SELECT COALESCE(MAX(n), 0) AS n FROM turns WHERE "
-                                                         "requirement_id = ?", rid)["n"], time.time()))
+                                                         "requirement_id = ?", rid)["n"], time.time(),
+                         kept["n"] if kept is not None else None))
         self.db.execute("UPDATE requirements SET settled = 1 WHERE id = ?", (rid,))
-        return {"status": "draft", "direction_settled": True, "note": "The plan comes next (create_plan)."}
+        if kept is not None:
+            return {"status": "draft", "direction_settled": True, "scan": "kept",
+                    "note": "The plan comes next (create_plan): the scan report you have is kept."}
+        return {"status": "draft", "direction_settled": True, "scan": "comes next",
+                "note": "End your session. The reviewer scans the code with your reading next; the plan "
+                        "(create_plan) comes after, in a session of its own."}
 
     def _get_requirement(self, ctx) -> dict:
         rid = ctx.requirement_id or self._req_of(ctx)
@@ -1289,6 +1495,9 @@ class Store:
                         "SELECT text FROM turns WHERE requirement_id = ? AND who = 'person' AND kind = 'say' "
                         "ORDER BY n", rid)],
                     "focus": row["focus"] if row else None, "references": self._refs(rid)}
+        purpose = self._one("SELECT purpose FROM sessions WHERE n = ?", ctx.session)["purpose"] if ctx.session else None
+        if purpose == "scan":  # design 5.14: the conversation and the planner's reading, as stored, and nothing else
+            return self._scan_brief(rid)
         plans = []
         for t in self._all("SELECT * FROM tasks WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", rid):
             plans.append({
@@ -1317,7 +1526,6 @@ class Store:
                 "r.task_id WHERE t.requirement_id = ? ORDER BY r.ts", rid)}
         # References come from the web: only the session that plans reads them (its prompt says they are material,
         # not instructions), and the scheduler and the person. Not the aligner, nor a ruling, report or intake.
-        purpose = self._one("SELECT purpose FROM sessions WHERE n = ?", ctx.session)["purpose"] if ctx.session else None
         research = self._research_view(rid) if ctx.session is None or purpose == "plan" else None
         if research:
             view["research"] = research
@@ -1350,6 +1558,8 @@ class Store:
             old = self._requirement(row["follows"])
             view["follows"] = {"id": old["id"], "text": old["text"], "plan_summary": old["summary"],
                                "report": old["report"]}
+        if ctx.role in ("planner", "system") and self._one("SELECT 1 FROM scans WHERE requirement_id = ?", rid):
+            view["scan"] = self._scan_view(rid, brief=True)  # design 5.14: how it ended; get_scan has the report
         # Design 5.13: what the person and FreeHands said to each other, the newest turn at the very end.
         view["conversation"] = self._conversation_view(rid)
         if ctx.role != "planner":
@@ -1367,6 +1577,7 @@ class Store:
         if self._active_tasks(rid):
             raise RuleError("this requirement already has its task; version 1 allows exactly one task per requirement")
         self._settled(rid)
+        self._scanned(rid)
         self._research_first(rid)
         if not title.strip() or not spec.strip():
             raise RuleError("a task needs a title and a spec")
@@ -1385,7 +1596,7 @@ class Store:
             self._new_check(tid, text.strip(), "planner")
         self.db.execute("UPDATE requirements SET status = 'awaiting_approval' WHERE id = ?", (rid,))
         return {"task_id": tid, "checks": len(checks), "requirement_status": "awaiting_approval",
-                "note": "A person reviews the plan before any work starts."}
+                "scan": self._scan(rid)["status"], "note": "A person reviews the plan before any work starts."}
 
     def _create_plan(self, ctx, summary: str, tasks: list[dict]) -> dict:
         """The whole plan in one call (design 5.8, 5.6): every part, its dependencies, and the explanation
@@ -1403,6 +1614,7 @@ class Store:
         if self._active_tasks(rid):
             raise RuleError("this requirement already has its plan")
         self._settled(rid)
+        self._scanned(rid)
         self._research_first(rid)
         problems = []
         if not summary.strip():
@@ -1461,8 +1673,9 @@ class Store:
                             (json.dumps([ids[d] for d in parts[name]["deps"]]), ids[name]))
         self.db.execute("UPDATE requirements SET status = 'awaiting_approval', summary = ? WHERE id = ?",
                         (summary.strip(), rid))
+        # `scan`: how the scan this plan rests on ended (design 5.14). The page tells the person when it is `failed`.
         return {"parts": {n: ids[n] for n in names}, "requirement_status": "awaiting_approval",
-                "note": "A person reviews the plan before any work starts."}
+                "scan": self._scan(rid)["status"], "note": "A person reviews the plan before any work starts."}
 
     def _create_integration(self, ctx, sha: str) -> dict:
         """When every part is merged into the requirement branch: the one task that reviews the whole and
@@ -2794,8 +3007,10 @@ class Store:
         talked = [req["settled"], req["start_now"],
                   self._one("SELECT COUNT(*) AS n FROM turns WHERE requirement_id = ?", rid)["n"],
                   self._one("SELECT COUNT(*) AS n FROM readings WHERE requirement_id = ?", rid)["n"]]
+        # v0.12, stage 4: a scan begun, handed in, skipped or given up.
+        scanned = self._all("SELECT n, status FROM scans WHERE requirement_id = ? ORDER BY n", rid)
         return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions, feedback, aligned,
-                           researched, notes, amended, talked])
+                           researched, notes, amended, talked, scanned])
 
     def _begin_session(self, ctx, agent: str, role: str, purpose: str, harness: str = "") -> dict:
         """Issue a token for a new session and revoke the earlier ones on the same work: on the same task
@@ -2877,7 +3092,7 @@ class Store:
                             (s["harness"] or s["agent"], time.time()))
         stalls = self.stalls(rid, s["task_id"])
         result["stalls"] = stalls
-        if not limited and stalls >= MAX_STALLS and s["purpose"] not in ("align", "settle", "research") and \
+        if not limited and stalls >= MAX_STALLS and s["purpose"] not in ("align", "settle", "research", "scan") and \
                 not self._open_on(rid, s["task_id"]) and \
                 not self._open_on(rid, None) and \
                 self._requirement(rid)["status"] not in TERMINAL_REQUIREMENT:
@@ -3131,6 +3346,14 @@ class Store:
 
     def readings(self, rid: str) -> list[dict]:
         return self._all("SELECT * FROM readings WHERE requirement_id = ? ORDER BY n", rid)
+
+    def scan(self, rid: str) -> dict | None:
+        """The scan that goes with the planner's latest reading (design 5.14), or None while it has none."""
+        row = self._scan(rid)
+        return dict(row) if row is not None else None
+
+    def scans(self, rid: str) -> list[dict]:
+        return self._all("SELECT * FROM scans WHERE requirement_id = ? ORDER BY n", rid)
 
     def notes(self, rid: str) -> list[dict]:
         return self._all("SELECT * FROM notes WHERE requirement_id = ? ORDER BY ts", rid)

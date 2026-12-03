@@ -33,6 +33,10 @@ REQ = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开
 def settle(store, rid: str) -> None:
     """Design 5.13: a plan needs a settled direction. Here the planner says so at once, with nothing asked."""
     store.act("agy", "planner", "reply", requirement_id=rid, kind="settled", reading="Build what the requirement says.")
+    # Design 5.14: the reviewer's scan of the code comes between the settled direction and the plan.
+    store.act("scheduler", "system", "begin_scan", requirement_id=rid)
+    store.act("codex", "reviewer", "report_scan", requirement_id=rid, asked="P1: what the requirement says",
+              code="nothing in the repository bears on it yet")
 CHECKS = ["paginate returns the items of page `page`.", "paginate raises ValueError when page < 1."]
 REVOKED = "token was revoked"
 FAKE = {"planner": "fake:tests.scenarios:planner", "implementer": "fake:tests.scenarios:implementer",
@@ -1040,6 +1044,7 @@ class SchedulerStalls(SchedulerCase):
         self.modes["FH_PLAN_MODE"] = "lazy"
         self.cli("submit", REQ)
         self.cli("run", "--max-steps", "1")  # the direction is settled (design 5.13), then the fuse stops it
+        self.cli("run", "--max-steps", "1")  # the scan before the plan (design 5.14): a new project, so it is skipped
         first = self.cli("run", "--max-steps", "1")  # one lazy session, then the fuse stops this process
         self.assertEqual(first.returncode, 1, first.stdout + first.stderr)
         self.assertIsNone(self.store().open_decision("R-1"))

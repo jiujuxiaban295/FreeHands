@@ -275,7 +275,7 @@ class UnnamedFile(Flow):
 
     def test_it_cost_one_planner_session_and_no_rework_round(self):
         purposes = [p for p in self.purposes() if p != "align"]
-        self.assertEqual(purposes, ["converse", "plan", "implement", "ruling", "review", "report"])
+        self.assertEqual(purposes, ["converse", "scan", "plan", "implement", "ruling", "review", "report"])
         self.assertEqual(self.store().task("T-1")["round"], 0)
 
 

@@ -273,7 +273,8 @@ class PartsConflict(Flow):
         self.assertEqual(self.sessions_of(self.part), ["implement", "resolve"])
         self.assertEqual(self.sessions_of(self.other), ["implement"])
         purposes = [p for p in self.purposes() if p != "align"]
-        self.assertEqual(purposes[:2] + purposes[4:], ["converse", "plan", "resolve", "review", "report"], purposes)
+        self.assertEqual(purposes[:3] + purposes[5:], ["converse", "scan", "plan", "resolve", "review", "report"],
+                         purposes)
 
     def test_the_resolver_saw_the_files_and_what_each_side_was_doing(self):
         (saw,) = self.seen("resolve")
