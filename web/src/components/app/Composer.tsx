@@ -10,8 +10,11 @@ import type { ComposerState } from "@/lib/types"
 
 export interface ComposerActions {
   submit: (text: string, research: boolean) => Promise<void>
-  approve: (add: string) => Promise<void>
-  replan: (note: string) => Promise<void>
+  /** the person's turn in the conversation before the plan is approved, stored as typed */
+  say: (text: string) => Promise<void>
+  /** "stop asking, plan with what you have" */
+  start: () => Promise<void>
+  approve: () => Promise<void>
   answer: (decision: string, choice: number, note: string, check: string) => Promise<void>
   accept: (note: string) => Promise<void>
   rework: (note: string) => Promise<void>
@@ -134,18 +137,77 @@ export function Composer({ state, draft, onDraft, actions }: Props) {
     )
   }
 
-  if (state.mode === "approve") {
+  // "Start" stands beside the person's turn: stop asking, plan with what you have. They still approve the plan.
+  const startButton = (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={busy}
+      title="别再问了，用现有的信息写计划。计划写好后仍然要你确认。"
+      onClick={() => act(() => actions.start(), false)}
+    >
+      开始，别再问了
+    </Button>
+  )
+
+  if (state.mode === "talk") {
+    // Before the plan: FreeHands asked, the person answers in their own words (design 5.13).
+    const send = () => {
+      if (!draft.trim()) {
+        setError("先写下你的回答；不想再被问，就点「开始，别再问了」")
+        return
+      }
+      act(() => actions.say(draft))
+    }
     return card(
       <>
         {caption(
           <>
-            点<B>确认，开工</B>时，这里写的话会原样存为一条要求；点<B>重做计划</B>时，会原样存为重做的理由
+            用你自己的话回答，会原样存为<B>你在这次对话里说的话</B>。不想再被问，点<B>开始，别再问了</B>：FreeHands
+            会用现有的信息写计划，并把它替你做的假设写出来给你确认
           </>
         )}
-        {area("补充的话", "有要补充或不同意的，写在这里（可以不写）", 2)}
+        {area("你的回答", "直接写你的回答，几个问题可以一起答", 3)}
         <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" disabled={busy} onClick={() => act(() => actions.replan(draft))}>
-            重做计划
+          {state.can_start && startButton}
+          <span className="flex-1" />
+          <Button type="submit" disabled={busy}>
+            发送
+          </Button>
+        </div>
+      </>,
+      send
+    )
+  }
+
+  if (state.mode === "approve") {
+    // The plan is approved as shown, or the conversation goes on: nothing is added at approval any more.
+    const object = () => {
+      if (!draft.trim()) {
+        setError("先写下哪里不同意、想怎么改，FreeHands 会按你的话重新写计划")
+        return
+      }
+      act(() => actions.say(draft))
+    }
+    const approve = () => {
+      if (draft.trim()) {
+        setError("你写了话：想让 FreeHands 按它改计划，点「不同意，接着说」；想按现在的计划开工，先把这里清空")
+        return
+      }
+      act(() => actions.approve())
+    }
+    return card(
+      <>
+        {caption(
+          <>
+            同意就点<B>确认，开工</B>。不同意或想补充，把话写在这里点<B>不同意，接着说</B>：你的话会原样存档，
+            FreeHands 会按它重新写一份计划给你
+          </>
+        )}
+        {area("不同意的地方", "哪里不同意、想补充什么，写在这里（同意就不用写）", 2)}
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={object}>
+            不同意，接着说
           </Button>
           <span className="flex-1" />
           <Button type="submit" disabled={busy}>
@@ -153,7 +215,7 @@ export function Composer({ state, draft, onDraft, actions }: Props) {
           </Button>
         </div>
       </>,
-      () => act(() => actions.approve(draft.trim()))
+      approve
     )
   }
 
@@ -235,14 +297,24 @@ export function Composer({ state, draft, onDraft, actions }: Props) {
     )
   }
 
-  if (state.mode === "working") return line("FreeHands 在干活。需要你确认或回答的时候，会停下来等你。")
+  if (state.mode === "working") {
+    return line(
+      state.can_start
+        ? "FreeHands 在读你的需求，有要问的会停下来问你。"
+        : "FreeHands 在干活。需要你确认或回答的时候，会停下来等你。",
+      state.can_start ? startButton : undefined
+    )
+  }
 
   if (state.mode === "idle") {
     return line(
       "现在没有在跑。",
-      <Button disabled={busy} onClick={() => act(() => actions.run(), false)}>
-        继续运行
-      </Button>
+      <>
+        {state.can_start && startButton}
+        <Button disabled={busy} onClick={() => act(() => actions.run(), false)}>
+          继续运行
+        </Button>
+      </>
     )
   }
 

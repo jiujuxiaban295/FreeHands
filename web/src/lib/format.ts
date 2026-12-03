@@ -4,6 +4,7 @@ export type Tone = "wait" | "act" | "done" | "bad" | "mute"
 
 const REQ_STATUS: Record<ReqStatus, [string, Tone]> = {
   draft: ["规划中", "act"],
+  talking: ["等你回答", "wait"],
   awaiting_approval: ["等你确认计划", "wait"],
   approved: ["进行中", "act"],
   awaiting_acceptance: ["等你验收", "wait"],
@@ -71,6 +72,8 @@ export function headline(text: string): string {
 export function slipLabel(item: TalkItem): string {
   if (item.kind === "requirement") return "你的需求 · 原样存档"
   if (item.kind === "replan") return "要求重做计划，理由原样存档"
+  if (item.kind === "say") return item.objects ? "不同意这份计划，原话存档" : "你说的话 · 原样存档"
+  if (item.kind === "start") return "你说：开始"
   if (item.kind === "approval") return "确认计划"
   if (item.kind === "accept") return "验收通过"
   if (item.kind === "rework") return "打回去改，原话存档"
@@ -81,5 +84,6 @@ export function slipText(item: TalkItem): string {
   if (item.kind === "approval") return "确认，开工。"
   if (item.kind === "accept") return item.text || "可以。"
   if (item.kind === "answer") return item.choice || ""
+  if (item.kind === "start") return "别再问了，用现有的信息写计划。"
   return item.text || ""
 }

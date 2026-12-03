@@ -38,6 +38,7 @@ const TYPE_MS = 30
 function bodyOf(page: DeskPage, now: number): string {
   if (page.kind === "plan") return page.item?.summary || ""
   if (page.kind === "decision") return page.item?.question || ""
+  if (page.kind === "ask") return page.item?.text || ""
   if (page.kind === "report" || page.kind === "notice") return page.item?.text || ""
   if (page.kind === "stage") return `正在${page.item?.doing || "工作"}，已经 ${took(page.item?.started || now, now)}`
   return ""
@@ -90,6 +91,20 @@ function PageBody({ page, typed, now }: { page: DeskPage; typed: number | null; 
       <>
         <Lead item={item}>{lead("我打算这样做，你点头之后才开工：")}</Lead>
         {item?.summary ? <Markdown source={item.summary} limit={limit} /> : <p className="text-muted-foreground">（规划者没有写说明）</p>}
+      </>
+    )
+  }
+  if (page.kind === "ask") {
+    // Before the plan, FreeHands asks in the conversation: the same voice and look as a question asked later.
+    return (
+      <>
+        <Lead item={item}>
+          <StatusChip label="等你回答" tone="wait" />
+        </Lead>
+        <Markdown source={item?.text || ""} limit={limit} />
+        {limit === undefined && (
+          <p className="text-[13px] text-muted-foreground">在下面用你自己的话回答。不想再被问，就点「开始，别再问了」。</p>
+        )}
       </>
     )
   }
@@ -181,7 +196,7 @@ export function Desk({ session, page, kept, working, aborted, dark, onOpenBookle
       setOnce("flip")
       setStored((n) => n + 1)
     }
-    const types = page.kind === "plan" || page.kind === "decision" || page.kind === "report" || page.kind === "notice" || page.kind === "stage"
+    const types = page.kind === "ask" || page.kind === "plan" || page.kind === "decision" || page.kind === "report" || page.kind === "notice" || page.kind === "stage"
     setTyped(types ? 0 : null)
     // the page object changes on every poll; only its key says "a different page"
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -203,7 +218,7 @@ export function Desk({ session, page, kept, working, aborted, dark, onOpenBookle
   }, [session, kept.length])
 
   // typing: a few characters at a time, never longer than about six seconds for one page
-  const total = page.kind === "plan" || page.kind === "decision" || page.kind === "report"
+  const total = page.kind === "ask" || page.kind === "plan" || page.kind === "decision" || page.kind === "report"
     ? textLength(bodyOf(page, now))
     : bodyOf(page, now).length
   React.useEffect(() => {
@@ -231,7 +246,7 @@ export function Desk({ session, page, kept, working, aborted, dark, onOpenBookle
     : typed !== null ? "typing"
     : once === "done" ? "done"
     : page.kind === "stage" ? "typing"
-    : page.kind === "decision" ? "ask"
+    : page.kind === "decision" || page.kind === "ask" ? "ask"
     : page.kind === "report" || page.kind === "custom" ? "rest"
     : page.kind === "blank" ? (aborted ? "rest" : working ? "typing" : "idle")
     : "idle"

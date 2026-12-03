@@ -9,7 +9,10 @@ const item = (kind: TalkItem["kind"], more: Partial<TalkItem> = {}): TalkItem =>
   ts: n,
   order: n,
   kind,
-  who: kind === "requirement" || kind === "approval" || kind === "answer" || kind === "replan" ? "human" : "freehands",
+  who:
+    kind === "requirement" || kind === "approval" || kind === "answer" || kind === "replan" || kind === "say" || kind === "start"
+      ? "human"
+      : "freehands",
   ...more,
 })
 const detail = (status: Detail["requirement"]["status"], items: TalkItem[], composer: Detail["composer"]): Detail => ({
@@ -89,7 +92,49 @@ describe("what lies on the pad", () => {
     expect(desk.kept).toEqual([req, question, answer])
   })
 
+  // the conversation before the plan (design 5.13)
+  it("is what FreeHands asked, while it is the person's turn in the conversation", () => {
+    const req = item("requirement", { text: "do it" })
+    const first = item("ask", { text: "from 1 or from 0?", status: "answered" })
+    const said = item("say", { text: "from 1" })
+    const second = item("ask", { text: "and on bad input?", status: "open" })
+    const desk = deskOf(detail("talking", [req, first, said, second], { mode: "talk", can_start: true }))
+    expect(desk.page.kind).toBe("ask")
+    expect(desk.page.item).toBe(second)
+    expect(desk.kept).toEqual([req, first, said])
+  })
+
+  it("keeps both voices of the conversation in the booklet once the plan is shown", () => {
+    const ask = item("ask", { text: "which?", status: "answered" })
+    const said = item("say", { text: "this one" })
+    const start = item("start")
+    const plan = item("plan", { summary: "p" })
+    const desk = deskOf(detail("awaiting_approval", [item("requirement"), ask, said, start, plan], { mode: "approve" }))
+    expect(desk.page.item).toBe(plan)
+    expect(desk.kept).toEqual(expect.arrayContaining([ask, said, start]))
+    expect(desk.kept.filter((i) => i.who === "human")).toHaveLength(3)
+  })
+
+  it("skips a plan the person did not agree with, and shows the one made after they spoke", () => {
+    const old = item("plan", { summary: "first", voided: true })
+    const no = item("say", { text: "not like that", objects: true })
+    const plan = item("plan", { summary: "second" })
+    const desk = deskOf(detail("awaiting_approval", [item("requirement"), old, no, plan], { mode: "approve" }))
+    expect(desk.page.item).toBe(plan)
+    expect(desk.kept).toEqual(expect.arrayContaining([old, no]))
+  })
+
+  it("is the stage line while FreeHands reads what the person said, not the question already answered", () => {
+    const ask = item("ask", { text: "which?", status: "answered" })
+    const said = item("say", { text: "this one" })
+    const live = item("working", { doing: "读你说的话", started: 3 })
+    const desk = deskOf(detail("draft", [item("requirement"), ask, said, live], { mode: "working", can_start: true }))
+    expect(desk.page.kind).toBe("stage")
+    expect(desk.kept).toEqual(expect.arrayContaining([ask, said]))
+  })
+
   it("keeps messages, not stage lines, when a page is replaced", () => {
+    expect(isKept({ key: "a", kind: "ask" })).toBe(true)
     expect(isKept({ key: "a", kind: "plan" })).toBe(true)
     expect(isKept({ key: "a", kind: "report" })).toBe(true)
     expect(isKept({ key: "stage", kind: "stage" })).toBe(false)
