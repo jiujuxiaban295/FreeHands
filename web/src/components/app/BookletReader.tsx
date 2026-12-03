@@ -60,8 +60,19 @@ function Content({ sheet, title, total }: { sheet: Sheet; title: string; total: 
     body = (
       <>
         <Tag left={fh} time={item.ts} />
-        <p className={quiet}>{item.voided ? "上一版打算（你要求重做，已作废）" : "我打算这样做，你点头之后才开工："}</p>
+        <p className={quiet}>{item.voided ? "上一版打算（你不同意，已作废）" : "我打算这样做，你点头之后才开工："}</p>
         {item.summary ? <Markdown source={item.summary} /> : <p className={quiet}>（规划者没有写说明）</p>}
+      </>
+    )
+  } else if (item.kind === "ask") {
+    // FreeHands' turn in the conversation before the plan: shown like any question it asks
+    const open = item.status === "open"
+    body = (
+      <>
+        <Tag left={fh} time={item.ts}>
+          <StatusChip label={open ? "等你回答" : "已回答"} tone={open ? "wait" : "mute"} />
+        </Tag>
+        <Markdown source={item.text || ""} />
       </>
     )
   } else if (item.kind === "decision") {

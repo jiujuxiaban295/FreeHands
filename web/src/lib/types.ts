@@ -1,6 +1,6 @@
 // The shapes the Python server sends (freehands/web/server.py, timeline.py, projects.py).
 
-export type ReqStatus = "draft" | "awaiting_approval" | "approved" | "awaiting_acceptance" | "delivered" | "aborted"
+export type ReqStatus = "draft" | "talking" | "awaiting_approval" | "approved" | "awaiting_acceptance" | "delivered" | "aborted"
 
 export interface Project {
   id: string
@@ -35,11 +35,13 @@ export interface TalkItem {
   ts: number
   order: number
   kind: "requirement" | "plan" | "approval" | "replan" | "answer" | "report" | "notice" | "decision" | "working"
-    | "accept" | "rework"
+    | "accept" | "rework" | "say" | "start" | "ask"
   who: "human" | "freehands"
   text?: string
   summary?: string
   voided?: boolean
+  /** say: the person said this instead of approving the plan that was shown */
+  objects?: boolean
   add?: string[]
   drop?: string[]
   edit?: string[]
@@ -55,7 +57,9 @@ export interface TalkItem {
 }
 
 export interface ComposerState {
-  mode: "new" | "answer" | "approve" | "accept" | "done" | "working" | "idle"
+  mode: "new" | "talk" | "answer" | "approve" | "accept" | "done" | "working" | "idle"
+  /** talk, working, idle: the person can still say "start" (stop asking, plan with what you have) */
+  can_start?: boolean
   decision?: string
   question?: string
   options?: string[]

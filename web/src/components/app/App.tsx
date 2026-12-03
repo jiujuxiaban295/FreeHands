@@ -156,12 +156,16 @@ export default function App() {
       go(pid, created)
       await refresh()
     },
-    approve: async (add) => {
-      if (pid && rid) await api.approve(pid, rid, add ? [add] : [])
+    say: async (text) => {
+      if (pid && rid) await api.say(pid, rid, text)
       await refresh()
     },
-    replan: async (note) => {
-      if (pid && rid) await api.replan(pid, rid, note)
+    start: async () => {
+      if (pid && rid) await api.start(pid, rid)
+      await refresh()
+    },
+    approve: async () => {
+      if (pid && rid) await api.approve(pid, rid)
       await refresh()
     },
     answer: async (decision, choice, note, check) => {
