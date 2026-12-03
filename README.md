@@ -16,10 +16,15 @@
 ```bash
 python3 -m freehands init --repo /path/to/your/repo        # 不给 --repo 就新建一个空仓库
 python3 -m freehands submit "我需要一个分页工具模块 pager.py……"
-python3 -m freehands run                                    # 规划者拆计划，然后退出码 3：等人确认
-python3 -m freehands plan R-1                               # 看计划
-python3 -m freehands approve R-1 --add "人追加的检查项"      # 或 replan R-1 --note "为什么重做"
+python3 -m freehands run                                    # 规划者读需求。它有要问的，就问一轮，然后退出码 3：等你回答
+python3 -m freehands talk R-1                               # 看到目前为止的对话，和现在轮到谁
+python3 -m freehands say R-1 "页码从 1 开始，非法参数报错"    # 用你自己的话回答，原样存档；然后再 run
+python3 -m freehands start R-1                              # 或者："别再问了，用现有的信息写计划"；然后再 run
+python3 -m freehands plan R-1                               # 规划者认为方向定了就写计划，run 以退出码 3 停下：看计划
+python3 -m freehands approve R-1                            # 同意就批准。不同意就 say R-1 "哪里不对"，规划者重写计划
 python3 -m freehands run                                    # 实现 → 验收 → 返工 → 合并 → 交付报告
+python3 -m freehands answer Q-1 0 --note "补充的话"          # 工作期间 FreeHands 问到你时回答
+python3 -m freehands accept R-1                             # 交付之后验收；或 rework R-1 --note "哪里不对" 打回
 python3 -m freehands status
 python3 -m freehands log                                    # 存储上的每一次动作，包括被拒绝的
 ```
@@ -32,9 +37,11 @@ python3 -m freehands web                                    # 打开 http://127.
 
 在页面左上角选一个项目文件夹（像编辑器打开文件夹一样）：已经是 git 仓库的直接用，工作合并回它当前的分支；空文件夹会新建一个仓库；有文件但还不是 git 仓库的，需要你先自己 `git init` 并提交一次。每个项目的记录存在它自己的 `.freehands` 文件夹里，不会出现在 `git status` 里；最近打开过的项目记在 `~/.freehands/projects.json`。
 
-页面左边是需求列表，右边是一张打字台，只有你和 FreeHands 两方。纸垫上只放 FreeHands 最新要对你说的那一页：计划说明、提问、挡住工作的问题、交付说明；一只像素袋鼠坐在纸垫上沿把它打出来。有新的一页时，旧的那页翻进左上角的小册子；你写的话原样存档，也直接进小册子，点小册子可以翻看。干活期间纸垫上只有一行阶段（"正在写代码，已经 3 分钟"），哪个 agent 做了什么、第几轮、花了多少 token，都收在右上角默认关闭的"工作记录"里。等你确认或回答时，输入框会写明你这次写的话会存成什么。
+写计划之前，你和规划者可以来回说几轮：规划者每轮把想问的一次问完，它认为方向定了就停；你随时可以说"开始"让它别再问，它会把替你做的假设写进计划摘要，计划仍然要你批准。批准时不能再加、删、改要求：有话就在批准之前说，规划者会按你的话重写计划。批准之后到交付之前，你只在 FreeHands 问到时回答。
 
-`run` 的退出码：0 表示全部交付或终止；3 表示有事等人（确认计划或回答待决事项，屏幕上会打印要执行的命令）；5 表示剩下的事只是在等某个账号的用量额度恢复（屏幕上会打印恢复时间；`run --wait` 会一直等到那时再接着做）；1 表示出错。
+页面左边是需求列表，右边是一张打字台，只有你和 FreeHands 两方。纸垫上只放 FreeHands 最新要对你说的那一页：写计划前的提问、计划说明、工作期间的提问、挡住工作的问题、交付说明；一只像素袋鼠坐在纸垫上沿把它打出来。有新的一页时，旧的那页翻进左上角的小册子；你写的话原样存档，也直接进小册子，点小册子可以翻看。干活期间纸垫上只有一行阶段（"正在写代码，已经 3 分钟"），哪个 agent 做了什么、第几轮、花了多少 token，都收在右上角默认关闭的"工作记录"里。等你确认或回答时，输入框会写明你这次写的话会存成什么。
+
+`run` 的退出码：0 表示全部交付或终止；3 表示有事等人（回答规划者的提问、确认计划、回答待决事项或验收交付，屏幕上会打印要执行的命令）；5 表示剩下的事只是在等某个账号的用量额度恢复（屏幕上会打印恢复时间；`run --wait` 会一直等到那时再接着做）；1 表示出错。
 
 检查各家 harness 是否还能按适配器的方式接上（会用你的账号发起真实调用）：`python3 -m freehands.probe codex dsh agy`；按验收者的角色和模型检查 agy：`python3 -m freehands.probe --role reviewer --model gpt-6.1-terra --effort medium codex`。
 
