@@ -1,6 +1,6 @@
 # FreeHands
 
-让多个现成的编码 Agent 通过一份共享的、带规则的结构化状态协作完成"规划 → 实现 → 验收 → 返工"。人只在几个固定的点介入：提需求、确认计划、回答待决事项。
+让多个现成的编码 Agent 通过一份共享的、带规则的结构化状态协作完成"规划 → 实现 → 验收 → 返工"。人只在几个固定的点介入：提需求、确认计划、回答规划者的问题、验收交付。
 
 设计见 [docs/design.md](docs/design.md)，可行性原型和实测日志见 [spike/](spike/)。开发过程中遇到的问题、解决办法和下一阶段方向见 [docs/devlog-2026-11-27.md](docs/devlog-2026-11-27.md)。
 
@@ -75,13 +75,14 @@ python3 -m freehands config timeout 0                            # 可选的总�
 python3 -m unittest discover -s tests -t .
 ```
 
-506 个测试，约 6 分钟，全部用不调模型的假 harness（`freehands/adapters/fake.py` + `tests/scenarios.py`），不花 token。
+837 个测试，约 13 分钟，全部用不调模型的假 harness（`freehands/adapters/fake.py` + `tests/scenarios.py`），不花 token。
 
 | 文件 | 覆盖 |
 |---|---|
-| `tests/test_rules.py` | 设计 5.6 每一条前提、5.7 每一格权限、自动规则、待决事项的每种效果 |
+| `tests/test_rules.py` | 设计 5.6 每一条前提、5.7 每一格权限、自动规则、给规划者的留言和裁决、待决事项 |
 | `tests/test_sessions.py` | 会话令牌、无进展计数、MCP 工具面、残留进程清理 |
-| `tests/test_flow.py` | 从需求到交付的全流程：重做计划、先问再拆、异议、轮次上限、合并受阻、多需求 |
+| `tests/test_flow.py` | 从需求到交付的全流程：重做计划、先问再拆、实现者对缺陷留言、轮次上限、合并受阻、多需求 |
+| `tests/test_v012_notes.py` | v0.12 阶段 1、2（设计 5.12）：给规划者留言、规划者裁决和改计划、只有规划者问人；九个经过调度器的重放 |
 | `tests/test_recovery.py` | 在确定时刻强杀调度器后恢复 |
 | `tests/test_fixes.py` | 三轮对抗审查发现的问题的回归测试，含 ACP 审批策略 |
 | `tests/test_session_end_headless.py` | 会话按目标结束（命令行类 harness）：等后台任务、续接提醒、进程家谱、卡住和打转判定、工作区指纹、超时、中断 |
