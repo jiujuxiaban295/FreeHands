@@ -4,9 +4,9 @@ what the tools return and what is in its worktree, exactly as a fresh model sess
 Knobs come from environment variables the test sets, so one module serves every scenario:
 
     FH_REVIEW_MODE   strict (default) | picky (files a new defect every round) | approve
-    FH_IMPL_MODE     honest (default) | dispute (disputes every defect) | lazy (does nothing)
+    FH_IMPL_MODE     honest (default) | dispute (leaves a note against every defect) | lazy (does nothing)
     FH_PLAN_MODE     task (default) | ask (asks a question first) | lazy (does nothing)
-    FH_RULING_MODE   dismiss (default) | uphold | extend | escalate
+    FH_RULING_MODE   dismiss (default) | uphold | extend | escalate (asks the person, then carries their answer out)
 """
 
 from __future__ import annotations
@@ -55,23 +55,34 @@ def plan(agent) -> str:
 
 
 def ruling(agent) -> str:
+    """The planner rules on the notes left on a task (design 5.12). A note against a defect: let through (the
+    defect is closed) unless FH_RULING_MODE is uphold. The round limit: dismiss what is open (mode dismiss), then
+    more rounds. Mode escalate, or a note the store says the person must hear of: ask, and carry the answer out
+    in the session that follows it."""
     req = agent.call("get_requirement")
     task = agent.call("get_task")
     quote = req["requirement"]["text"][:12]
     m = mode("FH_RULING_MODE", "dismiss")
-    for d in task["defects"]:
-        if d["status"] == "disputed":
-            agent.call("rule_dispute", defect_id=d["id"], verdict="uphold" if m == "uphold" else "dismiss",
+    notes = [n for n in task.get("notes", []) if n["status"] == "open" and n["kind"] != "info"]
+    answer = next((n["person_asked"] for n in notes if (n.get("person_asked") or {}).get("answered")), None)
+    if not answer and (m == "escalate" or any(n.get("must_ask_the_person_first") for n in notes)):
+        agent.call("escalate", question="验收者一直在提新问题，要继续吗？", options=["继续", "按现状交付"])
+        return "asked a person"
+    if answer and answer["choice"] == "按现状交付":  # the person's word: the planner carries it out
+        agent.call("accept_as_is", reason="the person takes it as it is", quote=answer["choice"])
+        return "accepted as is"
+    for n in notes:
+        if n.get("topic") == "rounds":
+            if m == "dismiss":
+                for d in agent.call("get_task")["defects"]:
+                    if d["status"] == "open":
+                        agent.call("dismiss_defect", defect_id=d["id"], reason="beyond the requirement", quote=quote)
+            agent.call("rule_note", note_id=n["id"], verdict="let_through", reason="the rest can be fixed")
+        elif n.get("defect_id"):
+            agent.call("rule_note", note_id=n["id"], verdict="refuse" if m == "uphold" else "let_through",
                        reason="ruled", quote=quote)
-    if task["task"]["waiting_for_ruling"]:
-        if m == "escalate":
-            agent.call("escalate", question="验收者一直在提新问题，要继续吗？", options=["继续", "按现状交付"])
-            return "asked a person"
-        if m == "dismiss":
-            for d in agent.call("get_task")["defects"]:
-                if d["status"] == "open":
-                    agent.call("dismiss_defect", defect_id=d["id"], reason="beyond the requirement", quote=quote)
-        agent.call("extend_rounds", reason="the rest can be fixed")
+        else:
+            agent.call("rule_note", note_id=n["id"], verdict="let_through", reason="ruled")
     return "ruled"
 
 
@@ -94,7 +105,7 @@ def implementer(agent) -> str:
         if d["status"] != "open":
             continue
         if m == "dispute" and not d["dispute_reason"] and not d["ruling_note"]:
-            agent.call("dispute_defect", defect_id=d["id"], reason="this is out of scope")
+            agent.call("leave_note", kind="ruling", text="this is out of scope", defect_id=d["id"])
             continue
         agent.write("pager.py", GOOD + f"# fixed {d['id']}\n")
         agent.call("mark_fixed", defect_id=d["id"], note="added the check")

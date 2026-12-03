@@ -546,7 +546,7 @@ class Pauses(StoreCase):
         self.expire()
         ended = self.plain_session(rid, tid)
         self.assertEqual(ended["stalls"], MAX_STALLS)  # the limited one between them neither counted nor broke it
-        self.assertIn("escalated", ended)
+        self.assertIn("noted", ended)  # the planner hears of it (v0.12); before, the person was asked
 
     def test_a_limited_review_that_filed_defects_is_passed_over(self):
         rid, tid = self.in_review()
@@ -616,7 +616,7 @@ class Pauses(StoreCase):
         self.limited_session(rid, tid, kind="balance", text="insufficient balance")
         self.assertEqual(len(self.s.open_account_decisions()), 1)  # one per harness at a time
         # The task can still stop for its own question while the account question is open.
-        self.do("reviewer", "escalate", task_id=tid, question="要继续吗？", options=["继续", "换个做法"])
+        self.do("system", "escalate", task_id=tid, question="git 出了问题", options=["重试"])
         self.assertEqual(self.s.task(tid)["status"], "escalated")
 
     def test_a_planner_can_plan_while_an_account_question_is_open(self):
@@ -646,7 +646,7 @@ class Pauses(StoreCase):
     def test_an_abort_by_another_question_closes_it_too(self):
         rid, tid = self.in_review()
         self.limited_session(rid, tid, kind="balance")
-        self.do("reviewer", "escalate", task_id=tid, question="要继续吗？", options=["继续", "换个做法"])
+        self.do("system", "escalate", task_id=tid, question="git 出了问题", options=["重试"])
         self.choose(rid, "abort")
         self.assertEqual(self.s.open_account_decisions(), [])
         self.assertIsNone(self.s.pause(self.H))

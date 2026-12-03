@@ -312,10 +312,15 @@ class TwoTasks(StoreCase):
     def test_a_question_on_one_task_does_not_end_its_siblings_session(self):
         goal1 = self.sched.goal(self.rid, self.t1, "implement")
         goal2 = self.sched.goal(self.rid, self.t2, "implement")
-        self.do("implementer", "escalate", task_id=self.t1, question="哪种分页？", options=["从 1 开始", "从 0 开始"])
+        self.do("system", "escalate", task_id=self.t1, question="git 出了问题", options=["重试"])
         self.assertTrue(goal1())
         self.assertFalse(goal2(), "a sibling's question ended this session")
         self.choose(self.rid, "resume")
+        self.assertFalse(goal1())
+        # A note that waits for the planner ends the session of its own task, and of no other (design 5.12).
+        self.do("implementer", "leave_note", task_id=self.t1, kind="ruling", text="哪种分页？")
+        self.assertTrue(goal1())
+        self.assertFalse(goal2(), "a sibling's note ended this session")
         self.do("planner", "escalate", requirement_id=self.rid, question="整个需求要先停吗？", options=["继续", "先停"])
         self.assertTrue(goal1() and goal2(), "a question on the requirement itself ends every session")
 
@@ -351,9 +356,11 @@ class TwoTasks(StoreCase):
         self.assertEqual(self.s.stalls(self.rid, self.t1), MAX_STALLS - 1)
         ended = self.end(self.begin(self.t1)["token"])
         self.assertEqual(ended["stalls"], MAX_STALLS)
-        self.assertIn("escalated", ended)
-        d = self.s.open_decision(self.rid)
-        self.assertEqual(d["task_id"], self.t1, "the question is about the task that went nowhere")
+        (note,) = self.s.memos(self.rid)
+        self.assertEqual((note["id"], note["task_id"], note["topic"]), (ended["noted"], self.t1, "stalled"),
+                         "the note is about the task that went nowhere")
+        self.assertEqual((self.s.task(self.t1)["status"], self.s.task(self.t2)["status"]), ("noted", "in_review"))
+        self.assertIsNone(self.s.open_decision(self.rid), "the planner decides, not the person (v0.12)")
 
 
     def test_an_unended_session_is_reaped_once_not_at_every_start(self):

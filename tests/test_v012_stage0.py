@@ -8,7 +8,8 @@ resolved by a session of its own. With the fake harness and no model.
                     worktree with the requirement branch merged in, a resolve session sees what each side was
                     doing, resolves it (and changes one more file), the part is merged, the whole is reviewed, and
                     the requirement waits for acceptance. The person was never asked.
-    Fallback        markers left, or a resolver that gives up: a question to the person (stage 0's way out)
+                    (What happens when a resolver leaves markers in, or gives up, moved to tests/test_v012_notes.py
+                    with stage 1: the planner gets a note. Stage 0 asked the person.)
     ReviewedPart    a part with a review of its own is reviewed again after its conflict is resolved
     Rules           the store: a plan without files, two parts naming one place, a defect in any file, a conflict
                     recorded on a part, stores made before this stage
@@ -83,22 +84,17 @@ def union(*blocks: str) -> list[str]:
 
 def resolve(agent, view) -> str:
     """The resolve session: keeps both sides' languages in registry.py, and updates the test that lists them all,
-    which is not conflicted and which no part listed. FH_RESOLVE: resolve (default) | markers | giveup."""
+    which is not conflicted and which no part listed."""
     conflict = view["merge_conflict"]
     evidence(agent, {"task": view["task"]["id"], "merge_conflict": conflict})
-    mode = os.environ.get("FH_RESOLVE", "resolve")
-    if mode == "giveup":
-        agent.call("escalate", question="两边的改动没法同时保留，要保留哪一边？", options=["保留法语", "保留德语"])
-        return "asked"
-    if mode == "resolve":
-        text = agent.read("registry.py")
-        hunk = re.search(r"<<<<<<< .*?\n(.*?)=======\n(.*?)>>>>>>> .*?\n", text, re.S)
-        langs = union(hunk.group(1), hunk.group(2))
-        listed = "[" + ", ".join(f'"{x}"' for x in langs) + "]"
-        agent.write("registry.py", text[:hunk.start()] + f"LANGS = {listed}\n" + text[hunk.end():])
-        agent.write("tests/test_registry.py", re.sub(r"EXPECTED = \[.*?\]", f"EXPECTED = {listed}",
-                                                     agent.read("tests/test_registry.py")))
-        agent.write("resolve.log", "what I tried\n")
+    text = agent.read("registry.py")
+    hunk = re.search(r"<<<<<<< .*?\n(.*?)=======\n(.*?)>>>>>>> .*?\n", text, re.S)
+    langs = union(hunk.group(1), hunk.group(2))
+    listed = "[" + ", ".join(f'"{x}"' for x in langs) + "]"
+    agent.write("registry.py", text[:hunk.start()] + f"LANGS = {listed}\n" + text[hunk.end():])
+    agent.write("tests/test_registry.py", re.sub(r"EXPECTED = \[.*?\]", f"EXPECTED = {listed}",
+                                                 agent.read("tests/test_registry.py")))
+    agent.write("resolve.log", "what I tried\n")
     agent.call("submit_change", summary="kept both sides' languages")
     return "resolved"
 
@@ -154,8 +150,11 @@ def reviewer(agent) -> str:
 # --- flows --------------------------------------------------------------------------------------
 
 class Flow(FlowCase):
+    AGENTS = M  # the module whose scripted agents play the three roles
+
     def init(self, **harness):
-        super().init(planner=M + "planner", implementer=M + "implementer", reviewer=M + "reviewer")
+        super().init(planner=self.AGENTS + "planner", implementer=self.AGENTS + "implementer",
+                     reviewer=self.AGENTS + "reviewer")
         for path, body in (("registry.py", REGISTRY), ("tests/test_registry.py", TEST),
                            ("fixtures/run.log", "a log the project keeps in git\n")):
             full = os.path.join(self.repo, path)
@@ -316,39 +315,6 @@ class PartsConflict(Flow):
         first = self.changes(integ["id"])[0]
         self.assertTrue(gitops.ok(self.repo, "merge-base", "--is-ancestor", self.changes(self.part)[-1]["sha"],
                                   first["sha"]), "the review of the whole starts from a branch with the resolution in")
-
-
-class Fallback(Flow):
-    """Stage 0's way out, which is the behaviour before it: a person is asked. From stage 1 the planner gets a note."""
-
-    def test_markers_left_ask_the_person_and_answering_starts_another_resolver(self):
-        self.start("two", FH_RESOLVE="markers")
-        s = self.store()
-        (conflict,) = self.conflicts()
-        part = conflict["task"]
-        d = s.open_decision("R-1")
-        self.assertIsNotNone(d)
-        self.assertEqual((d["raised_by"], d["task_id"]), ("scheduler", part), "raised by the system, on that part")
-        self.assertIn("改了同一处", d["question"])
-        self.assertIn("没有处理干净", d["question"])
-        self.assertIn("registry.py", d["detail"])
-        self.assertEqual(s.task(part)["status"], "escalated")
-        self.assertEqual(self.changes(part)[1:], [], "nothing with markers in it was committed")
-        os.environ["FH_RESOLVE"] = "resolve"
-        self.ok("answer", d["id"], "0")
-        self.run_to(3)
-        self.assertEqual(self.sessions_of(part), ["implement", "resolve", "resolve"])
-        self.assertEqual(self.store().requirement("R-1")["status"], AWAITING)
-        self.assertIn('LANGS = ["en", "fr", "de"]', self.main_file("registry.py"))
-
-    def test_a_resolver_that_gives_up_asks_the_person(self):
-        self.start("two", FH_RESOLVE="giveup")
-        (conflict,) = self.conflicts()
-        d = self.store().open_decision("R-1")
-        self.assertIsNotNone(d)
-        self.assertEqual(d["task_id"], conflict["task"])
-        self.assertIn("没法同时保留", d["question"])
-        self.assertEqual(self.store().requirement("R-1")["status"], "approved")
 
 
 class ReviewedPart(Flow):

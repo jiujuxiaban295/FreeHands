@@ -64,7 +64,7 @@ def planner(agent) -> str:
 def implementer(agent) -> str:
     """Writes its files; records whether the code of the parts it depends on is already in its worktree.
     The integration implementer fixes each open defect in the file it names. FH_ASK_ON=<file>: the first
-    session of the part that owns it asks a person instead."""
+    session of the part that owns it leaves the planner a note that only the person can decide, instead."""
     view = agent.call("get_task")
     task = view["task"]
     evidence = os.environ.get("FH_EVIDENCE")
@@ -74,8 +74,8 @@ def implementer(agent) -> str:
                 os.path.exists(os.path.join(agent.cwd, p)) for d in view.get("depends_on_parts", []) for p in d["files"]]})
                     + "\n")
     if "parts" not in view and os.environ.get("FH_ASK_ON") in task["files"] and not view["human_answers"]:
-        agent.call("escalate", question="这一部分要用哪种算法？", options=["简单的", "复杂的"])
-        return "asked"
+        agent.call("leave_note", kind="person", text="这一部分要用哪种算法？只有人知道。")
+        return "left a note"
     time.sleep(float(os.environ.get("FH_SLOW", "0")))
     for d in view["defects"]:
         if d["status"] == "open":
@@ -253,16 +253,16 @@ class OnePart(PlanFlow):
 
 class PartAsks(PlanFlow):
     def test_a_part_waiting_for_a_person_stops_only_itself_and_what_depends_on_it(self):
-        os.environ["FH_ASK_ON"] = "b.py"
+        os.environ.update(FH_ASK_ON="b.py", FH_RULING_MODE="escalate")  # the planner puts the note to the person
         self.planned_and_approved()
         code, out = self.run_fh()
         self.assertEqual(code, 3, out)
         store = self.store()
         status = {t["id"]: t["status"] for t in store._active_tasks("R-1")}
-        self.assertEqual(status, {"T-1": "merged", "T-2": "merged", "T-3": "escalated", "T-4": "merged",
+        self.assertEqual(status, {"T-1": "merged", "T-2": "merged", "T-3": "noted", "T-4": "merged",
                                   "T-5": "todo"}, "the unrelated parts went on; the one after it and the whole wait")
         d = store.open_decision("R-1")
-        self.assertEqual(d["task_id"], "T-3")
+        self.assertEqual((d["task_id"], d["role"]), ("T-3", "planner"))
         self.assertEqual(self.cli("answer", d["id"], "0")[0], 0)
         code, out = self.run_fh()
         self.assertEqual(code, 3, out)
@@ -396,11 +396,11 @@ class CreatePlan(StoreCase):
             self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (ids[name],))
         for name in ("a", "b"):
             self.do("system", "start_work", task_id=ids[name])
-            self.do("implementer", "escalate", task_id=ids[name], question=f"{name}？", options=["是", "否"])
+            self.do("planner", "escalate", task_id=ids[name], question=f"{name}？", options=["是", "否"])
         self.assertEqual(len([d for d in self.s.decisions(rid) if d["status"] == "open"]), 2)
         self.s.db.execute("UPDATE tasks SET status = 'in_progress' WHERE id = ?", (ids["a"],))
         with self.assertRaisesRegex(RuleError, "already waiting"):
-            self.do("implementer", "escalate", task_id=ids["a"], question="又一个？", options=["是", "否"])
+            self.do("planner", "escalate", task_id=ids["a"], question="又一个？", options=["是", "否"])
 
     def test_the_page_says_only_the_stage_while_parts_are_written_at_once(self):
         from freehands.web import timeline
@@ -428,7 +428,7 @@ class CreatePlan(StoreCase):
         rid, ids = self.approved_graph()
         self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (ids["base"],))
         self.do("system", "start_work", task_id=ids["a"])
-        did = self.do("implementer", "escalate", task_id=ids["a"], question="日期用哪种格式？", options=["ISO", "美式"])["decision_id"]
+        did = self.do("planner", "escalate", task_id=ids["a"], question="日期用哪种格式？", options=["ISO", "美式"])["decision_id"]
         self.do("human", "answer_decision", decision_id=did, choice=0, note="ISO 8601")
         for name in ids:
             self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (ids[name],))
