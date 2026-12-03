@@ -4,9 +4,9 @@ what the tools return and what is in its worktree, exactly as a fresh model sess
 Knobs come from environment variables the test sets, so one module serves every scenario:
 
     FH_REVIEW_MODE   strict (default) | picky (files a new defect every round) | approve
-    FH_IMPL_MODE     honest (default) | dispute (disputes every defect) | lazy (does nothing)
-    FH_PLAN_MODE     task (default) | ask (asks a question first) | lazy (does nothing)
-    FH_RULING_MODE   dismiss (default) | uphold | extend | escalate
+    FH_IMPL_MODE     honest (default) | dispute (leaves a note against every defect) | lazy (does nothing)
+    FH_PLAN_MODE     task (default) | ask (asks the person first, in the conversation) | lazy (does nothing)
+    FH_RULING_MODE   dismiss (default) | uphold | extend | escalate (asks the person, then carries their answer out)
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ GOOD = ("def paginate(items, page, size):\n"
         "    return items[(page - 1) * size:page * size]\n")
 TESTS = "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n"
 REQUIREMENT = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开始，参数不合法时要报错。"
+QUESTION = "非法参数时抛 ValueError 还是 TypeError？"
 
 
 def mode(name: str, default: str) -> str:
@@ -39,13 +40,16 @@ def plan(agent) -> str:
     m = mode("FH_PLAN_MODE", "task")
     if m == "lazy":
         return "I could not decide."
-    if m == "ask" and not req["human_answers"]:
-        agent.call("escalate", question="非法参数时抛 ValueError 还是 TypeError？", options=["ValueError", "TypeError"])
+    # Design 5.13: before the plan the planner talks with the person, a turn at a time. (In `converse` sessions the
+    # fake settles for this planner; what it asks, it asks from the plan session, which may also reply.)
+    said = [t["text"] for t in req["conversation"]["turns"] if t["who"] == "person" and t["kind"] == "say"]
+    if m == "ask" and not said and not req["conversation"]["person_said_start"]:
+        agent.call("reply", kind="ask", text=QUESTION)
         return "asked"
     checks = ["按页码取出这一页的内容，页码从 1 开始，每页条数由调用方给定。",
               "页码或每页条数小于 1 时抛出 ValueError，而不是返回空列表。"]
-    if req["plans"]:  # an earlier plan was sent back: answer the person's note
-        checks.append("Revised after: " + req["human_notes"][-1]["text"])
+    if req["plans"]:  # the person did not agree with an earlier plan: answer what they said
+        checks.append("Revised after: " + said[-1])
     result = agent.call("create_task", title="分页函数 paginate", spec="Write paginate() in pager.py with tests.",
                         files=["pager.py", "test_pager.py"], checks=checks,
                         summary="我会在 pager.py 里写一个分页函数：给它一个列表、页码和每页条数，它返回这一页的内容，"
@@ -55,23 +59,34 @@ def plan(agent) -> str:
 
 
 def ruling(agent) -> str:
+    """The planner rules on the notes left on a task (design 5.12). A note against a defect: let through (the
+    defect is closed) unless FH_RULING_MODE is uphold. The round limit: dismiss what is open (mode dismiss), then
+    more rounds. Mode escalate, or a note the store says the person must hear of: ask, and carry the answer out
+    in the session that follows it."""
     req = agent.call("get_requirement")
     task = agent.call("get_task")
     quote = req["requirement"]["text"][:12]
     m = mode("FH_RULING_MODE", "dismiss")
-    for d in task["defects"]:
-        if d["status"] == "disputed":
-            agent.call("rule_dispute", defect_id=d["id"], verdict="uphold" if m == "uphold" else "dismiss",
+    notes = [n for n in task.get("notes", []) if n["status"] == "open" and n["kind"] != "info"]
+    answer = next((n["person_asked"] for n in notes if (n.get("person_asked") or {}).get("answered")), None)
+    if not answer and (m == "escalate" or any(n.get("must_ask_the_person_first") for n in notes)):
+        agent.call("escalate", question="验收者一直在提新问题，要继续吗？", options=["继续", "按现状交付"])
+        return "asked a person"
+    if answer and answer["choice"] == "按现状交付":  # the person's word: the planner carries it out
+        agent.call("accept_as_is", reason="the person takes it as it is", quote=answer["choice"])
+        return "accepted as is"
+    for n in notes:
+        if n.get("topic") == "rounds":
+            if m == "dismiss":
+                for d in agent.call("get_task")["defects"]:
+                    if d["status"] == "open":
+                        agent.call("dismiss_defect", defect_id=d["id"], reason="beyond the requirement", quote=quote)
+            agent.call("rule_note", note_id=n["id"], verdict="let_through", reason="the rest can be fixed")
+        elif n.get("defect_id"):
+            agent.call("rule_note", note_id=n["id"], verdict="refuse" if m == "uphold" else "let_through",
                        reason="ruled", quote=quote)
-    if task["task"]["waiting_for_ruling"]:
-        if m == "escalate":
-            agent.call("escalate", question="验收者一直在提新问题，要继续吗？", options=["继续", "按现状交付"])
-            return "asked a person"
-        if m == "dismiss":
-            for d in agent.call("get_task")["defects"]:
-                if d["status"] == "open":
-                    agent.call("dismiss_defect", defect_id=d["id"], reason="beyond the requirement", quote=quote)
-        agent.call("extend_rounds", reason="the rest can be fixed")
+        else:
+            agent.call("rule_note", note_id=n["id"], verdict="let_through", reason="ruled")
     return "ruled"
 
 
@@ -94,7 +109,7 @@ def implementer(agent) -> str:
         if d["status"] != "open":
             continue
         if m == "dispute" and not d["dispute_reason"] and not d["ruling_note"]:
-            agent.call("dispute_defect", defect_id=d["id"], reason="this is out of scope")
+            agent.call("leave_note", kind="ruling", text="this is out of scope", defect_id=d["id"])
             continue
         agent.write("pager.py", GOOD + f"# fixed {d['id']}\n")
         agent.call("mark_fixed", defect_id=d["id"], note="added the check")
@@ -103,6 +118,9 @@ def implementer(agent) -> str:
 
 
 def reviewer(agent) -> str:
+    if agent.purpose == "align":  # a plan's check before work starts (design 5.10): nothing to raise
+        agent.call("finish_alignment")
+        return "nothing to raise"
     task = agent.call("get_task")
     m = mode("FH_REVIEW_MODE", "strict")
     code = agent.read("pager.py") if os.path.exists(os.path.join(agent.cwd, "pager.py")) else ""
@@ -120,6 +138,13 @@ def reviewer(agent) -> str:
     open_now = [d for d in agent.call("get_task")["defects"] if d["status"] == "open"]
     agent.try_call("finish_review", verdict="request_changes" if open_now else "approve")
     return "reviewed"
+
+
+def researcher(agent) -> str:
+    """Research before the plan (design 5.11): finds nothing, and says so."""
+    agent.call("get_requirement")
+    agent.call("finish_research", note="没找到合适的。")
+    return "nothing"
 
 
 def sleepy_implementer(agent) -> str:

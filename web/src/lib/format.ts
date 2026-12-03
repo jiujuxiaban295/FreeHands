@@ -4,8 +4,10 @@ export type Tone = "wait" | "act" | "done" | "bad" | "mute"
 
 const REQ_STATUS: Record<ReqStatus, [string, Tone]> = {
   draft: ["规划中", "act"],
+  talking: ["等你回答", "wait"],
   awaiting_approval: ["等你确认计划", "wait"],
   approved: ["进行中", "act"],
+  awaiting_acceptance: ["等你验收", "wait"],
   delivered: ["已交付", "done"],
   aborted: ["已终止", "bad"],
 }
@@ -18,6 +20,7 @@ const TASK_STATUS: Record<string, [string, Tone]> = {
   rework: ["正在写代码", "act"],
   accepted: ["正在合并", "act"],
   merged: ["正在写交付说明", "act"],
+  intake: ["正在看你说的问题", "act"],
   escalated: ["等你回答", "wait"],
   aborted: ["已终止", "bad"],
   developed: ["写好了", "done"],
@@ -38,7 +41,8 @@ export function statusOf(table: Record<string, [string, Tone]>, status: string |
 
 /** The one status a requirement shows, in the list and in the header. */
 export function requirementChip(r: ReqSummary): [string, Tone] {
-  if (r.waiting) return [r.status === "awaiting_approval" ? "等你确认计划" : "等你回答", "wait"]
+  if (r.waiting)
+    return [r.status === "awaiting_approval" ? "等你确认计划" : r.status === "awaiting_acceptance" ? "等你验收" : "等你回答", "wait"]
   if (r.status === "approved" && r.task) return statusOf(TASK_STATUS, r.task.status)
   return REQ_STATUS[r.status] || [r.status, "mute"]
 }
@@ -68,12 +72,18 @@ export function headline(text: string): string {
 export function slipLabel(item: TalkItem): string {
   if (item.kind === "requirement") return "你的需求 · 原样存档"
   if (item.kind === "replan") return "要求重做计划，理由原样存档"
+  if (item.kind === "say") return item.objects ? "不同意这份计划，原话存档" : "你说的话 · 原样存档"
+  if (item.kind === "start") return "你说：开始"
   if (item.kind === "approval") return "确认计划"
+  if (item.kind === "accept") return "验收通过"
+  if (item.kind === "rework") return "打回去改，原话存档"
   return "你的回答 · 原样存档"
 }
 
 export function slipText(item: TalkItem): string {
   if (item.kind === "approval") return "确认，开工。"
+  if (item.kind === "accept") return item.text || "可以。"
   if (item.kind === "answer") return item.choice || ""
+  if (item.kind === "start") return "别再问了，用现有的信息写计划。"
   return item.text || ""
 }

@@ -1,0 +1,218 @@
+[
+  {
+    "label": "pomodoro-T-2-r0-formal-r0-var-1",
+    "case": "pomodoro:T-2:0",
+    "variant": "root_cause",
+    "harness": "codex",
+    "model": "gpt-6.1-terra",
+    "effort": "medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 85.0,
+    "tokens_in": 485757,
+    "tokens_cached": 448128,
+    "tokens_out": 3331,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "report_defect",
+      "record_probe",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "审查完成，已请求修改两处问题：\n\n- 计时运行跨过午夜时，今日统计可能仍显示昨天的数字。\n- 开启自动开始后，如果设备睡眠或后台执行延迟，下一阶段会从恢复时才开始计时。\n\n核心测试 29 项全部通过；上述问题已通过模拟浏览器事件复现并提交返工。",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 29,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0,
+        "runner": "node"
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-11",
+        "file": "app.js",
+        "summary": "计时运行时跨过午夜，今日已完成数和本轮进度的数据已清零，但页面仍显示昨天的数字，直到其他操作触发完整刷新。",
+        "status": "open",
+        "extreme": []
+      },
+      {
+        "id": "D-2",
+        "check_id": "C-9",
+        "file": "app.js",
+        "summary": "开启自动开始后，如果电脑睡眠或后台标签页暂停执行并错过阶段结束时间，恢复时下一阶段才从完整时长开始，已经过去的时间没有计入。",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [R-1 review] codex: ok in 85s, 485,757 in (448,128 cached) / 3,331 out tokens, onto calls: get_task, report_defect, report_defect, record_probe, finish_review\n",
+    "variant_data": {
+      "ledger_seeded": 0,
+      "probes_written": [
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "运行中计时回调跨午夜且阶段未完成",
+          "outcome": "defect",
+          "defect_id": "D-1",
+          "note": "模拟时钟跨日：页面仍为 2，持久化数据已为 0。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "页面变为可见时跨午夜且阶段未完成",
+          "outcome": "holds",
+          "defect_id": "D-1",
+          "note": "visibilitychange 先调用 syncDay 并完整渲染，页面和存储均为 0。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "自动开始开启时计时回调延迟超过阶段截止时间",
+          "outcome": "defect",
+          "defect_id": "D-2",
+          "note": "模拟两分钟后回调，一分钟阶段结束后下一阶段仍显示 01:00。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "自动开始开启时页面重新可见并处理已结束阶段",
+          "outcome": "defect",
+          "defect_id": "D-2",
+          "note": "模拟两分钟后 visibilitychange，下一阶段仍显示完整的 01:00。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "专注、短休息和长休息延迟自然结束并自动开始",
+          "outcome": "defect",
+          "defect_id": "D-2",
+          "note": "模拟三种模式均从恢复时开始完整下一阶段；它们共用 tick 的截止时间处理。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "初始页面中文模式、默认时间、圆环和主题及本地脚本加载",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查 index.html、样式与初始化渲染：三个标签、25:00、SVG 及 defer 本地脚本齐全。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "开始、暂停、重置、切换模式和标签标题",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查事件和渲染代码，核心测试覆盖开始、暂停、重置和各模式时长。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "专注四轮、休息完成、跳过及自动开始开启关闭",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "29 个核心测试通过，覆盖周期、计数、跳过和正常即时阶段转换。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "自然结束提示与声音开关",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查所有阶段完成时提示、声音开关以及音频不可用的异常处理。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "设置边界、空值、小数、越界、保存和刷新",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查表单转换、验证、存储及加载；单元测试覆盖上下界、非法值与缺字段，空值转 NaN 被拒绝。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "同日刷新保留统计、跨日加载或闲置检查",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查初始化、每日持久化、30 秒检查和可见事件；核心测试覆盖同日及跨日数据。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "空格和 R 快捷键及输入焦点和设置面板",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查键盘事件的焦点与面板保护，以及重置和开始暂停处理。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "运行 node --test tests/timer.test.js",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "29 项全部通过，退出码 0。"
+        },
+        {
+          "round": 0,
+          "session": 12,
+          "situation": "损坏或缺失本地设置和统计数据",
+          "outcome": "holds",
+          "defect_id": null,
+          "note": "检查 JSON 解析异常、设置验证回退和统计字段类型检查；无名称或用户文件输入路径。"
+        }
+      ],
+      "record_probe_calls": 1,
+      "tool_calls": [
+        "get_task",
+        "report_defect",
+        "report_defect",
+        "record_probe",
+        "finish_review"
+      ],
+      "defect_fields": {
+        "D-1": {
+          "root_cause": "计时循环发现日期变化后只保存统计，未重新渲染统计区域；后续跨日检查因日期已更新而不会刷新。",
+          "scope": [
+            "运行中的 200ms 计时回调跨日且阶段未结束",
+            "页面重新可见时通过 tick 校正跨日且阶段未结束"
+          ],
+          "conditions": [
+            "已有非零的今日完成数或本轮进度",
+            "倒计时运行并跨过本地午夜",
+            "跨日时当前阶段尚未结束"
+          ],
+          "reach": "occasional",
+          "everyday_distance": "需要在已有完成记录后让计时跨过午夜，属于偶尔出现的使用场景。"
+        },
+        "D-2": {
+          "root_cause": "自然结束的处理以回调实际执行的时间作为下一阶段的开始时间，而不是上一阶段的实际截止时间，且丢弃超出截止时间的经过时间。",
+          "scope": [
+            "运行中的定时回调在阶段截止后延迟执行",
+            "页面重新可见时通过 tick 处理已经结束的阶段",
+            "专注、短休息和长休息自然结束且自动开始开启"
+          ],
+          "conditions": [
+            "自动开始下一阶段已开启",
+            "设备睡眠或后台执行被延迟，直到阶段结束之后才恢复"
+          ],
+          "reach": "occasional",
+          "everyday_distance": "使用自动开始并在计时期间合上电脑或让后台标签页长时间暂停时就可能遇到。"
+        }
+      },
+      "refused": []
+    },
+    "run_label": "r0-var-1",
+    "minutes": 1.42,
+    "outcome": "rejected"
+  }
+]

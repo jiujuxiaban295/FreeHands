@@ -78,7 +78,7 @@ def planner_does_nothing(agent) -> str:
 def planner_asks_then_lingers(agent) -> str:
     """Asks a person (the goal of any session), then keeps working a while before the turn ends."""
     _log(agent)
-    agent.call("escalate", question="页码从 0 还是 1 开始？", options=["0", "1"])
+    agent.call("reply", kind="ask", text="页码从 0 还是 1 开始？")  # design 5.13: its turn in the conversation
     time.sleep(1.5)
     with open(os.path.join(agent.cwd, "after_goal.txt"), "w") as f:
         f.write("still ran")
@@ -871,6 +871,9 @@ class FakeEndToEnd(Case):
         self.paths = scheduler.Paths(self.home)
         self.store = Store(self.paths.db)
         self.rid = self.store.act("human", "human", "submit_requirement", text=REQ)["requirement_id"]
+        self.store.act("agy", "planner", "reply", requirement_id=self.rid, kind="settled", reading=REQ)  # design 5.13
+        self.store.act("scheduler", "system", "begin_scan", requirement_id=self.rid)  # design 5.14
+        self.store.act("codex", "reviewer", "report_scan", requirement_id=self.rid, asked="P1", code="nothing yet")
         self.token = self.store.act("scheduler", "system", "begin_session", requirement_id=self.rid, task_id=None,
                                     agent="fake", role="planner", purpose="plan")["token"]
         self.sched = scheduler.Scheduler(self.store, self.paths, out=io.StringIO())
@@ -923,7 +926,8 @@ class FakeEndToEnd(Case):
         self.assertEqual(run.nudges, 0)
         self.assertEqual(len(self.log()), 1)
         self.assertTrue(os.path.exists(self.p("after_goal.txt")), "not cut off after the goal was reached")
-        self.assertIsNotNone(self.store.open_decision(self.rid))
+        self.assertEqual(self.store.requirement(self.rid)["status"], "talking", "the person is next")
+        self.assertEqual([t["kind"] for t in self.store.turns(self.rid)], ["ask"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,188 @@
+[
+ {
+  "label": "copy-1",
+  "seconds": 237,
+  "alignment": {
+   "requirement_id": "R-1",
+   "status": "done",
+   "started": 1796043196.587751,
+   "ended": 1796043415.830646,
+   "note": null
+  },
+  "points": [
+   {
+    "id": "F-1",
+    "requirement_id": "R-1",
+    "task_id": "T-1",
+    "kind": "conflict",
+    "text": "开启自动开始后，如果页面在后台被暂停或降频，恢复时经过的时间超过当前阶段剩余时间，超出的时间会被丢弃，下一阶段从完整时长重新开始。用户看到的倒计时因此落后于实际时间，甚至可能漏掉已经结束的后续阶段。",
+    "quote": "扣减 `elapsedSeconds`（下限 0）；若归零则调用 `advancePhase(state, { completed: true })` 并返回 `{ state: nextState, completedMode: state.mode }`",
+    "check_id": "C-9",
+    "status": "adopted",
+    "answer": "已修订 tickTimer 规格：开启自动开始时将超出当前阶段的经过时间继续折算到后续阶段并依次结算所有已结束阶段，避免后台降频后倒计时落后或漏掉阶段。",
+    "ts": 1796043214.390083
+   },
+   {
+    "id": "F-2",
+    "requirement_id": "R-1",
+    "task_id": "T-1",
+    "kind": "conflict",
+    "text": "跨午夜时连本轮专注进度也清零，例如午夜前完成 3 次、午夜后完成第 4 次，用户会进入短休息而不是长休息。这与每完成 4 次专注进入长休息的周期要求冲突。",
+    "quote": "若 `todayKey && state.dailyDate !== todayKey`，先归零 `completedToday`、`completedInCycle` 并更新 `dailyDate`。",
+    "check_id": "C-6",
+    "status": "adopted",
+    "answer": "已修订跨日归零规格（包括 tickTimer、createInitialState 与本地持久化）：跨日仅归零今日已完成番茄数，保留本轮专注周期进度以保证每完成 4 次专注进入长休息。",
+    "ts": 1796043220.2553458
+   }
+  ],
+  "revisions": [
+   {
+    "task_id": "T-1",
+    "n": 1,
+    "old": "扣减 `elapsedSeconds`（下限 0）；若归零则调用 `advancePhase(state, { completed: true })` 并返回 `{ state: nextState, completedMode: state.mode }`，否则返回 `{ state: updatedState, completedMode: null }`。",
+    "new": "扣减 `elapsedSeconds`；未归零时返回 `{ state: updatedState, completedMode: null }`。若 `elapsedSeconds` 达到或超过当前阶段剩余时间，则当前阶段按自然完成切换至下一阶段（同 `advancePhase(state, { completed: true })`）：关闭 `autoStartNext` 时新阶段停在 `'idle'` 完整时长且不再消耗超出时间；开启 `autoStartNext` 时超出时间继续计入后续自动开始的阶段，若跨越多个阶段则依次结算所有已结束阶段并反映最终所在阶段的剩余时间，返回最终状态及最后一个完成阶段的模式 `{ state: nextState, completedMode }`。",
+    "flags": "[\"F-1\"]",
+    "ts": 1796043398.148363
+   },
+   {
+    "task_id": "T-1",
+    "n": 2,
+    "old": "若 `todayKey && state.dailyDate !== todayKey`，先归零 `completedToday`、`completedInCycle` 并更新 `dailyDate`。",
+    "new": "若 `todayKey && state.dailyDate !== todayKey`，仅归零 `completedToday` 并更新 `dailyDate`，保留 `completedInCycle` 不变，确保跨午夜继续专注时仍每完成 4 次专注进入长休息。",
+    "flags": "[\"F-2\"]",
+    "ts": 1796043399.647043
+   },
+   {
+    "task_id": "T-1",
+    "n": 3,
+    "old": "若 `dailyStats.date !== todayKey`，将 `completedToday` 与 `completedInCycle` 归零并将 `dailyDate` 设为 `todayKey`。",
+    "new": "若 `dailyStats.date !== todayKey`，仅将 `completedToday` 归零并将 `dailyDate` 设为 `todayKey`，保留 `completedInCycle`（未提供时为 `0`）。",
+    "flags": "[\"F-2\"]",
+    "ts": 1796043400.965112
+   },
+   {
+    "task_id": "T-1",
+    "n": 4,
+    "old": "每次加载及计时期间检查本地日期，跨日自动归零。",
+    "new": "每次加载及计时期间检查本地日期，跨日仅将今日已完成番茄数自动归零，保留本轮周期进度。",
+    "flags": "[\"F-2\"]",
+    "ts": 1796043402.598303
+   }
+  ],
+  "sessions": [
+   {
+    "purpose": "align",
+    "agent": "codex",
+    "ok": 1,
+    "seconds": 33.99090814590454,
+    "tokens_in": 178926,
+    "tokens_cached": 147584,
+    "tokens_out": 584,
+    "error": ""
+   },
+   {
+    "purpose": "settle",
+    "agent": "agy",
+    "ok": 1,
+    "seconds": 203.07855105400085,
+    "tokens_in": 117744,
+    "tokens_cached": 79924,
+    "tokens_out": 16319,
+    "error": ""
+   }
+  ],
+  "spec": "实现一个零外部依赖、纯静态的中文网页版番茄钟应用，支持通过 `file://` 直接在浏览器中打开 `index.html` 或通过本地静态服务器访问，无需构建步骤和网络资源。\n\n### 文件与职责划分\n1. `timer.js`：纯计时与状态机逻辑模块（无 DOM / 浏览器全局强依赖），使用 UMD 方式导出 `PomodoroCore`（Node 环境下 `module.exports = PomodoroCore`，浏览器环境下挂载到 `window.PomodoroCore`）。\n2. `index.html`：简体中文（`lang=\"zh-CN\"`）语义化页面结构，使用普通 `<script defer src=\"timer.js\"></script>` 与 `<script defer src=\"app.js\"></script>`（禁止使用 `type=\"module\"`，避免 `file://` 协议下的 CORS 限制）。\n3. `styles.css`：现代简洁的单页居中卡片样式，通过容器 `data-mode=\"focus\" | \"short_break\" | \"long_break\"` 切换三套 CSS 变量主题色（例如专注为番茄红、短休息为青绿色、长休息为柔和蓝色），适配桌面端与窄屏移动端（375px 宽度无横向滚动），提供清晰的键盘焦点样式。\n4. `app.js`：连接 `PomodoroCore` 与 DOM、计时循环、本地持久化（`localStorage`）、提示音合成（Web Audio API）及键盘快捷键。\n5. `tests/timer.test.js`：基于 Node 内置 `node:test` 与 `node:assert/strict` 的单元测试文件，可使用 `node --test tests/timer.test.js` 直接运行，无第三方依赖。\n\n### 核心逻辑契约（`timer.js`）\n- 常量：\n  - `MODES = { FOCUS: 'focus', SHORT_BREAK: 'short_break', LONG_BREAK: 'long_break' }`\n  - `MODE_LABELS = { focus: '专注', short_break: '短休息', long_break: '长休息' }`\n  - `DEFAULT_SETTINGS = { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, soundEnabled: true, autoStartNext: false }`\n  - `LONG_BREAK_INTERVAL = 4`\n  - `DURATION_LIMITS = { focusMinutes: { min: 1, max: 120 }, shortBreakMinutes: { min: 1, max: 60 }, longBreakMinutes: { min: 1, max: 60 } }`\n- 函数与行为：\n  - `formatTime(remainingSeconds)`：将非负秒数格式化为 `MM:SS`（分钟至少两位补零，秒两位补零；负数按 `00:00` 处理）。\n  - `getLocalDateKey(date = new Date())`：返回本地日期字符串 `YYYY-MM-DD`。\n  - `validateSettings(input)`：校验 `focusMinutes`（1–120 整数）、`shortBreakMinutes`（1–60 整数）、`longBreakMinutes`（1–60 整数）、`soundEnabled`（布尔值）、`autoStartNext`（布尔值）。合法时返回 `{ valid: true, settings }`；非法时返回 `{ valid: false, errors }`（`errors` 为字段到中文错误文案的映射）。\n  - `getModeDurationSeconds(mode, settings)`：返回对应模式的总秒数。\n  - `createInitialState(settings, dailyStats, todayKey)`：\n    - `dailyStats` 格式为 `{ date: string, completedFocusCount: number, completedInCycle?: number }`。若 `dailyStats.date !== todayKey`，仅将 `completedToday` 归零并将 `dailyDate` 设为 `todayKey`，保留 `completedInCycle`（未提供时为 `0`）。\n    - 返回状态 `{ mode: 'focus', status: 'idle', totalSeconds, remainingSeconds, completedInCycle, dailyDate: todayKey, completedToday, settings, lastNotification: null }`。\n  - `startTimer(state)`：将 `status` 置为 `'running'`（若 `remainingSeconds <= 0` 先重置为当前模式完整时长）。\n  - `pauseTimer(state)`：仅在 `running` 时将 `status` 置为 `'paused'`。\n  - `resetTimer(state)`：将 `status` 置为 `'idle'`，`totalSeconds` 与 `remainingSeconds` 恢复为当前模式设定时长，清空 `lastNotification`。\n  - `switchMode(state, mode)`：切换至目标模式，`status` 置为 `'idle'`，更新 `totalSeconds` 与 `remainingSeconds`，清空 `lastNotification`。\n  - `advancePhase(state, { completed })`：\n    - 当 `state.mode === 'focus'`：\n      - `completed === true`：`completedToday + 1`、`completedInCycle + 1`；若 `completedInCycle >= LONG_BREAK_INTERVAL`（4），下一模式为 `'long_break'` 且提示文案为 `'已完成 4 轮专注，享受长休息吧'`，否则下一模式为 `'short_break'` 且提示文案为 `'专注完成，休息一下吧'`。\n      - `completed === false`（跳过）：不增加 `completedToday` 与 `completedInCycle`，下一模式为 `'short_break'`，清空 `lastNotification`。\n    - 当 `state.mode === 'short_break'`：下一模式为 `'focus'`，`completedInCycle` 保持不变；`completed === true` 时提示文案为 `'短休息结束，准备开始下一轮专注'`，跳过时清空 `lastNotification`。\n    - 当 `state.mode === 'long_break'`：下一模式为 `'focus'`，`completedInCycle` 重置为 `0`；`completed === true` 时提示文案为 `'长休息结束，开始新一轮专注吧'`，跳过时清空 `lastNotification`。\n    - 下一阶段的 `totalSeconds` 与 `remainingSeconds` 设为新模式设定时长；`completed === true` 且 `state.settings.autoStartNext === true` 时 `status` 为 `'running'`，否则为 `'idle'`。\n  - `tickTimer(state, elapsedSeconds, todayKey)`：\n    - 若 `todayKey && state.dailyDate !== todayKey`，仅归零 `completedToday` 并更新 `dailyDate`，保留 `completedInCycle` 不变，确保跨午夜继续专注时仍每完成 4 次专注进入长休息。\n    - 若 `state.status !== 'running'`，返回 `{ state, completedMode: null }`。\n    - 扣减 `elapsedSeconds`；未归零时返回 `{ state: updatedState, completedMode: null }`。若 `elapsedSeconds` 达到或超过当前阶段剩余时间，则当前阶段按自然完成切换至下一阶段（同 `advancePhase(state, { completed: true })`）：关闭 `autoStartNext` 时新阶段停在 `'idle'` 完整时长且不再消耗超出时间；开启 `autoStartNext` 时超出时间继续计入后续自动开始的阶段，若跨越多个阶段则依次结算所有已结束阶段并反映最终所在阶段的剩余时间，返回最终状态及最后一个完成阶段的模式 `{ state: nextState, completedMode }`。\n  - `applySettings(state, newSettings)`：更新 `state.settings`；若当前 `status === 'idle'`，立即将 `totalSeconds` 和 `remainingSeconds` 更新为当前模式的新设定时长。\n\n### 页面、交互、持久化与音频（`index.html`、`styles.css`、`app.js`）\n- 模式选项卡（`role=\"tablist\"`）：`专注`、`短休息`、`长休息`，选中项带 `aria-selected=\"true\"`，切换时同步更新根容器 `data-mode`。\n- 倒计时区：SVG 圆形进度环（依据 `remainingSeconds / totalSeconds` 更新 `stroke-dashoffset`）与居中的 `MM:SS` 数字显示。\n- 操作按钮：主按钮（非运行时显示“开始”，运行时显示“暂停”）、“重置”按钮、“跳过”按钮。\n- 阶段完成提示区（`role=\"status\"`、`aria-live=\"polite\"`）：展示 `lastNotification`。\n- 进度统计区：显示 `今日已完成：N 个番茄`，以及 4 个本轮周期进度圆点（按 `completedInCycle` 亮起对应数量）。\n- 设置面板：点击“设置”按钮展开/打开，包含专注时长、短休息时长、长休息时长三个数字输入框，以及“结束提示音”和“自动开始下一阶段”两个开关、内联错误提示区与“保存”“取消”按钮。输入非整数或越界值时在面板内展示中文错误提示且不覆盖已保存设置。\n- 本地持久化（均用 `try/catch` 包装，防止隐私模式下 `localStorage` 异常崩溃）：\n  - `pomodoro_settings_v1`：保存设置 JSON。\n  - `pomodoro_daily_v1`：保存 `{ date: 'YYYY-MM-DD', completedFocusCount, completedInCycle }`；每次加载及计时期间检查本地日期，跨日仅将今日已完成番茄数自动归零，保留本轮周期进度。\n- 精准计时与标签页标题：\n  - 运行时基于真实时间戳（`Date.now()`）计算剩余时间（`setInterval` 每 200ms 刷新一次，并在 `visibilitychange` 回到前台时立即校正），避免浏览器后台标签页降频造成漂移。\n  - 运行时 `document.title` 为 `${formatTime(remainingSeconds)} - ${MODE_LABELS[mode]}`；暂停或闲置时恢复为 `'番茄钟'`。\n- 提示音：阶段自然结束且 `soundEnabled` 为 `true` 时，使用 `AudioContext` / `webkitAudioContext` 合成温和的双音提示音（如 523.25Hz 与 659.25Hz 带平滑包络）；关闭时不发声，若浏览器阻止或不支持音频上下文则静默降级不报错。\n- 键盘快捷键：当焦点不在 `INPUT` / `TEXTAREA` / `SELECT` 且设置面板未打开时，按 `Space`（阻止默认滚动）切换开始/暂停，按 `R` / `r` 重置当前倒计时；设置面板打开时按 `Escape` 关闭面板。\n\n### 单元测试覆盖（`tests/timer.test.js`）\n使用 `node:test` 与 `node:assert/strict` 覆盖：初始默认状态与 `formatTime`、开始/递减/暂停/重置、模式切换、完整 4 轮专注→短休息/长休息→专注的周期转换、跳过不计入完成数、`autoStartNext` 开关行为、`validateSettings` 合法与非法边界校验、同日保留与跨日归零。",
+  "refused": []
+ },
+ {
+  "label": "copy-2",
+  "seconds": 169,
+  "alignment": {
+   "requirement_id": "R-1",
+   "status": "done",
+   "started": 1796043196.587789,
+   "ended": 1796043352.6876101,
+   "note": null
+  },
+  "points": [
+   {
+    "id": "F-1",
+    "requirement_id": "R-1",
+    "task_id": "T-1",
+    "kind": "conflict",
+    "text": "自动开始开启时，如果后台标签页直到阶段结束后较久才恢复，超过当前阶段的时间会被丢弃，下一阶段从完整时长才开始显示，与实际自动开始的时间不符。跨过多个阶段时计数和阶段也会落后。",
+    "quote": "扣减 `elapsedSeconds`（下限 0）；若归零则调用 `advancePhase(state, { completed: true })` 并返回 `{ state: nextState, completedMode: state.mode }`",
+    "check_id": "C-9",
+    "status": "adopted",
+    "answer": "已修订 tickTimer 规格，开启自动开始下一阶段时将超出当前阶段的经过时间继续计入后续自动开始的阶段并累计多阶段完成计数与周期进度。",
+    "ts": 1796043217.5537128
+   },
+   {
+    "id": "F-2",
+    "requirement_id": "R-1",
+    "task_id": "T-1",
+    "kind": "conflict",
+    "text": "页面在午夜时处于闲置或暂停状态且一直打开时，按此规定不会检查日期，昨日番茄数会继续显示，未能在新的一天自动归零。",
+    "quote": "每次加载及计时期间检查本地日期，跨日自动归零。",
+    "check_id": "C-11",
+    "status": "adopted",
+    "answer": "已修订跨日归零规格，明确页面在闲置或暂停状态下持续打开跨越午夜（含切回前台时）也能自动归零今日已完成番茄数和本轮进度并同步更新界面与本地存储。",
+    "ts": 1796043217.569518
+   },
+   {
+    "id": "F-3",
+    "requirement_id": "R-1",
+    "task_id": "T-1",
+    "kind": "conflict",
+    "text": "设置面板打开而焦点位于按钮等非输入框时，规格禁用快捷键，但该验收检查要求未聚焦输入框时快捷键生效。",
+    "quote": "当焦点不在 `INPUT` / `TEXTAREA` / `SELECT` 且设置面板未打开时，按 `Space`（阻止默认滚动）切换开始/暂停，按 `R` / `r` 重置当前倒计时",
+    "check_id": "C-12",
+    "status": "kept",
+    "answer": "设置面板打开时用户正在调整配置且空格键需用于触发面板内按钮，禁用全局计时快捷键可避免误触与破坏键盘无障碍交互，面板关闭后快捷键即正常生效。",
+    "ts": 1796043217.583925
+   }
+  ],
+  "revisions": [
+   {
+    "task_id": "T-1",
+    "n": 1,
+    "old": "    - 扣减 `elapsedSeconds`（下限 0）；若归零则调用 `advancePhase(state, { completed: true })` 并返回 `{ state: nextState, completedMode: state.mode }`，否则返回 `{ state: updatedState, completedMode: null }`。",
+    "new": "    - 扣减 `elapsedSeconds`（下限 0）；若未归零返回 `{ state: updatedState, completedMode: null }`；若归零或超出当前阶段剩余时间，则按自然完成调用 `advancePhase(state, { completed: true })` 推进阶段，并在开启 `autoStartNext` 时将超出时间继续计入后续自动开始的阶段（跨越多个阶段时累计各已完成阶段的番茄数与周期进度，使最终阶段与剩余时间符合实际经过时长），返回 `{ state: nextState, completedMode }`（`completedMode` 为最后自然完成的阶段模式）。",
+    "flags": "[\"F-1\"]",
+    "ts": 1796043326.908434
+   },
+   {
+    "task_id": "T-1",
+    "n": 2,
+    "old": "  - `pomodoro_daily_v1`：保存 `{ date: 'YYYY-MM-DD', completedFocusCount, completedInCycle }`；每次加载及计时期间检查本地日期，跨日自动归零。",
+    "new": "  - `pomodoro_daily_v1`：保存 `{ date: 'YYYY-MM-DD', completedFocusCount, completedInCycle }`；无论页面加载时、计时运行中，还是处于闲置或暂停状态持续打开跨越午夜（包括切回前台时），本地日期一旦变为新的一天，今日已完成番茄数与本轮周期进度均自动归零并同步更新界面与本地存储。",
+    "flags": "[\"F-2\"]",
+    "ts": 1796043338.431235
+   }
+  ],
+  "sessions": [
+   {
+    "purpose": "align",
+    "agent": "codex",
+    "ok": 1,
+    "seconds": 33.105299949645996,
+    "tokens_in": 147650,
+    "tokens_cached": 112000,
+    "tokens_out": 588,
+    "error": ""
+   },
+   {
+    "purpose": "settle",
+    "agent": "agy",
+    "ok": 1,
+    "seconds": 135.87798380851746,
+    "tokens_in": 135447,
+    "tokens_cached": 101580,
+    "tokens_out": 10327,
+    "error": ""
+   }
+  ],
+  "spec": "实现一个零外部依赖、纯静态的中文网页版番茄钟应用，支持通过 `file://` 直接在浏览器中打开 `index.html` 或通过本地静态服务器访问，无需构建步骤和网络资源。\n\n### 文件与职责划分\n1. `timer.js`：纯计时与状态机逻辑模块（无 DOM / 浏览器全局强依赖），使用 UMD 方式导出 `PomodoroCore`（Node 环境下 `module.exports = PomodoroCore`，浏览器环境下挂载到 `window.PomodoroCore`）。\n2. `index.html`：简体中文（`lang=\"zh-CN\"`）语义化页面结构，使用普通 `<script defer src=\"timer.js\"></script>` 与 `<script defer src=\"app.js\"></script>`（禁止使用 `type=\"module\"`，避免 `file://` 协议下的 CORS 限制）。\n3. `styles.css`：现代简洁的单页居中卡片样式，通过容器 `data-mode=\"focus\" | \"short_break\" | \"long_break\"` 切换三套 CSS 变量主题色（例如专注为番茄红、短休息为青绿色、长休息为柔和蓝色），适配桌面端与窄屏移动端（375px 宽度无横向滚动），提供清晰的键盘焦点样式。\n4. `app.js`：连接 `PomodoroCore` 与 DOM、计时循环、本地持久化（`localStorage`）、提示音合成（Web Audio API）及键盘快捷键。\n5. `tests/timer.test.js`：基于 Node 内置 `node:test` 与 `node:assert/strict` 的单元测试文件，可使用 `node --test tests/timer.test.js` 直接运行，无第三方依赖。\n\n### 核心逻辑契约（`timer.js`）\n- 常量：\n  - `MODES = { FOCUS: 'focus', SHORT_BREAK: 'short_break', LONG_BREAK: 'long_break' }`\n  - `MODE_LABELS = { focus: '专注', short_break: '短休息', long_break: '长休息' }`\n  - `DEFAULT_SETTINGS = { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, soundEnabled: true, autoStartNext: false }`\n  - `LONG_BREAK_INTERVAL = 4`\n  - `DURATION_LIMITS = { focusMinutes: { min: 1, max: 120 }, shortBreakMinutes: { min: 1, max: 60 }, longBreakMinutes: { min: 1, max: 60 } }`\n- 函数与行为：\n  - `formatTime(remainingSeconds)`：将非负秒数格式化为 `MM:SS`（分钟至少两位补零，秒两位补零；负数按 `00:00` 处理）。\n  - `getLocalDateKey(date = new Date())`：返回本地日期字符串 `YYYY-MM-DD`。\n  - `validateSettings(input)`：校验 `focusMinutes`（1–120 整数）、`shortBreakMinutes`（1–60 整数）、`longBreakMinutes`（1–60 整数）、`soundEnabled`（布尔值）、`autoStartNext`（布尔值）。合法时返回 `{ valid: true, settings }`；非法时返回 `{ valid: false, errors }`（`errors` 为字段到中文错误文案的映射）。\n  - `getModeDurationSeconds(mode, settings)`：返回对应模式的总秒数。\n  - `createInitialState(settings, dailyStats, todayKey)`：\n    - `dailyStats` 格式为 `{ date: string, completedFocusCount: number, completedInCycle?: number }`。若 `dailyStats.date !== todayKey`，将 `completedToday` 与 `completedInCycle` 归零并将 `dailyDate` 设为 `todayKey`。\n    - 返回状态 `{ mode: 'focus', status: 'idle', totalSeconds, remainingSeconds, completedInCycle, dailyDate: todayKey, completedToday, settings, lastNotification: null }`。\n  - `startTimer(state)`：将 `status` 置为 `'running'`（若 `remainingSeconds <= 0` 先重置为当前模式完整时长）。\n  - `pauseTimer(state)`：仅在 `running` 时将 `status` 置为 `'paused'`。\n  - `resetTimer(state)`：将 `status` 置为 `'idle'`，`totalSeconds` 与 `remainingSeconds` 恢复为当前模式设定时长，清空 `lastNotification`。\n  - `switchMode(state, mode)`：切换至目标模式，`status` 置为 `'idle'`，更新 `totalSeconds` 与 `remainingSeconds`，清空 `lastNotification`。\n  - `advancePhase(state, { completed })`：\n    - 当 `state.mode === 'focus'`：\n      - `completed === true`：`completedToday + 1`、`completedInCycle + 1`；若 `completedInCycle >= LONG_BREAK_INTERVAL`（4），下一模式为 `'long_break'` 且提示文案为 `'已完成 4 轮专注，享受长休息吧'`，否则下一模式为 `'short_break'` 且提示文案为 `'专注完成，休息一下吧'`。\n      - `completed === false`（跳过）：不增加 `completedToday` 与 `completedInCycle`，下一模式为 `'short_break'`，清空 `lastNotification`。\n    - 当 `state.mode === 'short_break'`：下一模式为 `'focus'`，`completedInCycle` 保持不变；`completed === true` 时提示文案为 `'短休息结束，准备开始下一轮专注'`，跳过时清空 `lastNotification`。\n    - 当 `state.mode === 'long_break'`：下一模式为 `'focus'`，`completedInCycle` 重置为 `0`；`completed === true` 时提示文案为 `'长休息结束，开始新一轮专注吧'`，跳过时清空 `lastNotification`。\n    - 下一阶段的 `totalSeconds` 与 `remainingSeconds` 设为新模式设定时长；`completed === true` 且 `state.settings.autoStartNext === true` 时 `status` 为 `'running'`，否则为 `'idle'`。\n  - `tickTimer(state, elapsedSeconds, todayKey)`：\n    - 若 `todayKey && state.dailyDate !== todayKey`，先归零 `completedToday`、`completedInCycle` 并更新 `dailyDate`。\n    - 若 `state.status !== 'running'`，返回 `{ state, completedMode: null }`。\n    - 扣减 `elapsedSeconds`（下限 0）；若未归零返回 `{ state: updatedState, completedMode: null }`；若归零或超出当前阶段剩余时间，则按自然完成调用 `advancePhase(state, { completed: true })` 推进阶段，并在开启 `autoStartNext` 时将超出时间继续计入后续自动开始的阶段（跨越多个阶段时累计各已完成阶段的番茄数与周期进度，使最终阶段与剩余时间符合实际经过时长），返回 `{ state: nextState, completedMode }`（`completedMode` 为最后自然完成的阶段模式）。\n  - `applySettings(state, newSettings)`：更新 `state.settings`；若当前 `status === 'idle'`，立即将 `totalSeconds` 和 `remainingSeconds` 更新为当前模式的新设定时长。\n\n### 页面、交互、持久化与音频（`index.html`、`styles.css`、`app.js`）\n- 模式选项卡（`role=\"tablist\"`）：`专注`、`短休息`、`长休息`，选中项带 `aria-selected=\"true\"`，切换时同步更新根容器 `data-mode`。\n- 倒计时区：SVG 圆形进度环（依据 `remainingSeconds / totalSeconds` 更新 `stroke-dashoffset`）与居中的 `MM:SS` 数字显示。\n- 操作按钮：主按钮（非运行时显示“开始”，运行时显示“暂停”）、“重置”按钮、“跳过”按钮。\n- 阶段完成提示区（`role=\"status\"`、`aria-live=\"polite\"`）：展示 `lastNotification`。\n- 进度统计区：显示 `今日已完成：N 个番茄`，以及 4 个本轮周期进度圆点（按 `completedInCycle` 亮起对应数量）。\n- 设置面板：点击“设置”按钮展开/打开，包含专注时长、短休息时长、长休息时长三个数字输入框，以及“结束提示音”和“自动开始下一阶段”两个开关、内联错误提示区与“保存”“取消”按钮。输入非整数或越界值时在面板内展示中文错误提示且不覆盖已保存设置。\n- 本地持久化（均用 `try/catch` 包装，防止隐私模式下 `localStorage` 异常崩溃）：\n  - `pomodoro_settings_v1`：保存设置 JSON。\n  - `pomodoro_daily_v1`：保存 `{ date: 'YYYY-MM-DD', completedFocusCount, completedInCycle }`；无论页面加载时、计时运行中，还是处于闲置或暂停状态持续打开跨越午夜（包括切回前台时），本地日期一旦变为新的一天，今日已完成番茄数与本轮周期进度均自动归零并同步更新界面与本地存储。\n- 精准计时与标签页标题：\n  - 运行时基于真实时间戳（`Date.now()`）计算剩余时间（`setInterval` 每 200ms 刷新一次，并在 `visibilitychange` 回到前台时立即校正），避免浏览器后台标签页降频造成漂移。\n  - 运行时 `document.title` 为 `${formatTime(remainingSeconds)} - ${MODE_LABELS[mode]}`；暂停或闲置时恢复为 `'番茄钟'`。\n- 提示音：阶段自然结束且 `soundEnabled` 为 `true` 时，使用 `AudioContext` / `webkitAudioContext` 合成温和的双音提示音（如 523.25Hz 与 659.25Hz 带平滑包络）；关闭时不发声，若浏览器阻止或不支持音频上下文则静默降级不报错。\n- 键盘快捷键：当焦点不在 `INPUT` / `TEXTAREA` / `SELECT` 且设置面板未打开时，按 `Space`（阻止默认滚动）切换开始/暂停，按 `R` / `r` 重置当前倒计时；设置面板打开时按 `Escape` 关闭面板。\n\n### 单元测试覆盖（`tests/timer.test.js`）\n使用 `node:test` 与 `node:assert/strict` 覆盖：初始默认状态与 `formatTime`、开始/递减/暂停/重置、模式切换、完整 4 轮专注→短休息/长休息→专注的周期转换、跳过不计入完成数、`autoStartNext` 开关行为、`validateSettings` 合法与非法边界校验、同日保留与跨日归零。",
+  "refused": []
+ }
+]

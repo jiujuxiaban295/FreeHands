@@ -1,0 +1,184 @@
+{
+ "run": 1,
+ "no_key": false,
+ "ok": true,
+ "seconds": 122,
+ "tokens_in": 671619,
+ "tokens_cached": 619264,
+ "tokens_out": 8436,
+ "nudges": 0,
+ "error": "",
+ "final_text": "后长休的轮次状态机、设置校验与持久化、ARIA/快捷键等结构。\n2. **Shigure 时雨** — https://github.com/hoochanlon/shigure ：中文单文件番茄钟，借鉴中文单页信息架构，以及刷新后音频自动播放被拦截、ES Modules 需 HTTP 提供、PWA 离线、移动端视口等边界。\n3. **Customodoro** — https://github.com/yaaabs/customodoro ：主动维护的 local-first 番茄钟，重点参考“到点只结算一次”的完成守卫、后台恢复按时间戳补算、设置范围校验与计时器生命周期测试。\n\n没有找到真正值得引入的第三方库：这个规模的番茄钟用原生 `performance.now`、Notification、Web Audio、localStorage 就够了，三份参考也都验证了零依赖单页方案可行。",
+ "web_calls": [
+  {
+   "tool": "web_search",
+   "args": "{\"queries\": [\"github pomodoro timer open source web app\", \"pomodoro timer javascript open source github vanilla js\", \"开源 番茄钟 github 网页版\"]}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/elitepunith/focus-timer\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/PJ-568/time-of-studying\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/elitepunith/focus-timer/main/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/PJ-568/time-of-studying/main/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/PJ-568/time-of-studying/master/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/hoochanlon/shigure\"}"
+  },
+  {
+   "tool": "bash",
+   "args": "{\"command\": \"echo \\\"no shell use intended\\\"\", \"description\": \"No-op; not used for research\"}"
+  },
+  {
+   "tool": "web_search",
+   "args": "{\"queries\": [\"github pomodoro timer react open source MIT stars\", \"github 番茄钟 网页 开源 MIT\", \"Howler.js npm audio library\"]}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/goldfire/howler.js\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://www.npmjs.com/package/howler\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/yaaabs/customodoro/main/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/goldfire/howler.js/master/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/hoochanlon/shigure/master/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/hoochanlon/shigure/main/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/hoochanlon/shigure/master/LICENSE\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/yaaabs/customodoro/main/LICENSE\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/elitepunith/focus-timer/commits/main.atom\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/hoochanlon/shigure/commits/master.atom\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/hoochanlon/shigure/commits/main.atom\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/goldfire/howler.js/commits/master.atom\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/yaaabs/customodoro/commits/main.atom\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/yaaabs/customodoro\"}"
+  }
+ ],
+ "tool_errors": [],
+ "refusals": [],
+ "research": {
+  "references": [
+   {
+    "url": "https://github.com/elitepunith/focus-timer",
+    "name": "Focus Timer (elitepunith)",
+    "what": "一个 MIT 许可、零依赖的原生 JS 番茄钟网页，含专注/短休/长休循环、SVG 圆环倒计时、通知与提示音、设置持久化。",
+    "borrow": "structure",
+    "detail": "按它的单类结构实现：一个 FocusTimer 类统管状态与渲染；用 requestAnimationFrame + performance.now() 计算已过时间，而不是每秒自减计数器；模式/轮次状态机（每 4 个专注后进入长休）；设置值校验并钳制到允许范围后存 localStorage；用 data-theme + CSS 自定义属性换主题；标签页标题与动态 favicon 显示剩余时间；键盘快捷键在输入框聚焦时禁用；计时区用 ARIA live 区域播报。",
+    "license": "MIT",
+    "last_activity": "2026-02-19（main 分支最近提交）"
+   },
+   {
+    "url": "https://github.com/hoochanlon/shigure",
+    "name": "Shigure 时雨",
+    "what": "中文单文件番茄钟/秒表网页，含白噪音、禅模式、历史任务、PWA 与 localStorage 持久化，无框架无构建步骤。",
+    "borrow": "edge_cases",
+    "detail": "借鉴它的中文单页信息架构，并照抄这些边界处理：刷新后浏览器禁止自动播放氛围音，需保留音源/音量/开关状态并在首次点击或按键时恢复；ES Modules 必须经 HTTP 提供，直接 file:// 打开会失败；移动端用 100dvh 与响应式布局；PWA manifest + service worker 做离线缓存；历史记录和设置全部落 localStorage；禅模式只隐藏侧栏而不卸载计时器。",
+    "license": "MIT",
+    "last_activity": "2026-08-05（main 分支最近提交）"
+   },
+   {
+    "url": "https://github.com/yaaabs/customodoro",
+    "name": "Customodoro",
+    "what": "MIT 许可、local-first 的可定制番茄钟网页应用，原生 JS + localStorage，另带 Node 测试套件与 PWA 支持。",
+    "borrow": "edge_cases",
+    "detail": "参考它的计时器单次完成守卫（README 明确要求保持 timer single-completion guards）：同一会话到点只结算一次，避免恢复标签页或重复触发造成重复计数；后台/休眠后按时间戳补算而不是逐秒累加；设置项范围校验；本地存储的数据结构与版本迁移；用 Node 内置 test runner 覆盖计时器生命周期（启动/暂停/继续/重置/切换模式）。",
+    "license": "MIT",
+    "last_activity": "2026-11-20（main 分支最近提交）"
+   }
+  ],
+  "note": "需求是浏览器里使用的番茄钟，建议以 MIT 的 elitepunith/focus-timer 为骨架（rAF + performance.now 防漂移、专注/短休/长休轮次、设置持久化），用中文单文件的 Shigure 补单页信息架构与音频自动播放等边界，用 Customodoro 补“到点只结算一次”的守卫和测试用例。三个项目都是零依赖原生实现，说明这个规模不需要引入框架或第三方库，硬点都在 performance.now、Notification、Web Audio、localStorage 这些浏览器 API 上。"
+ },
+ "checked": [
+  {
+   "url": "https://github.com/elitepunith/focus-timer",
+   "claimed_license": "MIT",
+   "claimed_activity": "2026-02-19（main 分支最近提交）",
+   "borrow": "structure",
+   "kind": "github",
+   "status": 200,
+   "exists": true,
+   "license": "MIT",
+   "pushed_at": "2026-02-19T19:14:22Z",
+   "archived": false,
+   "stars": 0,
+   "renamed_to": null
+  },
+  {
+   "url": "https://github.com/hoochanlon/shigure",
+   "claimed_license": "MIT",
+   "claimed_activity": "2026-08-05（main 分支最近提交）",
+   "borrow": "edge_cases",
+   "kind": "github",
+   "status": 200,
+   "exists": true,
+   "license": "MIT",
+   "pushed_at": "2026-08-05T12:51:12Z",
+   "archived": false,
+   "stars": 9,
+   "renamed_to": null
+  },
+  {
+   "url": "https://github.com/yaaabs/customodoro",
+   "claimed_license": "MIT",
+   "claimed_activity": "2026-11-20（main 分支最近提交）",
+   "borrow": "edge_cases",
+   "kind": "github",
+   "status": 200,
+   "exists": true,
+   "license": "MIT",
+   "pushed_at": "2026-11-20T17:30:28Z",
+   "archived": false,
+   "stars": 18,
+   "renamed_to": null
+  }
+ ]
+}

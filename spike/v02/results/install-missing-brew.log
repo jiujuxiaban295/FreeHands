@@ -1,0 +1,36 @@
+
+== This machine
+   system: Darwin arm64
+   brew: /opt/homebrew/bin/brew   curl: /usr/bin/curl   npm: none (node none)
+   uv: /opt/homebrew/bin/uv   pipx: none   python: /opt/homebrew/bin/python3.14 3.14
+   terminal: none (the real installer would print this plan and stop, unless run with --yes)
+
+== Harnesses
+   agy: missing
+   dsh: found /Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh, version 0.2.2-rc.5, NOT on PATH: FreeHands must use the absolute path
+   codex: missing
+
+== Install the missing harnesses
+   the real installer asks once: 'Install agy codex? [Y/n]'  (one answer for all, no sudo)
+   agy:
+   would run: brew install --cask antigravity-cli
+   then: check again, and stop with the command's own output if it failed
+   codex:
+   would run: brew install --cask codex
+   then: check again, and stop with the command's own output if it failed
+
+== Install FreeHands
+   would run: uv tool install <freehands package or git URL>   (uv brings its own Python 3.12 if this machine has none)
+
+== Record what was found
+   the record FreeHands would read at start, so a desktop launch with a short PATH still finds them:
+   {"agy": "", "dsh": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh", "codex": ""}
+
+== Sign in (cannot be done for you)
+   codex: after installing, run: codex login  (opens the browser)
+   agy: no local way to tell; first run of 'agy' signs in with a Google account in the browser
+   dsh: no local way to tell; set the DeepSeek API key in 'dsh web' settings
+
+== Last: the same check FreeHands runs at every start
+   would run: freehands doctor   (here: python3 spike/v02/doctor.py)
+

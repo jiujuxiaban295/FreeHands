@@ -19,6 +19,7 @@ from freehands import cli
 from freehands.scheduler import Paths
 from freehands.store import ROUND_LIMIT, Store
 from freehands.web import projects, server, timeline
+from tests import scenarios
 
 FAKE = {role: f"fake:tests.scenarios:{role}" for role in ("planner", "implementer", "reviewer")}
 REQ = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开始，参数不合法时要报错。\n第二行原样保留。"
@@ -79,6 +80,8 @@ class WebCase(unittest.TestCase):
         hdrs = {"Host": host or f"127.0.0.1:{self.port}"}
         if body is not None:
             hdrs.update({"Content-Type": "application/json", "X-FreeHands": "1"})
+        elif path.startswith("/api/"):
+            hdrs["X-FreeHands"] = "1"  # as the page sends it
         hdrs.update(headers or {})
         conn.request(method, path, body=None if body is None else json.dumps(body), headers=hdrs)
         resp = conn.getresponse()
@@ -131,6 +134,12 @@ class PageAndGuards(WebCase):
         self.assertEqual(status, 403)
         self.assertEqual(Store(self.paths.db).requirements(), [], "nothing was written")
 
+    def test_a_get_to_the_api_without_the_page_header_is_refused(self):
+        # A fetcher on this machine that a web page steers (a researcher's web fetch, design 5.11) sends no header.
+        for path in ("/api/projects", "/api/fs", f"/api/p/{self.pid}/requirements"):
+            self.assertEqual(self.request("GET", path, headers={"X-FreeHands": ""})[0], 403, path)
+        self.assertEqual(self.request("GET", "/")[0], 200, "the page itself is still served")
+
     def test_a_request_for_another_host_name_is_refused(self):
         # A page on another site that resolves its own name to 127.0.0.1 (DNS rebinding) sends its own Host.
         self.assertEqual(self.request("GET", "/api/requirements", host="evil.example:8765")[0], 403)
@@ -164,8 +173,12 @@ class Conversation(WebCase):
                          "the person's words come back exactly as typed")
         self.assertIn("plan", self.kinds())
 
-        self.assertEqual(self.post("/api/requirements/R-1/approve", {"add": ["错误信息要写明参数"], "drop": [],
-                                                                     "edit": {}})[0], 200)
+        # Nothing is added at approval any more (design 5.13): words sent that way are refused, not dropped.
+        status, data = self.post("/api/requirements/R-1/approve", {"add": ["错误信息要写明参数"]})
+        self.assertEqual(status, 400, data)
+        self.assertIn("作为一轮对话", data["error"])
+        self.assertEqual(self.detail()["requirement"]["status"], "awaiting_approval")
+        self.assertEqual(self.post("/api/requirements/R-1/approve", {})[0], 200)
         self.wait_idle()
         d = self.detail()
         self.assertEqual(d["requirement"]["status"], "delivered")
@@ -182,7 +195,7 @@ class Conversation(WebCase):
         self.assertFalse({"checks", "parts", "spec", "files"} & plan.keys(),
                          "the person approves from the summary: checks, parts and specs are the work log's")
         approval = next(i for i in d["items"] if i["kind"] == "approval")
-        self.assertEqual(approval["add"], ["错误信息要写明参数"])
+        self.assertEqual((approval["who"], approval["add"]), ("human", []))
         talk = [i for i in d["items"] if i["who"] == "freehands"]
         self.assertNotRegex(json.dumps(talk, ensure_ascii=False), r"\b[TCD]-\d", "no internal ids in what is said")
         # The work log still has everything, agents included.
@@ -215,49 +228,89 @@ class Conversation(WebCase):
         self.assertTrue(data["requirements"][0]["waiting"])
         self.assertFalse(data["running"])
 
-    def test_replan_note_is_kept_verbatim_and_the_planner_plans_again(self):
+    def test_what_the_person_says_instead_of_approving_is_kept_verbatim_and_the_planner_plans_again(self):
         self.post("/api/requirements", {"text": REQ})
         self.wait_idle()
         note = "检查项太少，\n请把错误信息也列出来"
-        self.assertEqual(self.post("/api/requirements/R-1/replan", {"note": note})[0], 200)
+        self.assertEqual(self.post("/api/requirements/R-1/replan", {"note": note})[0], 404, "replan is gone")
+        self.assertEqual(self.post("/api/requirements/R-1/say", {"text": note})[0], 200)
         self.wait_idle()
         items = self.detail()["items"]
-        replan = next(i for i in items if i["kind"] == "replan")
-        self.assertEqual(replan["text"], note)
+        said = next(i for i in items if i["kind"] == "say")
+        self.assertEqual((said["who"], said["text"], said["objects"]), ("human", note, True))
         self.assertEqual([i["voided"] for i in items if i["kind"] == "plan"], [True, False])
-        self.assertEqual(next(i for i in self.log() if i["kind"] == "replan")["voided"], ["T-1"])
-        self.assertEqual(self.detail()["composer"]["task"], "T-2")
+        self.assertEqual([i["kind"] for i in items], ["requirement", "plan", "say", "plan"])
+        logged = next(i for i in self.log() if i["kind"] == "say" and i["who"] == "human")
+        self.assertIn("T-1 作废", logged["verb"])
+        self.assertEqual(self.detail()["composer"], {"mode": "approve", "task": "T-2"})
+
+    def test_between_approval_and_delivery_the_person_cannot_say_a_turn(self):
+        self.post("/api/requirements", {"text": REQ})
+        self.wait_idle()
+        store = Store(self.paths.db)
+        try:  # approved, with no scheduler run in between
+            store.act("human", "human", "approve_plan", requirement_id="R-1")
+        finally:
+            store.close()
+        status, data = self.post("/api/requirements/R-1/say", {"text": "再加一条"})
+        self.assertEqual(status, 409)
+        self.assertIn("the work is under way", data["error"])
+        self.assertEqual(self.post("/api/requirements/R-1/start", {})[0], 409)
 
 
 class Questions(WebCase):
     modes = {"FH_PLAN_MODE": "ask"}
 
-    def test_a_question_then_its_answer(self):
+    def test_the_planner_asks_in_the_conversation_and_the_person_answers_in_their_own_words(self):
+        # Design 5.13: before the plan there are no options to pick: FreeHands asks, the person says.
         self.post("/api/requirements", {"text": REQ})
         self.wait_idle()
         d = self.detail()
-        self.assertEqual(d["composer"]["mode"], "answer")
-        self.assertEqual(d["composer"]["decision"], "Q-1")
-        self.assertFalse(d["composer"]["can_add_check"], "a question on the requirement cannot add a check")
-        q = next(i for i in d["items"] if i["kind"] == "decision")
-        self.assertEqual((q["who"], q["status"]), ("freehands", "open"), "the person is asked by FreeHands")
-        self.assertEqual(next(i for i in self.log() if i["kind"] == "decision")["who"], "planner")
+        self.assertEqual(d["requirement"]["status"], "talking")
+        self.assertEqual(d["composer"], {"mode": "talk", "can_start": True})
+        asked = d["items"][-1]
+        self.assertEqual((asked["kind"], asked["who"], asked["status"], asked["text"]),
+                         ("ask", "freehands", "open", scenarios.QUESTION), "the planner's turn is FreeHands speaking")
+        self.assertFalse([i for i in d["items"] if i["kind"] == "decision"])
+        self.assertNotIn("working", [i["kind"] for i in d["items"]], "no stage line while it is the person's turn")
+        logged = next(i for i in self.log() if i["kind"] == "say" and i.get("verb") == "问人")
+        self.assertEqual((logged["who"], logged["text"]), ("planner", scenarios.QUESTION))
+        _, data = self.request("GET", "/api/requirements")
+        self.assertTrue(data["requirements"][0]["waiting"])
 
-        status, data = self.post("/api/decisions/Q-1/answer", {"choice": 0, "note": "就用 ValueError", "check": ""})
+        said = "就用 ValueError，\n消息里写明是哪个参数"
+        status, data = self.post("/api/requirements/R-1/say", {"text": said})
         self.assertEqual(status, 200, data)
         self.wait_idle()
         items = self.detail()["items"]
-        answer = next(i for i in items if i["kind"] == "answer")
-        self.assertEqual((answer["choice"], answer["text"]), ("ValueError", "就用 ValueError"))
+        self.assertEqual([i["kind"] for i in items], ["requirement", "ask", "say", "plan"])
+        turn = next(i for i in items if i["kind"] == "say")
+        self.assertEqual((turn["who"], turn["text"], turn["objects"]), ("human", said, False))
+        self.assertEqual(next(i for i in items if i["kind"] == "ask")["status"], "answered")
+        self.assertEqual({i["who"] for i in items}, {"human", "freehands"})
         self.assertEqual(self.detail()["composer"]["mode"], "approve")
 
-    def test_answering_twice_is_refused(self):
+    def test_start_stops_the_questions_and_the_plan_still_waits_for_approval(self):
         self.post("/api/requirements", {"text": REQ})
         self.wait_idle()
-        self.post("/api/decisions/Q-1/answer", {"choice": 0})
-        status, data = self.post("/api/decisions/Q-1/answer", {"choice": 1})
+        status, data = self.post("/api/requirements/R-1/start", {})
+        self.assertEqual(status, 200, data)
+        self.wait_idle()
+        d = self.detail()
+        self.assertEqual([i["kind"] for i in d["items"]], ["requirement", "ask", "start", "plan"])
+        self.assertEqual(next(i for i in d["items"] if i["kind"] == "start")["who"], "human")
+        self.assertEqual((d["requirement"]["status"], d["composer"]["mode"]), ("awaiting_approval", "approve"))
+        status, data = self.post("/api/requirements/R-1/start", {})
         self.assertEqual(status, 409)
-        self.assertIn("already answered", data["error"])
+        self.assertIn("approve it, or say what should change", data["error"])
+
+    def test_an_empty_turn_is_refused(self):
+        self.post("/api/requirements", {"text": REQ})
+        self.wait_idle()
+        status, data = self.post("/api/requirements/R-1/say", {"text": "  "})
+        self.assertEqual(status, 409)
+        self.assertIn("say something", data["error"])
+        self.assertEqual(self.detail()["composer"]["mode"], "talk")
 
 
 class Ordering(WebCase):
@@ -270,9 +323,15 @@ class Ordering(WebCase):
         self.wait_idle(120)
         items = self.log()
         q = [n for n, i in enumerate(items) if i["kind"] == "decision"]
-        self.assertTrue(q, "the round limit raised a question")
-        before = items[q[-1] - 1]
-        self.assertEqual((before["kind"], before["verdict"]), ("verdict", "request_changes"))
+        self.assertTrue(q, "the round limit was used up twice, so the planner asked the person (design 5.12)")
+        self.assertEqual(items[q[-1]]["who"], "planner", "only the planner asks")
+        # Its cause: the review that went past the limit, and then the planner's ruling session, which asked.
+        before = items[:q[-1]]
+        verdicts = [n for n, i in enumerate(before) if i["kind"] == "verdict"]
+        self.assertEqual(before[verdicts[-1]]["verdict"], "request_changes")
+        asked_in = [i for i in before[verdicts[-1] + 1:] if i["kind"] == "session"][-1]
+        self.assertEqual((asked_in["role"], asked_in["purpose"]), ("planner", "裁定"), "the session that asked")
+        self.assertTrue(any(i["kind"] == "say" and "放行留言" in i["verb"] for i in before), "the first ruling is in the log")
 
 
 class ComposerUnit(unittest.TestCase):
@@ -299,6 +358,9 @@ class PlanForThePerson(WebCase):
         store = Store(self.paths.db)
         try:
             rid = store.act("human", "human", "submit_requirement", text="分几部分做。")["requirement_id"]
+            store.act("planner", "planner", "reply", requirement_id=rid, kind="settled", reading="分几部分做。")
+            store.act("scheduler", "system", "begin_scan", requirement_id=rid)  # design 5.14: scanned before the plan
+            store.act("codex", "reviewer", "report_scan", requirement_id=rid, asked="P1", code="nothing yet")
             made = store.act("planner", "planner", "create_plan", requirement_id=rid,
                              summary=PLAN_SUMMARY, tasks=list(parts))
             return rid, made["parts"]
@@ -317,18 +379,23 @@ class PlanForThePerson(WebCase):
         self.assertEqual([i["title"] for i in log], ["数据和接口", "界面", "报告"], "the parts are in the work log")
         self.assertTrue(all(i["checks"] for i in log))
 
-    def test_a_line_added_to_a_plan_of_parts_goes_to_the_part_nothing_waits_for(self):
+    def test_a_line_the_person_adds_goes_through_the_conversation_and_voids_the_whole_plan(self):
+        # Until v0.12 a line added at approval became a check on one part. Now it is a turn of the conversation:
+        # the plan of parts is set aside as a whole, and the planner plans again with the person's words.
         rid, ids = self.make_plan()
         status, data = self.post(f"/api/requirements/{rid}/approve", {"add": ["报告里要有总计"]})
+        self.assertEqual(status, 400, data)
+        status, data = self.post(f"/api/requirements/{rid}/say", {"text": "报告里要有总计"})
         self.assertEqual(status, 200, data)
+        self.assertEqual(sorted(data["result"]["voided"]), sorted(ids.values()))
         store = Store(self.paths.db)
         try:
-            added = [c for c in store.checks(ids["report"]) if c["source"] == "human"]
+            self.assertEqual([c for i in ids.values() for c in store.checks(i) if c["source"] == "human"], [])
+            self.assertEqual(store._check_quote(rid, "要有总计"), "要有总计")
         finally:
             store.close()
-        self.assertEqual([c["text"] for c in added], ["报告里要有总计"])
-        approval = next(i for i in self.detail(rid)["items"] if i["kind"] == "approval")
-        self.assertEqual(approval["add"], ["报告里要有总计"])
+        plan = next(i for i in self.detail(rid)["items"] if i["kind"] == "plan")
+        self.assertTrue(plan["voided"], "every part is void: the summary shows as set aside")
 
     def test_while_it_works_the_page_names_the_stage_only(self):
         rid, ids = self.make_plan()

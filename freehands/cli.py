@@ -1,11 +1,20 @@
 """The command line: the only way a person's words get into the store, exactly as typed.
 
-    freehands init [--repo PATH] [--planner SPEC] [--implementer SPEC] [--reviewer SPEC]
-    freehands submit TEXT | --file PATH          a new requirement
+    freehands init [--repo PATH] [--planner SPEC] [--implementer SPEC] [--reviewer SPEC] [--researcher SPEC]
+    freehands submit TEXT | --file PATH [--research]
+                                                 a new requirement; --research: look for existing open-source
+                                                 projects to borrow from before the plan (searches the web)
+    freehands talk R-1                           show the conversation so far, and whose turn it is
+    freehands say R-1 TEXT | --file PATH         your turn in the conversation, before you approve the plan: an
+                                                 answer to the planner, something to add, or, with a plan shown,
+                                                 what you do not agree with (the planner then plans again)
+    freehands start R-1                          "stop asking, plan with what you have"; you still approve the plan
     freehands plan R-1                           show the plan waiting for approval
-    freehands approve R-1 [--add TEXT]... [--task T-2] [--drop C-3]... [--edit C-2 TEXT]...
-    freehands replan R-1 --note WHY              send the plan back, saying why
+    freehands approve R-1                        approve the plan as it is shown
     freehands answer Q-1 CHOICE [--note TEXT] [--check TEXT]
+                                                 answer a question asked while the work is under way
+    freehands accept R-1 [--note TEXT]           accept what was delivered
+    freehands rework R-1 --note WHAT-IS-WRONG    send a delivery back, in your own words
     freehands run [R-1] [--wait]                 drive the work until it is done or waits for a person; --wait
                                                  sleeps through an account's usage limit instead of exiting
     freehands status [R-1]
@@ -14,7 +23,14 @@
                                                  effort.reviewer medium (the harness's own names; model for Codex and
                                                  ACP agents, effort for Codex), parallel 3 (sessions at once, over all
                                                  requirements), stall 1800 (seconds with no sign of life
-                                                 = stuck), churn 3600 (seconds of talk with no progress = spinning)
+                                                 = stuck), churn 3600 (seconds of talk with no progress = spinning),
+                                                 gate on (requirements on the same files wait for each other
+                                                 instead of resolving conflicts when they merge; default off),
+                                                 acceptance.auto_accept_s 86400 (accept a delivery nobody
+                                                 answered for this long; default never),
+                                                 research.timeout 300 (seconds a research session may take),
+                                                 resume off (each round of the conversation starts a new planner
+                                                 session that reads the store, instead of loading the last one)
     freehands web [--port 8765]                  the same in the browser; pick any project folder there
 
 The home directory (store, worktrees, raw harness logs) is --home, or $FREEHANDS_HOME, or
@@ -37,12 +53,13 @@ from .scheduler import Scheduler, open_home, plan_lines, report
 from .store import RuleError, Store
 
 HUMAN = ("human", "human")
+ROLES = ("planner", "implementer", "reviewer", "researcher")
 
 
 def cmd_init(args) -> int:
     try:
         _, repo, main = init_home(args.home, args.repo, args.main,
-                                  {role: getattr(args, role) for role in ("planner", "implementer", "reviewer")})
+                                  {role: getattr(args, role) for role in ROLES})
     except InitError as problem:
         print(problem)
         return 1
@@ -56,8 +73,10 @@ def cmd_submit(args) -> int:
         print("give the requirement either as text or as --file, not both", file=sys.stderr)
         return 2
     text = open(args.file, encoding="utf-8").read() if args.file else args.text
-    result = store.act(*HUMAN, "submit_requirement", text=text or "")
-    print(f"{result['requirement_id']} submitted. Run `freehands run` to have the planner draft a plan.")
+    result = store.act(*HUMAN, "submit_requirement", text=text or "", research=bool(args.research))
+    first = "look for existing projects and draft a plan" if args.research else "draft a plan"
+    print(f"{result['requirement_id']} submitted. Run `freehands run`: the planner asks what it needs to know, "
+          f"then will {first}.")
     return 0
 
 
@@ -72,20 +91,55 @@ def cmd_plan(args) -> int:
 
 def cmd_approve(args) -> int:
     store, _ = open_home(args.home)
-    edited = [check for check, _ in args.edit or []]
-    if len(set(edited)) != len(edited):
-        print("each check can be edited once per approval", file=sys.stderr)
-        return 2
-    result = store.act(*HUMAN, "approve_plan", requirement_id=args.requirement, task_id=args.task, add=args.add or [],
-                       drop=args.drop or [], edit=dict(args.edit or []))
-    print(f"{args.requirement} approved" + (f"; added {', '.join(result['added'])}" if result["added"] else ""))
+    store.act(*HUMAN, "approve_plan", requirement_id=args.requirement)
+    print(f"{args.requirement} approved")
     return 0
 
 
-def cmd_replan(args) -> int:
+WHO = {"person": "you", "planner": "FreeHands", "system": "FreeHands"}
+
+
+def cmd_talk(args) -> int:
     store, _ = open_home(args.home)
-    result = store.act(*HUMAN, "replan", requirement_id=args.requirement, note=args.note)
-    print(f"{args.requirement} sent back to the planner; voided {', '.join(result['voided']) or 'nothing'}")
+    req = store.requirement(args.requirement)
+    print(f"{req['id']} `{req['status']}`\nyou: {req['text']}")
+    for e in store.conversation(args.requirement):
+        if e["kind"] == "start":
+            print("you: (start: plan with what you have)")
+        elif e["kind"] == "answer":
+            print(f"you: {e['choice']}" + (f" — {e['text']}" if e["text"] else ""))
+        else:
+            print(f"{WHO[e['who']]}: {e['text']}")
+            for i, option in enumerate(e.get("options") or []):
+                print(f"    [{i}] {option}")
+    turn = {"talking": f"your turn: freehands say {req['id']} TEXT, or freehands start {req['id']}",
+            "draft": "the planner's turn: freehands run",
+            "awaiting_approval": f"the plan waits for you: freehands plan {req['id']}, then freehands approve "
+                                 f"{req['id']}, or freehands say {req['id']} TEXT"}.get(req["status"])
+    if turn:
+        print(f"\n{turn}")
+    return 0
+
+
+def cmd_say(args) -> int:
+    store, _ = open_home(args.home)
+    if args.file and args.text:
+        print("give your words either as text or as --file, not both", file=sys.stderr)
+        return 2
+    text = open(args.file, encoding="utf-8").read() if args.file else args.text
+    result = store.act(*HUMAN, "say", requirement_id=args.requirement, text=text or "")
+    print(f"stored as you typed it" + ("; the plan that was shown is set aside, the planner plans again"
+                                       if result["voided"] else "")
+          + ("; FreeHands is still reading the existing code, and answers you once that is done"
+             if result.get("scanning") else "") + ". Run `freehands run` for the planner's turn.")
+    return 0
+
+
+def cmd_start(args) -> int:
+    store, _ = open_home(args.home)
+    store.act(*HUMAN, "start", requirement_id=args.requirement)
+    print(f"{args.requirement}: the planner stops asking and plans with what it has; you approve the plan when it "
+          "is there. Run `freehands run`.")
     return 0
 
 
@@ -97,6 +151,20 @@ def cmd_answer(args) -> int:
     result = store.act(*HUMAN, "answer_decision", decision_id=args.decision, choice=args.choice,
                        note=(args.note or [""])[0], new_check=(args.check or [""])[0])
     print("answer stored:", json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def cmd_accept(args) -> int:
+    store, _ = open_home(args.home)
+    store.act(*HUMAN, "accept_delivery", requirement_id=args.requirement, note=args.note or "")
+    print(f"{args.requirement} accepted")
+    return 0
+
+
+def cmd_rework(args) -> int:
+    store, _ = open_home(args.home)
+    store.act(*HUMAN, "send_back", requirement_id=args.requirement, text=args.note)
+    print(f"{args.requirement} sent back; run `freehands run` to have it reworked")
     return 0
 
 
@@ -136,6 +204,17 @@ def cmd_status(args) -> int:
     for req in store.requirements():
         if args.requirement and req["id"] != args.requirement:
             continue
+        scanning = store.scanning(req["id"])
+        if scanning and scanning["said_since"]:  # design 5.14: their words wait while the scan ends
+            print(f"\n{req['id']}: what you said is stored. FreeHands is still reading the existing code, and "
+                  "answers you once that is done: freehands run")
+        if req["status"] == "talking":
+            print(f"\n{req['id']}: the planner asked you something: freehands talk {req['id']}, then freehands say "
+                  f"{req['id']} TEXT, or freehands start {req['id']}")
+        if req["status"] == "awaiting_acceptance":
+            backs = len(store.feedback(req["id"]))
+            print(f"\n{req['id']} is delivered and waits for you" + (f" (sent back {backs} times so far)" if backs else "")
+                  + f": freehands accept {req['id']}, or freehands rework {req['id']} --note WHAT-IS-WRONG")
         open_now = [dict(d, options=json.loads(d["options"])) for d in store.decisions(req["id"])
                     if d["status"] == "open" and not d.get("kind")]  # several parts of a plan may ask at once
         for d in [*open_now, *store.open_account_decisions(req["id"])]:
@@ -189,31 +268,38 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("init")
     s.add_argument("--repo")
     s.add_argument("--main", help="the branch work is merged into (default: the repository's current branch)")
-    for role in ("planner", "implementer", "reviewer"):
+    for role in ROLES:
         s.add_argument(f"--{role}", help=f"harness for the {role} (default {adapters.DEFAULTS[role]})")
     s.set_defaults(func=cmd_init)
 
     s = sub.add_parser("submit")
     s.add_argument("text", nargs="?")
     s.add_argument("--file")
+    s.add_argument("--research", action="store_true",
+                   help="before the plan, look on the web for existing projects to borrow from")
     s.set_defaults(func=cmd_submit)
 
     s = sub.add_parser("plan")
     s.add_argument("requirement")
     s.set_defaults(func=cmd_plan)
 
-    s = sub.add_parser("approve")
+    s = sub.add_parser("approve", help="approve the plan as it is shown")
     s.add_argument("requirement")
-    s.add_argument("--add", action="append", metavar="TEXT")
-    s.add_argument("--drop", action="append", metavar="CHECK")
-    s.add_argument("--edit", action="append", nargs=2, metavar=("CHECK", "TEXT"))
-    s.add_argument("--task", help="the part (task) the checks given with --add belong to, when the plan has several")
     s.set_defaults(func=cmd_approve)
 
-    s = sub.add_parser("replan")
+    s = sub.add_parser("talk", help="show the conversation so far")
     s.add_argument("requirement")
-    s.add_argument("--note", required=True)
-    s.set_defaults(func=cmd_replan)
+    s.set_defaults(func=cmd_talk)
+
+    s = sub.add_parser("say", help="your turn in the conversation, before you approve the plan")
+    s.add_argument("requirement")
+    s.add_argument("text", nargs="?")
+    s.add_argument("--file")
+    s.set_defaults(func=cmd_say)
+
+    s = sub.add_parser("start", help="stop the questions: plan with what you have")
+    s.add_argument("requirement")
+    s.set_defaults(func=cmd_start)
 
     s = sub.add_parser("answer")
     s.add_argument("decision")
@@ -221,6 +307,16 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--note", action="append")
     s.add_argument("--check", action="append")
     s.set_defaults(func=cmd_answer)
+
+    s = sub.add_parser("accept", help="accept what was delivered")
+    s.add_argument("requirement")
+    s.add_argument("--note")
+    s.set_defaults(func=cmd_accept)
+
+    s = sub.add_parser("rework", help="send a delivery back, saying what is wrong")
+    s.add_argument("requirement")
+    s.add_argument("--note", required=True)
+    s.set_defaults(func=cmd_rework)
 
     s = sub.add_parser("run")
     s.add_argument("requirement", nargs="?")

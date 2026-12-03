@@ -13,13 +13,18 @@ the work is done or waits for them again; the page polls for the result.
     GET  /api/p/P/requirements                    the project's requirements, and whether it is working
     GET  /api/p/P/requirements/R-1[?log=1]        one requirement's conversation (and the work log)
     POST /api/p/P/requirements      {text}        a new requirement
-    POST /api/p/P/requirements/R-1/approve        {add, drop, edit}
-    POST /api/p/P/requirements/R-1/replan         {note}
+    POST /api/p/P/requirements/R-1/say            {text}    the person's turn in the conversation
+    POST /api/p/P/requirements/R-1/start                    "stop asking, plan with what you have"
+    POST /api/p/P/requirements/R-1/approve                  approve the plan as it is shown
+    POST /api/p/P/requirements/R-1/accept         {note}    accept what was delivered
+    POST /api/p/P/requirements/R-1/rework         {note}    send a delivery back, saying what is wrong
     POST /api/p/P/decisions/Q-1/answer            {choice, note, check}
     POST /api/p/P/run                             drive the work now
 
-Every POST must carry the header `X-FreeHands: 1` and a JSON body, and every request a local Host
-header, so another site open in the same browser cannot drive it or read the folder listing.
+Every POST must carry the header `X-FreeHands: 1` and a JSON body, every GET under /api/ the same header,
+and every request a local Host header, so another site open in the same browser cannot drive it or read the
+folder listing. The header on GET also keeps out a fetcher running on this machine that a web page steers
+(a researcher's web fetch, design 5.11): it asks for URLs, it does not set headers.
 """
 
 from __future__ import annotations
@@ -252,6 +257,8 @@ def make_handler(open_projects: Projects):
                 return self._json(403, {"error": "local requests only"})
             url = urlparse(self.path)
             path = url.path
+            if path.startswith("/api/") and self.headers.get("X-FreeHands") != "1":
+                return self._json(403, {"error": "requests to the API come from the FreeHands page"})
             if path in ("/", "/index.html"):
                 return self._static("index.html")
             if path.startswith("/static/"):
@@ -335,13 +342,22 @@ def make_handler(open_projects: Projects):
             store = Store(paths.db)
             try:
                 if rest == "/requirements":
-                    result = store.act(*HUMAN, "submit_requirement", text=body.get("text", ""))
+                    result = store.act(*HUMAN, "submit_requirement", text=body.get("text", ""),
+                                       research=body.get("research") is True)
                 elif m2 := re.fullmatch(r"/requirements/(R-\d+)/approve", rest):
-                    result = store.act(*HUMAN, "approve_plan", requirement_id=m2.group(1), add=body.get("add") or [],
-                                       drop=body.get("drop") or [], edit=body.get("edit") or {},
-                                       add_to=body.get("add_to") or {})
-                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/replan", rest):
-                    result = store.act(*HUMAN, "replan", requirement_id=m2.group(1), note=body.get("note", ""))
+                    if any(body.get(key) for key in ("add", "drop", "edit", "add_to")):
+                        # Said plainly rather than dropped in silence: words sent this way would be lost.
+                        return self._json(400, {"error": "批准时不能再加、删或改要求了：把想说的话作为一轮对话发出来"
+                                                         "（say），FreeHands 会据此重新写计划。"})
+                    result = store.act(*HUMAN, "approve_plan", requirement_id=m2.group(1))
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/say", rest):
+                    result = store.act(*HUMAN, "say", requirement_id=m2.group(1), text=body.get("text", ""))
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/start", rest):
+                    result = store.act(*HUMAN, "start", requirement_id=m2.group(1))
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/accept", rest):
+                    result = store.act(*HUMAN, "accept_delivery", requirement_id=m2.group(1), note=body.get("note") or "")
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/rework", rest):
+                    result = store.act(*HUMAN, "send_back", requirement_id=m2.group(1), text=body.get("note", ""))
                 elif m2 := re.fullmatch(r"/decisions/(Q-\d+)/answer", rest):
                     result = store.act(*HUMAN, "answer_decision", decision_id=m2.group(1), choice=body.get("choice"),
                                        note=body.get("note") or "", new_check=body.get("check") or "")

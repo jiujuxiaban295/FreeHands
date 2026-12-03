@@ -1,0 +1,223 @@
+{
+ "run": 1,
+ "no_key": false,
+ "ok": true,
+ "seconds": 158,
+ "tokens_in": 1582043,
+ "tokens_cached": 1479296,
+ "tokens_out": 11601,
+ "nudges": 0,
+ "error": "",
+ "final_text": "已完成调研，共登记 4 个可借鉴来源：FocusTide（结构、日程模型、基于真实时间戳的计时）、Tomodoro（PWA/离线/数据持久化等边界情况）、vite-plugin-pwa 和 howler.js（两个维护良好的库）。建议先用 wall-clock 计时做最小可用闭环，再叠加 PWA 与音效。",
+ "web_calls": [
+  {
+   "tool": "web_search",
+   "args": "{\"queries\": [\"github open source pomodoro timer web app\", \"github pomodoro timer react\", \"npm pomodoro timer library\", \"open source pomodoro timer javascript github stars\", \"web pomodoro timer github "
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/elitepunith/focus-timer\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/wmCmo/tomato\"}"
+  },
+  {
+   "tool": "web_search",
+   "args": "{\"queries\": [\"site:github.com pomodoro timer web app stars\", \"\\\"pomodoro\\\" github repository \\\"topics\\\" web timer react typescript\", \"github pomodoro timer PWA offline open source\"]}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/topics/pomodoro?o=desc&s=stars\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/drt-dave/pomodoro\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://api.github.com/repos/drt-dave/pomodoro\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/drt-dave/pomodoro/main/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://api.github.com/search/repositories?q=pomodoro+timer&sort=stars&order=desc&per_page=25\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://api.github.com/search/repositories?q=pomodoro+web+app&sort=stars&order=desc&per_page=15\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://api.github.com/search/repositories?q=topic:pomodoro-timer+language:TypeScript&sort=stars&order=desc&per_page=15\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/Hanziness/FocusTide/develop/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/lazy-guy/tomodoro/main/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://www.npmjs.com/package/vite-plugin-pwa\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://www.npmjs.com/package/howler\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/vite-pwa/vite-plugin-pwa\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/goldfire/howler.js\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://api.github.com/repos/vite-pwa/vite-plugin-pwa\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://api.github.com/repos/goldfire/howler.js\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/vite-pwa/vite-plugin-pwa/main/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/goldfire/howler.js/master/README.md\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/Hanziness/FocusTide\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://github.com/lazy-guy/tomodoro\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://api.github.com/repos/Hanziness/FocusTide\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://api.github.com/repos/lazy-guy/tomodoro\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://api.github.com/repos/Hanziness/FocusTide/git/trees/develop?recursive=1\"}"
+  },
+  {
+   "tool": "web_fetch",
+   "args": "{\"url\": \"https://raw.githubusercontent.com/Hanziness/FocusTide/develop/components/ticker.ts\"}"
+  }
+ ],
+ "tool_errors": [],
+ "refusals": [],
+ "research": {
+  "references": [
+   {
+    "url": "https://github.com/Hanziness/FocusTide",
+    "name": "FocusTide",
+    "what": "一个运行在浏览器中的开源番茄钟 PWA（Nuxt/Vue），支持多种时间显示、长休息、任务清单、声音与桌面通知、设置持久化。",
+    "borrow": "structure",
+    "detail": "借鉴它的信息架构和状态模型，不必照搬 Vue 代码：计时器居中、控制按钮置底、日程/任务/进度条可折叠；把“工作/短休/长休”建模成 schedule 项队列，支持自定义时长、长休间隔、跳过和结束后动作；设置与任务用 localStorage 持久化；键盘快捷键和 PWA 安装入口也值得保留。最关键的是它的计时方式：`components/ticker.ts` 用 `new Date().getTime()` 计算两次 tick 的真实时间差并累加已用时间，而不是每次 setInterval 固定加 1 秒，因此后台标签页被节流或系统休眠后不会漂移；在页面重新可见时应立即补算一次。可先只实现“计时 + 开始/暂停/重置 + 工作/休息切换”，任务、统计、多主题作为后续迭代。",
+    "license": "MIT",
+    "last_activity": "2025-11-22"
+   },
+   {
+    "url": "https://github.com/lazy-guy/tomodoro",
+    "name": "Tomodoro",
+    "what": "一个纯前端番茄钟 PWA，含任务/统计、白噪音、画中画（PiP）和离线支持。",
+    "borrow": "edge_cases",
+    "detail": "按重要性列出可直接复用的边界情况：1) 画中画（PiP）：用 canvas.captureStream() 取得视频流并赋给 video，再调用 requestPictureInPicture()；Safari 未验证，桌面 Firefox 只会显示视频、需要用户右键选“Watch in Picture-in-Picture”，Android Chrome 不支持该 API，需要提示“全屏后回到桌面”的降级路径；2) 离线：Service Worker 预缓存全部静态资源，首次加载后断网仍可使用；3) 数据持久化：任务、统计、设置全部存 localStorage，并提供导出/导入备份，明确提示清除浏览器数据会丢失记录；4) 白噪音：独立循环音轨，与提示音分开控制音量；5) 任务统计：专注时长按任务累计，休息不计入专注统计。若 MVP 不做 PiP/统计，至少保留 2、3 两条，避免“刷新即丢计时状态”。",
+    "license": "MIT",
+    "last_activity": "2026-04-13"
+   },
+   {
+    "url": "https://github.com/vite-pwa/vite-plugin-pwa",
+    "name": "vite-plugin-pwa",
+    "what": "Vite 的零配置 PWA 插件，用 Workbox 生成 Service Worker 和 Web App Manifest。",
+    "borrow": "library",
+    "detail": "直接作为 Vite 项目的开发依赖：`npm i vite-plugin-pwa -D`，在 vite.config 中加入 `VitePWA()` 即可零配置生成 Web App Manifest 和基于 Workbox 的 Service Worker，获得离线预缓存、静态资源处理和“新版本可用”更新提示；可配合 `virtual:pwa-register` 做自动更新。注意 v2 起要求 Node 20.19+、Vite 5+。如果最终不用 Vite，就改用其底层的 Workbox，而不是自己手写 Service Worker 缓存逻辑。",
+    "license": "MIT",
+    "last_activity": "2026-10-09"
+   },
+   {
+    "url": "https://github.com/goldfire/howler.js",
+    "name": "howler.js",
+    "what": "成熟的 Web 音频库，Web Audio API 优先、HTML5 Audio 回退，并处理移动端自动播放限制。",
+    "borrow": "library",
+    "detail": "用作结束提示音和可选白噪音的音频层：`new Howl({ src: ['chime.webm', 'chime.mp3'], volume: 0.6 })` 播放完成音；白噪音用另一个 `loop: true` 的 Howl 实例并单独调音量。它默认优先 Web Audio、回退 HTML5 Audio，并自动处理移动端“必须用户交互后才能播放”的限制（`Howler.autoUnlock` 默认开启）；若自动播放失败，监听 `onplayerror` 后 `once('unlock', () => sound.play())` 重试。提供 webm + mp3 两种格式即可覆盖主流浏览器，不必自己写 Web Audio 兼容代码。",
+    "license": "MIT",
+    "last_activity": "2025-11-23"
+   }
+  ],
+  "note": "找到 2 个可直接借鉴的浏览器番茄钟——FocusTide 的页面结构、日程状态模型和基于时间戳的 ticker，以及 Tomodoro 的 PWA/离线/数据备份等边界情况——外加 2 个维护良好的库：vite-plugin-pwa 与 howler.js。建议先用 FocusTide 的 wall-clock 计时方式做最小闭环（开始/暂停/重置、工作/短休/长休、刷新恢复），再把 PWA 和音效作为第二步叠加。"
+ },
+ "checked": [
+  {
+   "url": "https://github.com/Hanziness/FocusTide",
+   "claimed_license": "MIT",
+   "claimed_activity": "2025-11-22",
+   "borrow": "structure",
+   "kind": "github",
+   "status": 200,
+   "exists": true,
+   "license": "MIT",
+   "pushed_at": "2025-11-22T02:04:43Z",
+   "archived": false,
+   "stars": 404,
+   "renamed_to": null
+  },
+  {
+   "url": "https://github.com/lazy-guy/tomodoro",
+   "claimed_license": "MIT",
+   "claimed_activity": "2026-04-13",
+   "borrow": "edge_cases",
+   "kind": "github",
+   "status": 200,
+   "exists": true,
+   "license": "MIT",
+   "pushed_at": "2026-04-13T13:45:06Z",
+   "archived": false,
+   "stars": 306,
+   "renamed_to": null
+  },
+  {
+   "url": "https://github.com/vite-pwa/vite-plugin-pwa",
+   "claimed_license": "MIT",
+   "claimed_activity": "2026-10-09",
+   "borrow": "library",
+   "kind": "github",
+   "status": 200,
+   "exists": true,
+   "license": "MIT",
+   "pushed_at": "2026-10-09T20:56:22Z",
+   "archived": false,
+   "stars": 4320,
+   "renamed_to": null
+  },
+  {
+   "url": "https://github.com/goldfire/howler.js",
+   "claimed_license": "MIT",
+   "claimed_activity": "2025-11-23",
+   "borrow": "library",
+   "kind": "github",
+   "status": 200,
+   "exists": true,
+   "license": "MIT",
+   "pushed_at": "2025-11-23T23:49:01Z",
+   "archived": false,
+   "stars": 25473,
+   "renamed_to": null
+  }
+ ]
+}

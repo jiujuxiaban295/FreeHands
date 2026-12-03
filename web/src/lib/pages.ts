@@ -4,7 +4,7 @@ import type { Detail, TalkItem } from "./types"
 // before it, by either side, is kept in the booklet. This file decides which is which; it knows
 // nothing about the screen, so it can be tested with plain data.
 
-export type PageKind = "plan" | "decision" | "report" | "notice" | "stage" | "blank"
+export type PageKind = "ask" | "plan" | "decision" | "report" | "notice" | "stage" | "blank"
 
 export interface Page {
   /** Changes exactly when a different page should be on the pad. */
@@ -23,7 +23,7 @@ export interface DeskState {
 
 /** A page FreeHands wrote for the person is kept when it is replaced; a stage line is not a message. */
 export function isKept(page: Page): boolean {
-  return page.kind === "plan" || page.kind === "decision" || page.kind === "report" || page.kind === "notice"
+  return page.kind === "ask" || page.kind === "plan" || page.kind === "decision" || page.kind === "report" || page.kind === "notice"
 }
 
 /** The server files a question right after the next thing logged, which for a question asked on its
@@ -53,6 +53,12 @@ export function deskOf(detail: Detail): DeskState {
   const asked = open.find((i) => i.decision === detail.composer.decision) || open[0]
   if (asked) page = { key: asked.id, kind: "decision", item: asked }
 
+  // 1b. before the plan, FreeHands asked and it is the person's turn in the conversation
+  if (!page && status === "talking") {
+    const ask = [...said].reverse().find((i) => i.kind === "ask")
+    if (ask) page = { key: ask.id, kind: "ask", item: ask }
+  }
+
   // 2. a plan waits for approval
   if (!page && status === "awaiting_approval") {
     const plan = [...said].reverse().find((i) => i.kind === "plan" && !i.voided)
@@ -62,8 +68,8 @@ export function deskOf(detail: Detail): DeskState {
   // 3. work is going on: one line naming the stage
   if (!page && working) page = { key: "stage", kind: "stage", item: working }
 
-  // 4. delivered: the report
-  if (!page && status === "delivered") {
+  // 4. delivered (or delivered and waiting for the person to accept it): the report
+  if (!page && (status === "delivered" || status === "awaiting_acceptance")) {
     const report = [...said].reverse().find((i) => i.kind === "report")
     if (report) page = { key: report.id, kind: "report", item: report }
   }

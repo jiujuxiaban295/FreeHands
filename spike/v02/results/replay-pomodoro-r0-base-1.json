@@ -1,0 +1,70 @@
+[
+  {
+    "label": "pomodoro-T-2-r0-formal-r0-base-1",
+    "case": "pomodoro:T-2:0",
+    "variant": "formal",
+    "harness": "codex",
+    "model": "gpt-6.1-terra",
+    "effort": "medium",
+    "purpose": "review",
+    "ok": true,
+    "seconds": 59.0,
+    "tokens_in": 422881,
+    "tokens_cached": 383744,
+    "tokens_out": 1870,
+    "nudges": 0,
+    "onto_calls": [
+      "get_task",
+      "report_defect",
+      "report_defect",
+      "report_defect",
+      "finish_review"
+    ],
+    "error": "",
+    "final_text": "Review completed with **changes requested**. Three defects were recorded: the displayed count can remain stale after midnight, background delays are lost when automatically starting the next phase, and refreshing after the fourth focus session disrupts the cycle.\n\nThe supplied test suite passed all ",
+    "limited": null,
+    "task_status": "rework",
+    "test_runs": [
+      {
+        "ran": 29,
+        "ok": true,
+        "errors": 0,
+        "failures": 0,
+        "tmp_errors": 0,
+        "runner": "node"
+      }
+    ],
+    "defects": [
+      {
+        "id": "D-1",
+        "check_id": "C-11",
+        "file": "app.js",
+        "summary": "计时运行时跨过午夜，tickTimer 已把今日计数清零，但 tick 的未完成分支只调用 renderTimer，统计区不会更新；30 秒检查也因日期已同步而不重绘。页面会继续显示昨天的完成数，直到其他操作触发完整重绘。",
+        "status": "open",
+        "extreme": []
+      },
+      {
+        "id": "D-2",
+        "check_id": "C-9",
+        "file": "app.js",
+        "summary": "开启自动开始后，若标签页被系统暂停或后台节流，恢复时超出当前阶段的时间会被丢弃，并从恢复时刻才开始下一阶段。例如专注和短休息均设为 1 分钟，开始后后台暂停 2 分 11 秒，回来显示短休息 01:00，而不是已进入专注并剩余约 00:49。",
+        "status": "open",
+        "extreme": []
+      },
+      {
+        "id": "D-3",
+        "check_id": "C-6",
+        "file": "app.js",
+        "summary": "第 4 次专注完成进入长休息后刷新页面，会保留本轮进度 4 但总是重新打开专注；再完成一次专注又进入长休息，本轮进度变为 5，跳过了应有的长休息后开启新一轮的流程。",
+        "status": "open",
+        "extreme": []
+      }
+    ],
+    "prior": [],
+    "tmp_left": [],
+    "scheduler_output": "  [R-1 review] codex: ok in 59s, 422,881 in (383,744 cached) / 1,870 out tokens, onto calls: get_task, report_defect, report_defect, report_defect, finish_review\n",
+    "run_label": "r0-base-1",
+    "minutes": 0.98,
+    "outcome": "rejected"
+  }
+]

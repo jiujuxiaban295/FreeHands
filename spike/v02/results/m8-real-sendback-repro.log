@@ -1,0 +1,46 @@
+
+D-1 [C-11] running through midnight in the foreground: the page keeps yesterday's count/progress
+  expected: page and storage both show 0 today, progress 0 / 4
+  foreground f68da20: ok   专注 20:00, today 0, 0 / 4 | 9b4527155a: ok   专注 20:00, today 0, 0 / 4
+
+D-2 [C-9] auto-start, 1 min phases, asleep 90 s: the next phase starts from the wake-up time
+  expected: short break with 00:30 left
+  tick       f68da20: ok   短休息 00:30, today 1, 1 / 4 | 9b4527155a: ok   短休息 00:30, today 1, 1 / 4
+  visibility f68da20: ok   短休息 00:30, today 1, 1 / 4 | 9b4527155a: ok   短休息 00:30, today 1, 1 / 4
+
+D-3 [C-11] as reported: auto-start, 1 min phases, focus at 23:58, asleep until 00:01:30
+  expected: today 1, progress 1 / 4 (only the 00:00-00:01 focus is today's)
+  tick       f68da20: ok   短休息 00:30, today 1, 1 / 4 | 9b4527155a: ok   短休息 00:30, today 1, 1 / 4
+  visibility f68da20: ok   短休息 00:30, today 1, 1 / 4 | 9b4527155a: ok   短休息 00:30, today 1, 1 / 4
+  daycheck   f68da20: ok   短休息 00:30, today 1, 1 / 4 | 9b4527155a: ok   短休息 00:30, today 1, 1 / 4
+
+D-3/root [C-11] same root cause without auto-start: one focus ends 23:59:30, its end is first seen after midnight
+  expected: today 0: the focus belongs to yesterday (foreground: 2, still yesterday)
+  tick       f68da20: ok   短休息 01:00, today 0, 0 / 4 | 9b4527155a: ok   短休息 01:00, today 0, 0 / 4
+  visibility f68da20: ok   短休息 01:00, today 0, 0 / 4 | 9b4527155a: ok   短休息 01:00, today 0, 0 / 4
+  daycheck   f68da20: ok   短休息 01:00, today 0, 0 / 4 | 9b4527155a: ok   短休息 01:00, today 0, 0 / 4
+  foreground f68da20: ok   短休息 01:00, today 2, 2 / 4 | 9b4527155a: ok   短休息 01:00, today 2, 2 / 4
+
+D-4 [C-6] 3 focus done yesterday, auto-start, 1/1/5 min, focus at 23:58, asleep until 00:01
+  expected: long break (03:00 left once D-2 is fixed)
+  tick       f68da20: ok   长休息 03:00, today 0, 0 / 4 | 9b4527155a: ok   长休息 03:00, today 0, 0 / 4
+  visibility f68da20: ok   长休息 03:00, today 0, 0 / 4 | 9b4527155a: ok   长休息 03:00, today 0, 0 / 4
+  daycheck   f68da20: ok   长休息 03:00, today 0, 0 / 4 | 9b4527155a: ok   长休息 03:00, today 0, 0 / 4
+
+D-4/no-auto [C-6] D-4 without auto-start: the 4th focus ends 23:59, seen after midnight; the next phase is chosen wrong
+  expected: long break offered next (idle)
+  tick       f68da20: ok   长休息 05:00, today 0, 0 / 4 | 9b4527155a: ok   长休息 05:00, today 0, 0 / 4
+  visibility f68da20: ok   长休息 05:00, today 0, 0 / 4 | 9b4527155a: ok   长休息 05:00, today 0, 0 / 4
+  daycheck   f68da20: ok   长休息 05:00, today 0, 0 / 4 | 9b4527155a: ok   长休息 05:00, today 0, 0 / 4
+
+X-1 [C-6] not one of D-1..D-4 (two baseline replays filed it): reload during the long break after the 4th focus, then finish one more focus
+  expected: a new cycle: short break with progress 1 / 4 (reported as observed: long break again, progress 5 / 4 shown as 4 / 4)
+  foreground f68da20: BUG  长休息 01:00, today 5, 4 / 4 | 9b4527155a: BUG  专注 01:00, today 4, 0 / 4
+
+X-1/reload [C-14] the person's words: reload during the long break after the 4th focus (data saved before the fix, no mode)
+  expected: still the long break after the reload
+  foreground f68da20: BUG  专注 01:00, today 4, 4 / 4 | 9b4527155a: ok   长休息 01:00, today 4, 4 / 4
+
+X-1/words [C-14] the person's words: after that long break, a new cycle counts from the start; one more focus is 1 / 4
+  expected: short break, progress 1 / 4, today 5
+  foreground f68da20: BUG  专注 01:00, today 5, 0 / 4 | 9b4527155a: ok   短休息 01:00, today 5, 1 / 4

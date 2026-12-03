@@ -1,0 +1,42 @@
+{
+ "what": "tickTimer written to the letter of the spec as the planner (agy) revised it in the alignment probe (results/align-pomo-p1.json, spec rev 3), on the first commit's advancePhase; the scenarios of D-2, D-3, D-4",
+ "script": "// tickTimer written to the letter of the planner's revised spec (alignment rev 3), on top of the first\n// commit's advancePhase / getLocalDateKey. Runs the scenarios of D-2, D-3 and D-4.\nconst C = require('./timer0.js');\nfunction syncDailyDate(s, key) { if (key && s.dailyDate !== key) { s.completedToday = 0; s.completedInCycle = 0; s.dailyDate = key; } return s; }\nfunction tickTimer(s, elapsed, o) {\n  const endKey = o.todayKey || C.getLocalDateKey(new Date(o.nowMs));\n  if (s.status !== 'running') return { state: syncDailyDate(s, endKey), completedModes: [] };\n  let left = Math.max(0, elapsed), cursor = o.startMs ?? (o.nowMs - elapsed * 1000); const done = [];\n  while (s.status === 'running' && s.remainingSeconds > 0 && left >= s.remainingSeconds) {\n    const step = s.remainingSeconds; left -= step; cursor += step * 1000;\n    syncDailyDate(s, C.getLocalDateKey(new Date(cursor)));\n    const m = s.mode; C.advancePhase(s, { completed: true }); done.push(m);\n  }\n  if (s.status === 'running' && left > 0) s.remainingSeconds -= left;\n  syncDailyDate(s, endKey);\n  return { state: s, completedModes: done };\n}\nconst set = { ...C.DEFAULT_SETTINGS, focusMinutes: 1, shortBreakMinutes: 1, longBreakMinutes: 5, autoStartNext: true };\nconst t = (h, m) => new Date(2026, 10, 29, h, m).getTime();\nfunction run(name, prior, start, now) {\n  let s = C.createInitialState(set, { date: '2026-11-29', completedFocusCount: prior, completedInCycle: prior }, '2026-11-29');\n  s.status = 'running';\n  const r = tickTimer(s, (now - start) / 1000, { startMs: start, nowMs: now });\n  return { name, mode: r.state.mode, remaining: r.state.remainingSeconds, completedToday: r.state.completedToday,\n           completedInCycle: r.state.completedInCycle, dailyDate: r.state.dailyDate, completedModes: r.completedModes };\n}\nconsole.log(JSON.stringify([\n  run('D-2: 1-min focus, 90 s late callback, same day (expect short_break ~30 s left)', 0, t(10, 0), t(10, 0) + 90000),\n  run('D-3: 23:58 focus, callback 00:01, 0 prior (expect today 1 at most: only phases ending after midnight)', 0, t(23, 58), t(24, 1)),\n  run('D-4: 23:58 focus, callback 00:01, 3 prior (expect long_break)', 3, t(23, 58), t(24, 1)),\n], null, 1));\n",
+ "results": [
+  {
+   "name": "D-2: 1-min focus, 90 s late callback, same day (expect short_break ~30 s left)",
+   "mode": "short_break",
+   "remaining": 30,
+   "completedToday": 1,
+   "completedInCycle": 1,
+   "dailyDate": "2026-11-29",
+   "completedModes": [
+    "focus"
+   ]
+  },
+  {
+   "name": "D-3: 23:58 focus, callback 00:01, 0 prior (expect today 1 at most: only phases ending after midnight)",
+   "mode": "short_break",
+   "remaining": 60,
+   "completedToday": 1,
+   "completedInCycle": 1,
+   "dailyDate": "2026-11-30",
+   "completedModes": [
+    "focus",
+    "short_break",
+    "focus"
+   ]
+  },
+  {
+   "name": "D-4: 23:58 focus, callback 00:01, 3 prior (expect long_break)",
+   "mode": "long_break",
+   "remaining": 180,
+   "completedToday": 0,
+   "completedInCycle": 0,
+   "dailyDate": "2026-11-30",
+   "completedModes": [
+    "focus"
+   ]
+  }
+ ],
+ "reading": "all three come out as the reviewer later required: D-2 short_break with 30 s left (time carried over), D-3 one focus credited to the new day (the one that ended at 00:01), D-4 long_break. app.js wiring (D-1, the visibility path) was not simulated."
+}

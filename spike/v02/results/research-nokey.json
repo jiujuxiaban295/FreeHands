@@ -1,0 +1,16 @@
+{
+ "run": 1,
+ "no_key": true,
+ "ok": false,
+ "seconds": 1,
+ "tokens_in": 0,
+ "tokens_cached": 0,
+ "tokens_out": 0,
+ "nudges": 1,
+ "error": "final reason: {\"kind\": \"error\", \"error\": {\"message\": \"llm-deepseek: no API key for provider route \\\"deepseek-official\\\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment\", \"code\": \"MISSING_CREDENTIAL\"}} | dsh: MISSING_CREDENTIAL: llm-deepseek: no API key for provider route \"deepseek-official\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API",
+ "final_text": "",
+ "web_calls": [],
+ "tool_errors": [],
+ "refusals": [],
+ "research": null
+}
