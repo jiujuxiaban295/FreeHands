@@ -278,9 +278,15 @@ class Ordering(WebCase):
         self.wait_idle(120)
         items = self.log()
         q = [n for n, i in enumerate(items) if i["kind"] == "decision"]
-        self.assertTrue(q, "the round limit raised a question")
-        before = items[q[-1] - 1]
-        self.assertEqual((before["kind"], before["verdict"]), ("verdict", "request_changes"))
+        self.assertTrue(q, "the round limit was used up twice, so the planner asked the person (design 5.12)")
+        self.assertEqual(items[q[-1]]["who"], "planner", "only the planner asks")
+        # Its cause: the review that went past the limit, and then the planner's ruling session, which asked.
+        before = items[:q[-1]]
+        verdicts = [n for n, i in enumerate(before) if i["kind"] == "verdict"]
+        self.assertEqual(before[verdicts[-1]]["verdict"], "request_changes")
+        asked_in = [i for i in before[verdicts[-1] + 1:] if i["kind"] == "session"][-1]
+        self.assertEqual((asked_in["role"], asked_in["purpose"]), ("planner", "裁定"), "the session that asked")
+        self.assertTrue(any(i["kind"] == "say" and "放行留言" in i["verb"] for i in before), "the first ruling is in the log")
 
 
 class ComposerUnit(unittest.TestCase):

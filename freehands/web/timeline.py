@@ -108,6 +108,35 @@ def timeline(store: Store, rid: str) -> list[dict]:
         elif a == "mark_fixed":
             items.append({**base, "kind": "say", "verb": f"修好了 {args.get('defect_id')}", "text": args.get("note", ""),
                           "ref": args.get("defect_id")})
+        elif a == "leave_note":  # v0.12 (design 5.12): a note for the planner, in its author's own words
+            kind = {"info": "告知", "ruling": "请规划者裁决", "person": "认为要问人"}.get(args.get("kind"), "")
+            about = f"（针对 {args.get('defect_id')}）" if args.get("defect_id") else ""
+            items.append({**base, "kind": "say", "verb": f"给规划者留言 {result.get('note_id', '')}：{kind}{about}",
+                          "text": args.get("text", ""), "ref": args.get("defect_id") or None,
+                          **({"tone": "dispute"} if args.get("defect_id") else {})})
+        elif a == "rule_note":
+            verdict = {"let_through": "放行", "refuse": "拒绝"}.get(args.get("verdict"), args.get("verdict"))
+            onward = f"，任务接着走（{result['task_status']}）" if result.get("task_status") else ""
+            items.append({**base, "kind": "say", "verb": f"{verdict}留言 {args.get('note_id')}{onward}",
+                          "text": args.get("reason", "") + (f"（引用：「{args.get('quote')}」）" if args.get("quote") else "")})
+        elif a in ("system_note", "hold_for_notes"):
+            items.append({**base, "kind": "system", "text": (f"{base['task']} 停下，等规划者裁决留言" if a == "hold_for_notes"
+                                                             else f"系统给规划者留言：{args.get('text', '')}")})
+        elif a == "set_check":
+            op = {"add": "加检查项", "change": "改检查项", "move": "挪检查项", "drop": "删检查项",
+                  "replace": "用人后来的话替换检查项"}.get(args.get("op"), "改检查项")
+            items.append({**base, "kind": "say", "verb": f"{op} {args.get('check_id') or result.get('check_id') or ''}",
+                          "text": "；".join(x for x in (args.get("text", ""), f"理由：{args.get('reason', '')}",
+                                                       f"引用：「{args['quote']}」" if args.get("quote") else "") if x)})
+        elif a == "amend_plan":
+            what = [f"加部分 {', '.join(result['added'].values())}" if result.get("added") else "",
+                    f"作废 {', '.join(result['voided'])}" if result.get("voided") else "",
+                    f"改依赖 {', '.join(result['depends'])}" if result.get("depends") else ""]
+            items.append({**base, "kind": "say", "verb": "改计划：" + "；".join(w for w in what if w),
+                          "text": args.get("reason", "")})
+        elif a == "accept_as_is":
+            items.append({**base, "kind": "say", "verb": "按人的话，按现状通过",
+                          "text": f"{args.get('reason', '')}（引用：「{args.get('quote', '')}」）"})
         elif a == "dispute_defect":
             items.append({**base, "kind": "say", "verb": f"对 {args.get('defect_id')} 提出异议",
                           "text": args.get("reason", ""), "ref": args.get("defect_id"), "tone": "dispute"})
@@ -244,17 +273,24 @@ def summary(store: Store) -> list[dict]:
         task = store.current_task(req["id"])
         waiting = bool(store.open_decision(req["id"]) or store.open_account_decisions(req["id"])) \
             or req["status"] in ("awaiting_approval", AWAITING)
-        shown = task and {"id": task["id"], "status": task["status"], "round": task["round"],
+
+        def status(t: dict) -> str:
+            """A task that waits for the planner's ruling (`noted`, design 5.12), in the words the page knows:
+            waiting for the person if the planner asked them, else being checked."""
+            if t["status"] != "noted":
+                return t["status"]
+            return "escalated" if store._open_on(req["id"], t["id"]) else "in_review"
+        shown = task and {"id": task["id"], "status": status(task), "round": task["round"],
                           "round_limit": task["round_limit"]}
         parts = [t for t in store._active_tasks(req["id"]) if t["kind"] == "dev"]
         if parts:  # a plan: the integration once it exists; before, the parts together (design 6.1)
             integ = next((t for t in store._active_tasks(req["id"]) if t["kind"] == "integration"), None)
             if integ:
-                shown = {"id": integ["id"], "status": integ["status"], "round": integ["round"],
+                shown = {"id": integ["id"], "status": status(integ), "round": integ["round"],
                          "round_limit": integ["round_limit"]}
             else:
                 started = any(t["status"] != "todo" for t in parts)
-                shown = {"id": None, "status": "escalated" if any(t["status"] == "escalated" for t in parts)
+                shown = {"id": None, "status": "escalated" if any(status(t) == "escalated" for t in parts)
                          else "in_progress" if started else "todo",
                          "round": max(t["round"] for t in parts), "round_limit": None,
                          "parts": len(parts), "parts_done": sum(t["status"] == "merged" for t in parts)}

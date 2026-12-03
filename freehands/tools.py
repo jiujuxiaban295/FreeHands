@@ -25,14 +25,18 @@ TOOLS = {
     "get_requirement": tool(
         "get_requirement",
         "Read the requirement exactly as the person wrote it, every note they left (for example why an earlier "
-        "plan was sent back), their answers to questions, and every plan made so far, including voided ones.",
+        "plan was sent back), their answers to questions, and every plan made so far, including voided ones. For "
+        "the planner also: `notes` (what implementers and reviewers left for you, on every part, and how you "
+        "ruled), `plan_changes` (what you changed in the plan after the person approved it), and on each part "
+        "`changed_beyond_the_plan` (files it changed that the plan did not name for it).",
         annotations=READ),
     "get_task": tool(
         "get_task",
         "Read your task: its spec, the files the plan names for it (a hint, not a limit), its acceptance checks, the "
-        "person's requirement and answers, the latest change and every defect that is not closed; when a merge "
-        "conflicted, the conflicted files and what each side was doing. Call this first; it is the only source of "
-        "what you should do.", annotations=READ),
+        "person's requirement and answers, the latest change and every defect that is not closed; `notes`, what was "
+        "left for the planner on this task and how the planner ruled (a ruling's `reason` is the planner speaking "
+        "to you: follow it); when a merge conflicted, the conflicted files and what each side was doing. Call this "
+        "first; it is the only source of what you should do.", annotations=READ),
     "create_task": tool(
         "create_task",
         "Create the one task for this requirement. `checks` are acceptance checks a reviewer will test one by one, "
@@ -84,21 +88,32 @@ TOOLS = {
     "submit_change": tool(
         "submit_change",
         "Declare your work finished. The system commits everything you changed (but new caches, .log files and "
-        "files over 1 MB) and sends it on. Refused while any defect is open or disputed.",
+        "files over 1 MB) and sends it on; if you left the planner a note that asks for a ruling, the planner rules "
+        "first. Refused while any defect is open, or has a note of yours the planner has not ruled on.",
         {"summary": {**STR, "description": "One sentence on what this change does."}}, ("summary",)),
     "mark_fixed": tool(
         "mark_fixed", "Mark one open defect as fixed, after you changed the code. The reviewer verifies it.",
         {"defect_id": STR, "note": {**STR, "description": "What you changed to fix it."}}, ("defect_id", "note")),
-    "dispute_defect": tool(
-        "dispute_defect",
-        "Say that an open defect is wrong or outside the task, instead of fixing it. The planner rules on it; "
-        "you cannot submit until it has. Each defect may be disputed once.",
-        {"defect_id": STR, "reason": {**STR, "description": "Why the defect should not be fixed."}},
-        ("defect_id", "reason")),
+    "leave_note": tool(
+        "leave_note",
+        "Leave a note for the planner, who decides what you cannot and is the only one who asks the person. Use it "
+        "whenever you meet something the plan did not foresee. `info`: you tell the planner something (you changed a "
+        "file the plan did not name and why, an assumption you made); nothing stops. `ruling`: you ask the planner to "
+        "decide (the spec and a check disagree, a check cannot be met, a problem no check covers); do first, by your "
+        "best judgement, and the planner rules before anyone builds on your work. `person`: only the person can "
+        "decide this; the planner decides whether to ask them. An implementer who finds a defect wrong or outside "
+        "the task passes its `defect_id` (kind `ruling`) instead of fixing it.",
+        {"kind": {"type": "string", "enum": ["info", "ruling", "person"]},
+         "text": {**STR, "description": "What you met, and what you did or propose. The planner sees no more of your "
+                                        "session than this. At most 1500 characters."},
+         "defect_id": {**STR, "description": "Implementer only: the open defect this note says should not be fixed."}},
+        ("kind", "text")),
     "report_defect": tool(
         "report_defect",
         "Record one defect in the change under review. It must cite the acceptance check it violates and name the "
-        "file the problem is in, whichever file that is. A problem no check covers is not a defect: use escalate.",
+        "file the problem is in, whichever file that is. A real problem no check covers is not a defect yet: leave "
+        "the planner a note (leave_note, kind `ruling`); it can add a check, and you report the defect in the next "
+        "review.",
         {"check_id": STR, "file": STR,
          "summary": {**STR, "description": "What is wrong and how to reproduce it, in one or two sentences."}},
         ("check_id", "file", "summary")),
@@ -108,34 +123,103 @@ TOOLS = {
          "note": {**STR, "description": "What you ran and what you saw."}}, ("defect_id", "passed", "note")),
     "finish_review": tool(
         "finish_review",
-        "End the review. `approve` is refused while any defect is open or disputed; `request_changes` sends the "
-        "open defects back to the implementer.",
+        "End the review. `approve` is refused while any defect is open; `request_changes` sends the open defects "
+        "back to the implementer. If you left the planner a note that asks for a ruling, the planner rules before "
+        "the task goes on.",
         {"verdict": {"type": "string", "enum": ["approve", "request_changes"]}}, ("verdict",)),
-    "rule_dispute": tool(
-        "rule_dispute",
-        "Rule on a disputed defect. `uphold` sends it back to the implementer to fix; `dismiss` closes it. Either "
-        "way, quote the person's words your ruling rests on.",
-        {"defect_id": STR, "verdict": {"type": "string", "enum": ["uphold", "dismiss"]},
-         "reason": STR, "quote": QUOTE}, ("defect_id", "verdict", "reason", "quote")),
+    "rule_note": tool(
+        "rule_note",
+        "Rule on one note left for you on this task (`notes` in get_task, those with status `open`). `let_through`: "
+        "what the note says stands, and the task goes on. `refuse`: it does not; the task goes back to the "
+        "implementer, who reads your `reason` as its instruction (this is not counted as a rework round). A note "
+        "with a `defect_id` asks whether that defect should stand: `let_through` closes the defect, and needs "
+        "`quote`; `refuse` keeps it, and the implementer must fix it. A reviewer's note sends nothing back: act on "
+        "it with set_check if it is right, then rule either way. The task goes on once every open note is ruled. "
+        "You cannot rule while a note says `must_ask_the_person_first`, nor refuse once `refusals_left` is 0: ask "
+        "the person with escalate, and rule in the session that follows their answer.",
+        {"note_id": STR, "verdict": {"type": "string", "enum": ["let_through", "refuse"]},
+         "reason": {**STR, "description": "Why, and for a refusal what to do instead. The next session on the task "
+                                          "reads it."},
+         "quote": {**QUOTE, "description": QUOTE["description"] + " Needed when the ruling closes a defect. For a "
+                                           "defect that comes from the person's own words, only words they said "
+                                           "after it count."}},
+        ("note_id", "verdict", "reason")),
     "dismiss_defect": tool(
         "dismiss_defect",
-        "While the task waits for a ruling on its rounds: close an open defect that goes beyond what the person "
-        "asked for. Quote the person's words that show it.",
+        "While the task waits for your ruling: close an open defect that goes beyond what the person asked for. "
+        "Quote the person's words that show it. A defect that comes from the person's own words goes only by "
+        "words they said after it.",
         {"defect_id": STR, "reason": STR, "quote": QUOTE}, ("defect_id", "reason", "quote")),
+    "accept_as_is": tool(
+        "accept_as_is",
+        "Only when the person told you to take this task's work as it is (their answer to a question you asked "
+        "while it waited for your ruling): close what the review left open, let the task's notes through, and "
+        "accept the task. `quote` is exactly what they said. Without their word you cannot accept work: dismiss "
+        "what goes beyond what they asked for, and the reviewer looks at it again.",
+        {"reason": STR, "quote": {**STR, "description": "The person's words, said after the task stopped for your "
+                                                        "ruling, copied exactly. At least 4 characters."}},
+        ("reason", "quote")),
     "extend_rounds": tool(
         "extend_rounds",
-        "While the task waits for a ruling on its rounds: let it go on for two more rework rounds. If it exceeds "
-        "the new limit, a person decides.", {"reason": STR}, ("reason",)),
+        "Give this task two more rework rounds, at any time, with your reason. If it uses those up too, the person "
+        "decides.", {"reason": STR}, ("reason",)),
+    "set_check": tool(
+        "set_check",
+        "Change the acceptance checks of the plan, after the person approved it. `add` a check to `part` (give "
+        "`quote` when it is drawn from the person's words); `change` the `text` of a check you wrote; `move` a check "
+        "you wrote to `part`; `drop` a check you wrote; `replace` a check that comes from the person's own words "
+        "(source `human`, or `from_person`) with `text`, which needs `quote`: the person's LATER words, copied "
+        "exactly. You cannot change, move or drop a check that comes from the person's own words. A task already "
+        "reviewed is reviewed again against the changed checks. Every change is kept, and your report tells the "
+        "person of it.",
+        {"op": {"type": "string", "enum": ["add", "change", "move", "drop", "replace"]},
+         "reason": {**STR, "description": "Why. One sentence."},
+         "check_id": {**STR, "description": "The check to change, move, drop or replace."},
+         "part": {**STR, "description": "A task id as in `plans` of get_requirement: where to add or move the check."},
+         "text": {**STR, "description": "The check: one observable behaviour, in the language of the requirement."},
+         "quote": QUOTE},
+        ("op", "reason")),
+    "amend_plan": tool(
+        "amend_plan",
+        "Change the parts of the plan, after the person approved it, all or nothing. `add` new parts; `void` parts "
+        "not yet started (or the part you are ruling on, when its merge conflict could not be resolved: void it and "
+        "add a part that does its work after the other side is in); `depends` gives parts not yet started new "
+        "dependencies. Work already merged is not taken back: a later part changes it. Once every part is in and "
+        "the whole is under review, the plan is closed: add a check instead. Change only what the person's words "
+        "cover; ask them first (escalate) before anything that goes beyond what they asked for. Every change is "
+        "kept, and your report tells the person of it.",
+        {"reason": {**STR, "description": "Why. One sentence."},
+         "add": {"type": "array", "items": {
+             "type": "object", "additionalProperties": False, "required": ["name", "title", "spec", "checks"],
+             "properties": {
+                 "name": {**STR, "description": "A short name, to refer to this new part in depends_on."},
+                 "title": STR, "spec": STR,
+                 "files": {"type": "array", "items": STR, "description": "Optional hint, as in create_plan."},
+                 "checks": {"type": "array", "items": STR, "minItems": 2},
+                 "depends_on": {"type": "array", "items": STR,
+                                "description": "Task ids of existing parts, or names of parts added in this call."},
+                 "review_first": {"type": "boolean"}}}},
+         "void": {"type": "array", "items": STR, "description": "Task ids of the parts to void."},
+         "depends": {"type": "array", "items": {
+             "type": "object", "additionalProperties": False, "required": ["part", "depends_on"],
+             "properties": {"part": {**STR, "description": "The task id of a part not yet started."},
+                            "depends_on": {"type": "array", "items": STR}}}}},
+        ("reason",)),
     "write_report": tool(
         "write_report", "Write the delivery report for the person. The requirement is then delivered; a planned "
         "one waits for the person to accept it or send it back.",
-        {"text": STR}, ("text",)),
+        {"text": STR,
+         "plan_changes": {**STR, "description": "Needed when get_requirement shows `plan_changes` that are not yet "
+                                                "`in_a_report`: what you changed in the plan after the person "
+                                                "approved it and why, one short plain line per change, in their "
+                                                "language, no ids. It is added below the report."}},
+        ("text",)),
     "file_feedback": tool(
         "file_feedback",
         "Take in the person's send-back (`person_feedback` in get_requirement): file what they say is wrong as "
         "defects on the task that reviews the whole, which goes back to rework. Each defect cites a check: an "
         "active acceptance check, or `person` for the person's own words, which the system stores verbatim as a "
-        "check of their own. Each quotes their words exactly. You cannot write checks.",
+        "check of their own. Each quotes their words exactly.",
         {"defects": {"type": "array", "minItems": 1, "items": {
             "type": "object", "additionalProperties": False, "required": ["check_id", "file", "summary", "quote"],
             "properties": {
@@ -172,12 +256,15 @@ TOOLS = {
         annotations=WRITE),
     "revise_spec": tool(
         "revise_spec",
-        "Change the sentences at fault in one part's spec: `old` is replaced by `new`. `old` must appear exactly once "
-        "in the spec, and at most 600 characters and a third of the spec are replaced at once. Every revision is "
-        "kept. You cannot change acceptance checks.",
-        {"part": STR, "old": {**STR, "description": "The exact text to replace, copied from the spec."},
+        "Change one part's spec, at any time after the person approved the plan: `old` is replaced by `new`. `old` "
+        "must appear exactly once in the spec as it is now; there is no limit on how much you replace. Every "
+        "revision is kept with what it replaced. Say why: `flags` when it answers an aligner's points, `reason` "
+        "otherwise. A part already built is not sent back by this alone: refuse its note, or add a check.",
+        {"part": {**STR, "description": "The part's task id, as in `plans` of get_requirement."},
+         "old": {**STR, "description": "The exact text to replace, copied from the spec."},
          "new": {**STR, "description": "What replaces it."},
-         "flags": {"type": "array", "items": STR, "description": "The points (ids like F-1) this revision answers."}},
+         "flags": {"type": "array", "items": STR, "description": "The points (ids like F-1) this revision answers."},
+         "reason": {**STR, "description": "Why, in one sentence, when it answers no aligner's point."}},
         ("part", "old", "new")),
     "answer_flag": tool(
         "answer_flag",
@@ -220,27 +307,32 @@ TOOLS = {
         "`person`.", {"check_id": STR, "quote": QUOTE}, ("check_id", "quote")),
     "escalate": tool(
         "escalate",
-        "Ask a person to decide. Use it only when the work cannot go on without a decision that is not yours. The "
-        "work stops until they answer. Write the question and the options for someone who has not seen the code: "
-        "in the language of their requirement, plain words, no ids like T-1 or C-3, no code unless it is the point. Do not offer stopping the requirement as an option: the system always adds it. "
-        "When the planner hands a round ruling to a person, the system also adds 'two more rounds' and 'accept as "
-        "is', so offer only other options (or none).",
-        {"question": STR, "options": {"type": "array", "items": STR}}, ("question", "options")),
+        "Ask the person to decide. Only you, the planner, can. Use it only when the work cannot go on without a "
+        "decision that is not yours: something their words do not settle, or a change that goes beyond what they "
+        "asked for. The work it is about stops until they answer. Write the question and the options for someone "
+        "who has not seen the code: in the language of their requirement, plain words, no ids like T-1 or C-3, no "
+        "code unless it is the point. The options are words for the person to read: none of them does anything "
+        "by itself. Their answer (the option they picked, and what they wrote) comes back to you in a new session, "
+        "and you carry it out with your own tools. Do not offer stopping the requirement as an option: the system "
+        "always adds it.",
+        {"question": STR, "options": {"type": "array", "items": STR, "minItems": 2}}, ("question", "options")),
 }
 
 BY_PURPOSE = {
     ("planner", "plan"): ["get_requirement", "create_plan", "escalate", "request_research"],
     ("researcher", "research"): ["get_requirement", "add_reference", "finish_research"],
-    ("planner", "ruling"): ["get_requirement", "get_task", "rule_dispute", "dismiss_defect", "extend_rounds",
-                            "escalate"],
+    # v0.12 (design 5.12): the planner rules on a task's notes, and may change what it planned while it does.
+    ("planner", "ruling"): ["get_requirement", "get_task", "rule_note", "dismiss_defect", "extend_rounds",
+                            "revise_spec", "set_check", "amend_plan", "accept_as_is", "escalate"],
     ("planner", "report"): ["get_requirement", "get_task", "write_report", "escalate"],
     ("planner", "intake"): ["get_requirement", "get_task", "file_feedback", "void_check", "propose_new_requirement",
                             "escalate"],
-    ("implementer", "resolve"): ["get_task", "submit_change", "escalate"],
+    # Nobody but the planner asks the person: the others leave the planner a note.
+    ("implementer", "resolve"): ["get_task", "submit_change", "leave_note"],
     ("reviewer", "align"): ["get_requirement", "flag_issue", "finish_alignment"],
     ("planner", "settle"): ["get_requirement", "revise_spec", "answer_flag"],
-    ("implementer", "implement"): ["get_task", "submit_change", "mark_fixed", "dispute_defect", "escalate"],
-    ("reviewer", "review"): ["get_task", "report_defect", "verify_fix", "finish_review", "escalate"],
+    ("implementer", "implement"): ["get_task", "submit_change", "mark_fixed", "leave_note"],
+    ("reviewer", "review"): ["get_task", "report_defect", "verify_fix", "finish_review", "leave_note"],
 }
 
 

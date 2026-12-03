@@ -259,10 +259,10 @@ class RevokedAndUnknownTokens(StoreCase):
         self.begin(rid, "implementer", "implement", tid)
         before = self.s.fingerprint(rid)
         self.assertIn(REVOKED, self.refused(old, "submit_change", summary="late write"))
-        self.assertIn(REVOKED, self.refused(old, "escalate", question="still here?", options=["a", "b"]))
+        self.assertIn(REVOKED, self.refused(old, "leave_note", kind="person", text="still here?"))
         self.assertEqual(self.s.fingerprint(rid), before)
         self.assertIsNone(self.s.task(tid)["pending_submission"])
-        self.assertEqual(self.s.decisions(rid), [])
+        self.assertEqual(self.s.memos(rid), [])
 
     def test_revoked_token_refusal_is_logged_with_its_session_number(self):
         rid = self.submit()
@@ -498,15 +498,16 @@ class Stalls(StoreCase):
         self.assertEqual(d["options"], ["再试一次", ABORT_OPTION])
         self.assertEqual(self.s.requirement(rid)["status"], "draft")
 
-    def test_max_stalls_with_an_active_task_raise_a_task_level_decision(self):
+    def test_max_stalls_with_an_active_task_leave_the_planner_a_note_on_that_task(self):
+        # v0.12 (design 5.12, D11): an implementer going nowhere used to ask the person. Now the planner decides.
         rid, tid = self.started()
         for _ in range(MAX_STALLS):
             ended = self.idle_session(rid, "implementer", "implement", tid)
-        d = self.s.open_decision(rid)
-        self.assertEqual(ended["escalated"], d["id"])
-        self.assertEqual(d["task_id"], tid)
+        self.assertIsNone(self.s.open_decision(rid))
+        (note,) = self.s.blocking_notes(tid)
+        self.assertEqual((ended["noted"], note["author"], note["topic"]), (note["id"], "system", "stalled"))
         task = self.s.task(tid)
-        self.assertEqual((task["status"], task["resume_status"]), ("escalated", "in_progress"))
+        self.assertEqual((task["status"], task["resume_status"]), ("noted", "in_progress"))
 
     def test_after_replan_the_stall_decision_is_requirement_level(self):
         rid = self.submit()
@@ -520,28 +521,42 @@ class Stalls(StoreCase):
         self.assertEqual(self.s.task("T-1")["status"], "void")
 
     def test_stall_decision_names_the_last_session(self):
-        rid, tid = self.started()
-        self.idle_session(rid, "implementer", "implement", tid)
-        token = self.begin(rid, "implementer", "implement", tid, agent="dsh")["token"]
+        rid = self.submit()
+        self.idle_session(rid)
+        token = self.begin(rid, agent="agy")["token"]
         self.end(rid, token, ok=False, text="")
         question = self.s.open_decision(rid)["question"]
-        self.assertIn("最后一次：dsh / implement，会话 #", self.s.open_decision(rid)["detail"])
+        self.assertIn("最后一次：agy / plan，会话 #", self.s.open_decision(rid)["detail"])
         self.assertTrue(self.s.open_decision(rid)["detail"].endswith(f"会话 #{self.row(token)['n']}"))
         self.assertNotIn("（没有输出）", question)  # the command line shows the last output, not the question
 
-    def test_stall_count_restarts_after_a_person_answers(self):
+    def test_stall_count_restarts_after_the_planner_rules(self):
         rid, tid = self.started()
         for _ in range(MAX_STALLS):
-            self.idle_session(rid, "implementer", "implement", tid)
-        did = self.s.open_decision(rid)["id"]
-        answered = self.s.act(*HUMAN, "answer_decision", decision_id=did, choice=0)
-        self.assertEqual(answered["task_status"], "in_progress")
-        self.assertEqual(self.s.stalls(rid), 0)
+            first = self.idle_session(rid, "implementer", "implement", tid)
+        ruled = self.s.act("agy", "planner", "rule_note", task_id=tid, note_id=first["noted"], verdict="let_through",
+                           reason="once more")
+        self.assertEqual(ruled["task_status"], "in_progress")
         ended = self.idle_session(rid, "implementer", "implement", tid)
+        self.assertEqual(ended["stalls"], 1)
+        self.assertNotIn("noted", ended)
+        ended = self.idle_session(rid, "implementer", "implement", tid)
+        self.assertEqual(ended["stalls"], MAX_STALLS)
+        self.assertNotEqual(ended["noted"], first["noted"])
+        self.assertEqual(self.s.decisions(rid), [], "nobody asked the person")
+
+    def test_stall_count_restarts_after_a_person_answers(self):
+        rid = self.submit()
+        for _ in range(MAX_STALLS):
+            self.idle_session(rid)  # the planner's own sessions: the system still asks the person
+        did = self.s.open_decision(rid)["id"]
+        self.s.act(*HUMAN, "answer_decision", decision_id=did, choice=0)
+        self.assertEqual(self.s.stalls(rid), 0)
+        ended = self.idle_session(rid)
         self.assertEqual(ended["stalls"], 1)
         self.assertNotIn("escalated", ended)
         self.assertIsNone(self.s.open_decision(rid))
-        ended = self.idle_session(rid, "implementer", "implement", tid)
+        ended = self.idle_session(rid)
         self.assertEqual(ended["stalls"], MAX_STALLS)
         self.assertNotEqual(ended["escalated"], did)
         self.assertEqual(len(self.s.decisions(rid)), 2)
@@ -1016,7 +1031,7 @@ class SchedulerStalls(SchedulerCase):
         self.assertEqual(self.cli("run").returncode, 3)
         self.assertEqual(len(self.store().sessions("R-1")), MAX_STALLS)
 
-    def test_a_lazy_implementer_raises_a_task_level_decision_and_the_count_restarts_after_an_answer(self):
+    def test_a_lazy_implementer_goes_to_the_planner_then_to_a_person_and_the_count_restarts_after_an_answer(self):
         self.cli("submit", REQ)
         self.assertEqual(self.cli("run").returncode, 3)
         self.assertEqual(self.cli("approve", "R-1").returncode, 0)
@@ -1024,16 +1039,15 @@ class SchedulerStalls(SchedulerCase):
         self.assertEqual(self.cli("run").returncode, 3)
         store = self.store()
         d = store.open_decision("R-1")
-        self.assertEqual(d["task_id"], "T-1")
+        self.assertEqual((d["task_id"], d["role"]), ("T-1", "planner"), "the second time, the planner asks")
+        self.assertEqual([m["topic"] for m in store.memos("R-1")], ["stalled", "stalled"])
         self.assertEqual(store.task("T-1")["resume_status"], "in_progress")
         self.assertEqual(self.cli("answer", d["id"], "0").returncode, 0)
         self.assertEqual(store.stalls("R-1"), 0)
-        self.assertEqual(store.task("T-1")["status"], "in_progress")
-        once = self.cli("run", "--max-steps", "1")
-        self.assertIn("no progress (1 in a row)", once.stdout)
-        self.assertIsNone(store.open_decision("R-1"))
+        self.assertEqual(store.task("T-1")["status"], "noted", "the answer goes to the planner, who rules")
         self.assertEqual(self.cli("run").returncode, 3)
         self.assertNotEqual(store.open_decision("R-1")["id"], d["id"])
+        self.assertEqual(len(store.decisions("R-1")), 2)
 
     def test_a_finished_session_leaves_no_valid_token(self):
         self.cli("submit", REQ)

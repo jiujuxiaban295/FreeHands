@@ -65,7 +65,7 @@ class StoreCase(unittest.TestCase):
                     if d["status"] == "fixed":
                         self.s.act("codex", "reviewer", "verify_fix", task_id=tid, defect_id=d["id"], passed=True,
                                    note="ok")
-        self.assertEqual(self.s.task(tid)["ruling"], 1)
+        self.assertEqual(self.s.task(tid)["status"], "noted")
 
 
 class TypeCheckCacheDoesNotLeakStores(unittest.TestCase):
@@ -85,26 +85,35 @@ class TypeCheckCacheDoesNotLeakStores(unittest.TestCase):
 
 
 class RulingEscalation(StoreCase):
-    def test_planner_copies_of_the_ruling_choices_are_dropped_and_keep_their_real_effects(self):
+    """The planner asks the person while a task waits for its ruling on the round limit (v0.12, design 5.12).
+    Before, the store replaced the planner's options with two of its own that did something by themselves."""
+
+    def test_the_planners_options_do_nothing_and_the_planner_carries_the_answer_out(self):
         rid, tid = self.planned()
         self.to_ruling(tid)
+        self.assertEqual(self.s.task(tid)["status"], "noted")
         self.s.act("agy", "planner", "escalate", task_id=tid, question="q",
                    options=["再给两轮", "按现状交付，剩下的问题先不管"])
         d = self.s.open_decision(rid)
         self.assertEqual(d["options"], ["再给两轮", "按现状交付，剩下的问题先不管", ABORT_OPTION])
+        self.assertEqual(json.loads(d["effects"]), ["resume", "resume", "abort"])
         result = self.s.act("person", "human", "answer_decision", decision_id=d["id"], choice=1)
-        self.assertEqual(result["task_status"], "accepted", "choosing 'accept as is' accepts")
+        self.assertEqual(result["task_status"], "noted", "D2: choosing does nothing by itself")
+        done = self.s.act("agy", "planner", "accept_as_is", task_id=tid, reason="the person takes it as it is",
+                          quote="按现状交付")
+        self.assertEqual(done["status"], "accepted", "the planner carried out what the person chose")
 
-    def test_planner_may_hand_a_ruling_over_with_no_options_of_its_own(self):
+    def test_the_planner_offers_at_least_two_options_of_its_own(self):
         rid, tid = self.planned()
         self.to_ruling(tid)
-        self.s.act("agy", "planner", "escalate", task_id=tid, question="q", options=[])
-        self.assertEqual(len(self.s.open_decision(rid)["options"]), 3)
+        with self.assertRaisesRegex(RuleError, "at least two options"):
+            self.s.act("agy", "planner", "escalate", task_id=tid, question="q", options=[])
+        self.assertIsNone(self.s.open_decision(rid))
 
     def test_an_agent_offering_the_abort_text_is_told_why(self):
         rid, tid = self.planned()
         with self.assertRaises(RuleError) as caught:
-            self.s.act("dsh", "implementer", "escalate", task_id=tid, question="q?", options=["继续做", ABORT_OPTION])
+            self.s.act("agy", "planner", "escalate", task_id=tid, question="q?", options=["继续做", ABORT_OPTION])
         self.assertIn("always added by the system", str(caught.exception))
 
 
@@ -127,11 +136,27 @@ class TaskFiles(StoreCase):
 
 
 class SubmitThenAsk(StoreCase):
-    def test_a_question_on_the_task_voids_a_pending_submission(self):
+    """What must not happen: work going straight to review while a question about it is open. Before v0.12 the
+    implementer's own question voided its submission. Now it leaves the planner a note: the submission stands
+    (do first), its commit stops before review, and the planner rules, asking the person if it must."""
+
+    def test_a_note_after_a_submission_keeps_it_and_the_change_stops_before_review(self):
         rid, tid = self.planned()
         self.s.act("dsh", "implementer", "submit_change", task_id=tid, summary="v1")
+        self.s.act("dsh", "implementer", "leave_note", task_id=tid, kind="person", text="is page 0 allowed?")
         self.assertIsNotNone(self.s.task(tid)["pending_submission"])
-        self.s.act("dsh", "implementer", "escalate", task_id=tid, question="q", options=["a", "b"])
+        made = self.s.act(*SYS, "record_change", task_id=tid, sha="x", author="dsh")
+        self.assertEqual((made["status"], made["goes_on_to"]), ("noted", "in_review"))
+        self.s.act("agy", "planner", "escalate", task_id=tid, question="q", options=["a", "b"])
+        self.s.act("person", "human", "answer_decision", decision_id="Q-1", choice=0)
+        self.assertEqual(self.s.task(tid)["status"], "noted", "still not in review: the planner rules first")
+        with self.assertRaises(RuleError):
+            self.s.act("codex", "reviewer", "finish_review", task_id=tid, verdict="approve")
+
+    def test_a_question_of_the_planners_on_a_task_voids_a_pending_submission(self):
+        rid, tid = self.planned()
+        self.s.act("dsh", "implementer", "submit_change", task_id=tid, summary="v1")
+        self.s.act("agy", "planner", "escalate", task_id=tid, question="q", options=["a", "b"])
         self.assertIsNone(self.s.task(tid)["pending_submission"])
         self.s.act("person", "human", "answer_decision", decision_id="Q-1", choice=0)
         self.assertEqual(self.s.task(tid)["status"], "in_progress")
@@ -142,8 +167,8 @@ class SubmitThenAsk(StoreCase):
 class DetailIsForThePersonOnly(StoreCase):
     def test_only_the_system_attaches_detail_and_agents_never_read_it(self):
         rid, tid = self.planned()
-        with self.assertRaises(RuleError):
-            self.s.act("dsh", "implementer", "escalate", task_id=tid, question="q", options=["a", "b"], detail="x")
+        with self.assertRaisesRegex(RuleError, "only the system attaches details"):
+            self.s.act("agy", "planner", "escalate", task_id=tid, question="q", options=["a", "b"], detail="x")
         self.s.act(*SYS, "escalate", requirement_id=rid, task_id=tid, question="git 操作失败", options=["重试"],
                    detail="git commit -m SECRET-AGENT-PROSE")
         self.assertEqual(self.s.open_decision(rid)["detail"], "git commit -m SECRET-AGENT-PROSE")
@@ -285,12 +310,17 @@ class SystemQuestionsKeepTheSubmission(StoreCase):
 
 
 class RulingChoicesAreFixed(StoreCase):
-    def test_near_copies_of_the_ruling_choices_cannot_mislead(self):
+    def test_no_option_looks_like_a_choice_it_is_not(self):
+        # Before v0.12 the store put two choices of its own on a round ruling, and a planner's near-copy of one
+        # ("再给两轮。") would have looked like it while only resuming. Now no option does anything, the planner's
+        # words stay as written, and the planner is told that carrying the answer out is its job.
         rid, tid = self.planned()
         self.to_ruling(tid)
         result = self.s.act("agy", "planner", "escalate", task_id=tid, question="q", options=["再给两轮。", "按现状通过"])
-        self.assertIn("your options were not used", result["note"])
-        self.assertEqual(self.s.open_decision(rid)["options"], ["再给两轮", "按现状交付，剩下的问题先不管", ABORT_OPTION])
+        self.assertIn("you carry the answer out", result["note"])
+        d = self.s.open_decision(rid)
+        self.assertEqual(d["options"], ["再给两轮。", "按现状通过", ABORT_OPTION])
+        self.assertEqual(json.loads(d["effects"]), ["resume", "resume", "abort"])
 
 
 class RemovingTreesNeverTouchesWhatLinksPointTo(GitCase):
