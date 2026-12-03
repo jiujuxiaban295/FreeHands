@@ -383,13 +383,18 @@ class Rules(Flow):
                 {"check_id": "person", "file": "app.py", "summary": "wrong", "quote": NOTE[:8], **d}])
         with self.assertRaisesRegex(RuleError, "copied exactly"):
             file(quote="意思差不多的话")
-        with self.assertRaisesRegex(RuleError, "not a file of this requirement"):
-            file(file="other.py")
+        with self.assertRaisesRegex(RuleError, "name the file"):
+            file(file=" ")
         with self.assertRaisesRegex(RuleError, "cannot write checks"):
             file(check_id="C-99")
         with self.assertRaisesRegex(RuleError, "task that reviews the whole"):
             s.act("agy", "planner", "file_feedback", task_id=scenarios_task(s), defects=[])
-        file()
+        # v0.12, stage 0: a file the plan did not name is taken as it is, with no `add_file` (it was refused with
+        # "not a file of this requirement" before), and nothing is added to the plan's files for it
+        made = file(file="other.py")
+        self.assertEqual(made["files_added"], [])
+        self.assertEqual([d["file"] for d in s.defects(tid)], ["other.py"])
+        self.assertNotIn("other.py", s.act("scheduler", "system", "get_task", task_id=tid)["task"]["files"])
         with self.assertRaisesRegex(RuleError, "no words from the person"):
             file()
 

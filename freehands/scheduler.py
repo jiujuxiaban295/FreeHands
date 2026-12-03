@@ -35,7 +35,7 @@ import time
 from . import adapters, gitops, prompts
 from .adapters.base import DEFAULT_CHURN_S, DEFAULT_STALL_S, DEFAULT_TIMEOUT_S, Launch, Run, kill_group
 from .adapters.dsh import FORBIDDEN
-from .store import AWAITING, TERMINAL_REQUIREMENT, RuleError, Store, owns
+from .store import AWAITING, TERMINAL_REQUIREMENT, RuleError, Store
 
 # A research session's hard limit: the person is waiting for the plan. Three minutes at first (E6); five since
 # M10's real runs (2026-11-30), where two of four researchers were cut off at three, reading, with nothing recorded.
@@ -122,8 +122,9 @@ def reviewer_launch(paths: Paths, spec: str, role: str, writable: bool, token: s
 
 
 def overlap(a: list[str], b: list[str]) -> bool:
-    """Do two lists of owned paths claim a common file? Folded for case (a default macOS disk does not tell
-    Config.py from config.py), and a path overlaps everything under it (design 5.2)."""
+    """Do two lists of paths (what two requirements' plans name) share a file? Folded for case (a default macOS
+    disk does not tell Config.py from config.py), and a path overlaps everything under it (design 7.6). The
+    lists are hints since v0.12, so the gate that asks this cannot see a file a plan did not name."""
     for x in a:
         for y in b:
             p, q = x.casefold().rstrip("/"), y.casefold().rstrip("/")
@@ -392,7 +393,8 @@ class Scheduler:
         """Do the one thing the state of `rid` calls for. Returns continue | wait | done | fail.
 
         A git failure in FreeHands' own worktrees, or in merging, becomes a question for a person
-        rather than a crash that would repeat on every run."""
+        rather than a crash that would repeat on every run. Not a conflict between two parts of a plan:
+        that goes to a resolve session (part_conflict)."""
         try:
             try:
                 outcome = self._step(rid, n)
@@ -698,7 +700,8 @@ class Scheduler:
     def _step_plan(self, rid: str, req: dict, n: int) -> str:
         """One thing the plan calls for, or every session it can start now. The system's own steps come
         first, one per call: start a part whose dependencies are in, commit a submitted part, merge a done
-        part into the requirement branch, create the integration task, commit or merge it. Otherwise every
+        part into the requirement branch (a conflict there goes back to the part, for a resolve session),
+        create the integration task, commit or merge it. Otherwise every
         task that needs an agent and has none gets a session, as far as there is room; a part waiting for
         a person stops only itself and what depends on it."""
         tasks = self.store._active_tasks(rid)
@@ -748,11 +751,16 @@ class Scheduler:
                 return "continue"
             if status in ("in_progress", "rework") and t["pending_submission"]:
                 self._scope = tid
+                if t["conflict"]:
+                    return self.commit_resolution(rid, t)
                 self.commit(t, recovered=tid not in self.finished, tree=self.part_tree(rid, tid), start=self.branch(rid))
                 return "continue"
             if status == "developed" or (status == "accepted" and t["review_first"]):
                 self._scope = None
-                tip = gitops.merge_into(self.req_tree(rid), self.branch(tid), f"Merge {tid}: {t['title']}")
+                try:
+                    tip = gitops.merge_into(self.req_tree(rid), self.branch(tid), f"Merge {tid}: {t['title']}")
+                except gitops.Conflict:
+                    return self.part_conflict(rid, t)
                 self.store.act(*SYS, "merge", task_id=tid)
                 self.say(f"  merged {tid} into {self.branch(rid)} at {tip[:10]}")
                 for path in (self.paths.impl(tid), self.paths.review_part(tid)):
@@ -862,6 +870,28 @@ class Scheduler:
         self.say(f"  {rid}: nothing in the rules says what comes next: "
                  + ", ".join(f"{t['id']} `{t['status']}`" for t in tasks))
         return "fail"
+
+    def part_conflict(self, rid: str, t: dict) -> str:
+        """Merging a part into the requirement branch conflicted (design 7.3, v0.12): two parts built at once
+        changed the same lines. Nobody is asked. The requirement branch is merged into the part's own worktree
+        instead, where the same conflict shows as markers in the files, and the store sends the part back,
+        marked with the files and the parts on the other side; a resolve session follows. The requirement's
+        worktree stays clean meanwhile, so other parts go on merging into it.
+
+        Safe to repeat: after a crash the part is still `developed`, merging it conflicts again, and the merge
+        already in progress in its worktree is found, not started twice."""
+        tid = t["id"]
+        self._scope = tid  # from here on the git is in the part's own worktree: a failure stops that part only
+        tree = self.part_tree(rid, tid)
+        _, conflicted = gitops.merge_main_into(tree, self.branch(rid), f"Merge {self.branch(rid)} into {self.branch(tid)}")
+        if not conflicted:  # git merged it this way round after all; the part's branch now holds both: merge it
+            return "continue"
+        others = gitops.others_in(tree, conflicted)
+        made = self.store.act(*SYS, "record_conflict", task_id=tid, files=conflicted, conflict_with=others)
+        self.say(f"  merging {tid} into {self.branch(rid)} conflicts in {', '.join(conflicted)}"
+                 + (f" (the other side: {', '.join(made['conflict_with'])})" if made["conflict_with"] else "")
+                 + "; an implementer resolves it in the part's worktree, then it is merged")
+        return "continue"
 
     # --- pieces -------------------------------------------------------------------------------
 
@@ -1053,56 +1083,76 @@ class Scheduler:
     def commit(self, task: dict, recovered: bool = False, tree: str | None = None, start: str | None = None) -> None:
         """Commit a submitted change and send it on. Safe to repeat after a crash. Where a branch starts
         decides what its first commit is measured from: main for v0.1's task, the requirement branch for a
-        part (D11: else the parts it depends on vanish from its branch), its last change for the integration."""
-        files = json.loads(task["files"])
+        part (D11: else the parts it depends on vanish from its branch), its last change for the integration.
+
+        Everything the implementer changed is committed, whatever the plan named (v0.12, stage 0): only new
+        caches, logs and big files are left out (gitops.hygiene). The change records what was left out, and
+        what it changed that the plan did not name."""
         impl = tree or self.task_tree(task["id"])
         latest = self.store.latest_change(task["id"])
         base = latest["sha"] if latest else gitops.git(impl, "merge-base", start or self.main, "HEAD")
         sha, ignored = gitops.commit_submission(
-            impl, lambda p: owns(files, p),
+            impl, gitops.hygiene(impl),
             f"{task['id']} round {task['round']}: {task['pending_summary']}", task["pending_submission"], base)
-        self.store.act(*SYS, "record_change", task_id=task["id"], sha=sha, author=self.store.config(
-            "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored)
+        made = self.store.act(*SYS, "record_change", task_id=task["id"], sha=sha, author=self.store.config(
+            "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored,
+            changed=gitops.changed_in(impl, sha))
         note = " (recovered: submitted before a crash, committed now)" if recovered else ""
         where = "and sent to review" if self.store.task(task["id"])["status"] == "in_review" else "(developed)"
-        self.say(f"  committed {sha[:10]} {where}{note}"
-                 + (f"; not committed, outside the task: {ignored}" if ignored else ""))
+        self.say(f"  committed {sha[:10]} {where}{note}" + self._left_out(ignored, made["unplanned"]))
 
-    def commit_resolution(self, rid: str, integ: dict) -> str:
+    @staticmethod
+    def _left_out(ignored: list[str], unplanned: list[str]) -> str:
+        return ((f"; not committed (caches, logs, big files): {ignored}" if ignored else "")
+                + (f"; changed though the plan did not name them: {unplanned}" if unplanned else ""))
+
+    def commit_resolution(self, rid: str, task: dict) -> str:
         """Commit an implementer's resolution of a merge conflict (design 7.3): a merge commit with both parents.
-        The conflicted files and the requirement's own may carry its edits; everything else stays as git merged it.
-        Markers left in a file mean it is not resolved: a person is asked."""
-        tree = self.req_tree(rid)
-        conflicted = json.loads(integ["conflict"])
-        if not gitops.resolution_pending(tree, integ["pending_submission"]):
+        For the integration task, main was merged into the requirement branch, in the requirement's worktree; for
+        a part (v0.12), the requirement branch into the part, in the part's own. Everything the resolver changed
+        is committed, conflicted or not, but new caches, logs and big files.
+
+        When it cannot be committed, a person is asked, by the system. That is stage 0's way out and today's
+        behaviour; from stage 1 of v0.12 the planner gets a note instead. Markers left in a file mean it is not
+        resolved; a merge undone behind FreeHands' back is merged again first."""
+        tid, part = task["id"], task["kind"] == "dev"
+        tree = self.part_tree(rid, tid) if part else self.req_tree(rid)
+        theirs = self.branch(rid) if part else self.main  # what was merged in
+        mine = self.branch(tid) if part else self.branch(rid)
+        conflicted = json.loads(task["conflict"])
+        if not gitops.resolution_pending(tree, task["pending_submission"]):
             # The merge was undone or committed behind FreeHands' back (an agent ran git): back to the last recorded
-            # change, merge main again, and ask before another try, so this cannot go round unseen.
-            latest = self.store.latest_change(integ["id"])
+            # change, merge again, and ask before another try, so this cannot go round unseen.
+            latest = self.store.latest_change(tid)
             gitops.git(tree, "reset", "-q", "--hard", latest["sha"])
             gitops.git(tree, "clean", "-q", "-fd")
-            _, again = gitops.merge_main_into(tree, self.main, f"Merge {self.main} into {self.branch(rid)}")
-            if again:
-                self.store.act(*SYS, "record_conflict", task_id=integ["id"], files=again)
-            self.store.act(*SYS, "escalate", requirement_id=rid, task_id=integ["id"], redo=True,
+            _, again = gitops.merge_main_into(tree, theirs, f"Merge {theirs} into {mine}")
+            if again and part:
+                self.store.act(*SYS, "record_conflict", task_id=tid, files=again,
+                               conflict_with=gitops.others_in(tree, again))
+            elif again:
+                self.store.act(*SYS, "record_conflict", task_id=tid, files=again)
+            self.store.act(*SYS, "escalate", requirement_id=rid, task_id=tid, redo=True,
                            question="处理合并冲突的一方自己动了 git，它的改动已经撤回，重新合并了一次。要再让它处理吗？",
                            options=["再让它处理一次"], detail="the merge in progress was undone or committed by the session")
             return "continue"
         left = gitops.conflict_markers(tree, conflicted)
         if left:
-            self.store.act(*SYS, "escalate", requirement_id=rid, task_id=integ["id"], redo=True,
-                           question="把别的需求的改动合进来时有冲突，自动处理没有处理干净。要怎么办？",
+            self.store.act(*SYS, "escalate", requirement_id=rid, task_id=tid, redo=True,
+                           question=("计划里同时做的两个部分改了同一处，自动处理没有处理干净。要怎么办？" if part else
+                                     "把别的需求的改动合进来时有冲突，自动处理没有处理干净。要怎么办？"),
                            options=["再让它处理一次"],
                            detail="these files still hold conflict markers: " + ", ".join(left))
             return "continue"
-        files = self.store._task_files(integ)
         sha, ignored = gitops.commit_merge(
-            tree, lambda p: p in conflicted or owns(files, p),
-            f"{integ['id']}: merge {self.main} into {self.branch(rid)}, conflicts resolved: {integ['pending_summary']}",
-            integ["pending_submission"])
-        self.store.act(*SYS, "record_change", task_id=integ["id"], sha=sha, author=self.store.config(
-            "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored)
-        self.say(f"  committed the resolved merge {sha[:10]} and sent it to review"
-                 + (f"; not committed, outside the requirement: {ignored}" if ignored else ""))
+            tree, gitops.hygiene(tree),
+            f"{tid} round {task['round']}: merge {theirs} into {mine}, conflicts resolved: {task['pending_summary']}",
+            task["pending_submission"])
+        made = self.store.act(*SYS, "record_change", task_id=tid, sha=sha, author=self.store.config(
+            "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored,
+            changed=gitops.changed_in(tree, sha))
+        where = "and sent it to review" if made["status"] == "in_review" else "(developed again; it is merged next)"
+        self.say(f"  committed the resolved merge {sha[:10]} {where}" + self._left_out(ignored, made["unplanned"]))
         return "continue"
 
     def goal(self, rid: str, tid: str | None, purpose: str):
@@ -1312,7 +1362,8 @@ def plan_lines(store: Store, rid: str) -> list[str]:
         lines.append("")
     for task in tasks:
         deps = json.loads(task["depends_on"] or "[]")
-        lines.append(f"{task['id']}: {task['title']}  [files: {', '.join(json.loads(task['files']))}]"
+        files = json.loads(task["files"])  # a hint: what the plan expects the part to change
+        lines.append(f"{task['id']}: {task['title']}" + (f"  [files: {', '.join(files)}]" if files else "")
                      + (f"  [after: {', '.join(deps)}]" if deps else "")
                      + ("  [reviewed before the parts after it start]" if task["review_first"] else ""))
         lines.extend("  " + l for l in task["spec"].splitlines())

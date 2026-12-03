@@ -33,6 +33,13 @@ their own words, which reopen the integration task in the same requirement: the 
 Merging main into the requirement branch may conflict (design 7.3): the integration task then goes to rework
 with the conflicted files marked, an implementer resolves them (`resolve`), and the result is reviewed again.
 
+A task's `files` are a hint (v0.12, stage 0): what the plan expects it to change. They limit nothing: every
+change is committed, a defect may name any file, and two parts may name the same place. When two parts built at
+once changed the same lines, merging the second into the requirement branch conflicts: that part goes to rework
+with the conflicted files and the other side marked, an implementer resolves them (`resolve`), and the part is
+merged (after its own review again, if it has one). Each change records the new files the commit left out
+(`ignored`: caches, logs, big files) and the files it changed that the plan did not name for the task (`unplanned`).
+
 Before the first part of a plan starts (direction 2, design 5.10): an aligner (a reviewer's session, `align`)
 flags conflicts and ambiguities in the parts' specs; the planner (`settle`) adopts each, revising the spec by
 exact replacement, or keeps it. Only opinions: checks are never touched, and nobody asks the person.
@@ -268,20 +275,13 @@ def _norm(text: str) -> str:
 
 
 def owns(files: list[str], path: str) -> bool:
-    """A task owns a file it names, or anything under a directory it names with a trailing slash.
+    """Does a plan's file list name this path: the file itself, or a directory above it (named with a trailing
+    slash)? Since v0.12 this decides nothing but what is listed as `unplanned` on a change.
     The path is normalised first, so `tests/../secret.py` is `secret.py`, not something under `tests/`."""
     path = posixpath.normpath(path.strip())
     if path.startswith("/") or path == ".." or path.startswith("../"):
         return False
     return any(path == f or (f.endswith("/") and path.startswith(f)) for f in files)
-
-
-def same_place(a: str, b: str) -> bool:
-    """Do two owned paths name the same place on disk? Case-folded (a default macOS disk does not tell
-    Config.py from config.py), and a path is a directory of everything under it: `pkg` and `pkg/x.py`
-    cannot both exist (design 5.2, D10)."""
-    p, q = a.casefold().rstrip("/"), b.casefold().rstrip("/")
-    return p == q or p.startswith(q + "/") or q.startswith(p + "/")
 
 
 def cycle(deps: dict[str, list[str]]) -> list[str] | None:
@@ -380,7 +380,10 @@ class Store:
                 ("tasks", "review_first", "INTEGER NOT NULL DEFAULT 0"),
                 ("tasks", "conflict", "TEXT"), ("defects", "from_person", "INTEGER NOT NULL DEFAULT 0"),
                 ("checks", "void_quote", "TEXT"), ("checks", "voided_by", "TEXT"),
-                ("requirements", "research", "INTEGER NOT NULL DEFAULT 0"))
+                ("requirements", "research", "INTEGER NOT NULL DEFAULT 0"),
+                # v0.12, stage 0: the other side of a conflict between two parts; what a change touched that
+                # the plan did not name. A store made before has neither: old changes read as "nothing unplanned".
+                ("tasks", "conflict_with", "TEXT"), ("changes", "unplanned", "TEXT NOT NULL DEFAULT '[]'"))
 
     def _missing_columns(self) -> list[tuple[str, str, str]]:
         have: dict[str, set[str]] = {}
@@ -529,7 +532,8 @@ class Store:
                          "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", requirement_id, kind)
 
     def _task_files(self, task) -> list[str]:
-        """What a task owns: its own files; for the integration task, those of every part of its plan."""
+        """The files the plan names for a task (a hint, v0.12): its own; for the integration task, those of every
+        part of its plan."""
         if task["kind"] == "integration":  # every part's, and any a send-back added to it (design 5.9, C6)
             files = [f for t in self._plan_tasks(task["requirement_id"]) for f in json.loads(t["files"])]
             return files + [f for f in json.loads(task["files"]) if f not in files]
@@ -620,6 +624,21 @@ class Store:
         if len(set(cleaned)) != len(cleaned):
             raise RuleError("a file is listed twice")
         return cleaned
+
+    def _hint_files(self, raw) -> list[str]:
+        """A part's `files` as given to create_plan: a hint, so nothing here refuses the plan. Entries that are
+        not paths inside the repository are dropped, as are repeats; none at all is fine."""
+        hint: list[str] = []
+        for entry in raw if isinstance(raw, list) else []:
+            if not isinstance(entry, str):
+                continue
+            try:
+                (path,) = self._clean_files([entry])
+            except RuleError:
+                continue
+            if path not in hint:
+                hint.append(path)
+        return hint
 
     def _open_feedback(self, rid: str) -> sqlite3.Row | None:
         """The person's send-back not yet taken in (design 5.9), with its words."""
@@ -961,7 +980,7 @@ class Store:
         if not title.strip() or not spec.strip():
             raise RuleError("a task needs a title and a spec")
         if not files:
-            raise RuleError("a task must name the files it owns, so ownership is never ambiguous")
+            raise RuleError("a task must name the files it expects to change")
         files = self._clean_files(files)
         checks = [c for c in checks if c and c.strip()]
         if len(checks) < 2:
@@ -980,7 +999,9 @@ class Store:
 
     def _create_plan(self, ctx, summary: str, tasks: list[dict]) -> dict:
         """The whole plan in one call (design 5.8, 5.6): every part, its dependencies, and the explanation
-        for the person. All or nothing: a refusal creates nothing and names everything to change."""
+        for the person. All or nothing: a refusal creates nothing and names everything to change. A part's
+        `files` are optional and bind nothing (v0.12): two parts may name the same place, and what they both
+        change there is merged, or resolved by a session of its own (design 7.3)."""
         rid = self._req_of(ctx)
         req = self._requirement(rid)
         if req["status"] != "draft":
@@ -1008,15 +1029,7 @@ class Store:
             for key in ("title", "spec"):
                 if not isinstance(t.get(key), str) or not t[key].strip():
                     problems.append(f"part {label} needs a `{key}`")
-            raw_files = t.get("files")
-            files: list[str] = []
-            if not isinstance(raw_files, list) or not raw_files or not all(isinstance(f, str) for f in raw_files):
-                problems.append(f"part {label} must list the files it owns in `files`")
-            else:
-                try:
-                    files = self._clean_files(raw_files)
-                except RuleError as bad:
-                    problems.append(f"part {label}: {bad}")
+            files = self._hint_files(t.get("files"))  # optional, and never a reason to refuse (v0.12)
             checks = t.get("checks")
             if not isinstance(checks, list) or len([c for c in checks if isinstance(c, str) and c.strip()]) < 2:
                 problems.append(f"part {label} needs at least two acceptance checks the reviewer can test one by one")
@@ -1026,10 +1039,6 @@ class Store:
                 deps = []
             if not isinstance(t.get("review_first", False), bool):
                 problems.append(f"part {label}: `review_first` must be true or false")
-            for i2, a in enumerate(files):  # the same place twice in one part's own list
-                for b in files[i2 + 1:]:
-                    if same_place(a, b):
-                        problems.append(f"part {label} lists {a} and {b}, which are the same place on disk")
             parts[name or label] = {"t": t, "files": files, "deps": [d.strip() for d in deps]}
         for name, p in parts.items():
             for d in p["deps"]:
@@ -1042,13 +1051,6 @@ class Store:
             if found:
                 problems.append("the dependencies go round in a circle: " + " -> ".join(found))
         names = list(parts)
-        for i, a in enumerate(names):
-            for b in names[i + 1:]:
-                for fa in parts[a]["files"]:
-                    for fb in parts[b]["files"]:
-                        if same_place(fa, fb):
-                            problems.append(f"parts {a} and {b} both own {fa} / {fb}; give every file to exactly "
-                                            "one part")
         if problems:
             raise RuleError("the plan was not created; change these and call create_plan again: "
                             + "; ".join(dict.fromkeys(problems)))
@@ -1094,7 +1096,7 @@ class Store:
         self.db.execute("INSERT INTO tasks (id, requirement_id, title, spec, files, status, round_limit, kind, "
                         "depends_on) VALUES (?,?,?,?,?, 'in_review', ?, 'integration', ?)",
                         (tid, rid, "整体检查", "Integration of the whole plan: the parts were built separately and "
-                         "merged into one branch; make them work together. You may change any file of the plan.",
+                         "merged into one branch; make them work together. You may change any file.",
                          json.dumps(files, ensure_ascii=False), ROUND_LIMIT, json.dumps([t["id"] for t in parts])))
         cid = self._next_id("CH", "changes")
         self.db.execute("INSERT INTO changes (id, task_id, sha, round, summary, author, submission, ignored) "
@@ -1182,9 +1184,9 @@ class Store:
     def _file_feedback(self, ctx, defects: list[dict]) -> dict:
         """Turn the person's send-back into defects on the integration task, which goes back to rework (design
         5.9). The planner writes no check: `check_id` `person` stands for the person's words, which the store
-        copies verbatim into one check of source `human` (C4). Each defect quotes those words. A file outside
-        the plan may be added to the integration task's files (C6). Defects filed here carry `from_person`:
-        they cannot be disputed, nor dismissed by a ruling."""
+        copies verbatim into one check of source `human` (C4). Each defect quotes those words. A defect may name
+        any file (v0.12: the plan's files are a hint); `add_file` adds it to the hint (C6). Defects filed here
+        carry `from_person`: they cannot be disputed, nor dismissed by a ruling."""
         task, fb = self._intake(ctx)
         if not defects:
             raise RuleError("file at least one defect, or call propose_new_requirement if the words ask for "
@@ -1203,11 +1205,9 @@ class Store:
             add = d.get("add_file", False)
             if not isinstance(add, bool):
                 raise RuleError(f"defect {i + 1}: `add_file` must be true or false")
-            if not owns(files, file):
-                if not add:
-                    raise RuleError(f"defect {i + 1}: {file} is not a file of this requirement ({', '.join(files)}). "
-                                    "Set `add_file` to add it, or call propose_new_requirement if the person asks "
-                                    "for something new.")
+            if not file:
+                raise RuleError(f"defect {i + 1}: name the file the problem is in")
+            if add and not owns(files, file):
                 file = self._clean_files([file])[0]
                 if file.endswith("/"):
                     raise RuleError(f"defect {i + 1}: name one file, not a directory")
@@ -1536,11 +1536,12 @@ class Store:
     def _get_task(self, ctx) -> dict:
         task = dict(self._task(ctx.task_id))
         req = self._requirement(task["requirement_id"])
-        latest = self._one("SELECT id, sha, round, summary, ignored FROM changes WHERE task_id = ? "
+        latest = self._one("SELECT id, sha, round, summary, ignored, unplanned FROM changes WHERE task_id = ? "
                            "ORDER BY CAST(SUBSTR(id, 4) AS INTEGER) DESC LIMIT 1", task["id"])
         latest = dict(latest) if latest else None
-        if latest:
+        if latest:  # not committed (caches, logs, big new files); committed, though the plan did not name them
             latest["ignored_paths"] = json.loads(latest.pop("ignored"))
+            latest["unplanned_paths"] = json.loads(latest.pop("unplanned"))
         # Short and decisive first, the long spec last: a harness that cuts a long tool result down to its
         # beginning and end (agy keeps a preview of both) still shows the person's words and every check.
         view = {
@@ -1557,7 +1558,7 @@ class Store:
                      "status": task["status"], "round": task["round"], "round_limit": task["round_limit"],
                      "waiting_for_ruling": bool(task["ruling"]), "spec": task["spec"]},
         }
-        if task["kind"] == "dev":  # a part: what it builds on, read only, and who owns the rest (design 5.8)
+        if task["kind"] == "dev":  # a part: what it builds on, and what the plan names for the rest (design 5.8)
             view["depends_on_parts"] = [{"title": d["title"], "spec": d["spec"], "files": json.loads(d["files"])}
                                         for d in (self._task(x) for x in json.loads(task["depends_on"] or "[]"))]
             view["other_parts"] = [{"title": t["title"], "files": json.loads(t["files"])}
@@ -1568,18 +1569,40 @@ class Store:
             fb = self._open_feedback(task["requirement_id"])
             if fb:
                 view["person_feedback"] = {"text": fb["text"]}
-        if task["conflict"]:  # design 7.3: main merged in, these files conflict; what came into main meanwhile
+        if task["conflict"] and task["kind"] == "dev":
+            # Design 7.3 (v0.12): this part and another, built at once, changed the same lines. What each side
+            # was doing, in the plan's words and the implementers' own summaries.
+            view["merge_conflict"] = {
+                "files": json.loads(task["conflict"]),
+                "this_part": self._side(task["id"]),
+                "other_side": [self._side(x) for x in json.loads(task["conflict_with"] or "[]")],
+                "how": "The requirement branch, which holds the other side's work, was merged into this part's "
+                       "worktree, and git could not merge these files: they hold conflict markers. Resolve them so "
+                       "that both sides' work is kept and both sides' acceptance checks can still hold. You may "
+                       "read every file and run the tests. Change another file only if the resolution needs it."}
+        elif task["conflict"]:  # design 7.3: main merged in, these files conflict; what came into main meanwhile
             view["merge_conflict"] = {"files": json.loads(task["conflict"]),
                                       "merged_meanwhile": self._merged_meanwhile(task)}
         return view
 
+    def _side(self, task_id: str) -> dict:
+        """One side of a conflict between two parts: what the plan asked of it and what its implementer said of
+        each change."""
+        t = self._task(task_id)
+        return {"title": t["title"], "spec": t["spec"],
+                "commits": [r["summary"] for r in self._all(
+                    "SELECT summary FROM changes WHERE task_id = ? ORDER BY CAST(SUBSTR(id, 4) AS INTEGER)", task_id)]}
+
     def _merged_meanwhile(self, task) -> list[dict]:
-        """The other requirements whose work reached main and touches a file this conflict is in."""
+        """The other requirements whose work reached main and touches a file this conflict is in: one their plan
+        named, or one a change of theirs touched without the plan naming it."""
         conflicted = json.loads(task["conflict"] or "[]")
         out = []
         for r in self._all("SELECT * FROM requirements WHERE id != ? AND status IN ('delivered', ?) "
                            "ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", task["requirement_id"], AWAITING):
             files = [f for t in self._active_tasks(r["id"]) for f in json.loads(t["files"])]
+            files += [f for c in self._all("SELECT c.unplanned FROM changes c JOIN tasks t ON t.id = c.task_id "
+                                           "WHERE t.requirement_id = ?", r["id"]) for f in json.loads(c["unplanned"])]
             if any(owns(files, c) or c in files for c in conflicted):
                 out.append({"requirement": r["text"], "plan_summary": r["summary"]})
         return out
@@ -1620,25 +1643,33 @@ class Store:
         submission = f"{task['id']}.{task['round']}.{secrets.token_hex(4)}"
         self.db.execute("UPDATE tasks SET pending_summary = ?, pending_submission = ? WHERE id = ?",
                         (summary.strip(), submission, task["id"]))
-        return {"submitted": True, "note": "The system will commit your files and send them to review."}
+        return {"submitted": True, "note": "The system will commit your changes and send them on."}
 
-    def _record_change(self, ctx, sha: str, author: str, ignored: list[str] | None = None) -> dict:
+    def _record_change(self, ctx, sha: str, author: str, ignored: list[str] | None = None,
+                       changed: list[str] | None = None) -> dict:
+        """A commit the scheduler made of a submission. `ignored`: the new files the commit left out (caches,
+        logs, big files). `changed`: the paths the commit changed; those the plan did not name for this task
+        (and, for a resolved conflict, that were not conflicted) are kept as `unplanned`, for the planner to see."""
         task = self._task(ctx.task_id)
         self._require(task, "in_progress", "rework")
         if not task["pending_submission"]:
             raise RuleError(f"{author} has not called submit_change for {task['id']}")
         if not sha.strip():
             raise RuleError("a change needs a commit")
+        named = self._task_files(task) + json.loads(task["conflict"] or "[]")
+        unplanned = [p for p in dict.fromkeys(changed or []) if not owns(named, p) and p not in named]
         cid = self._next_id("CH", "changes")
-        self.db.execute("INSERT INTO changes (id, task_id, sha, round, summary, author, submission, ignored) "
-                        "VALUES (?,?,?,?,?,?,?,?)", (cid, task["id"], sha, task["round"], task["pending_summary"],
-                                                     author, task["pending_submission"],
-                                                     json.dumps(ignored or [], ensure_ascii=False)))
+        self.db.execute("INSERT INTO changes (id, task_id, sha, round, summary, author, submission, ignored, "
+                        "unplanned) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (cid, task["id"], sha, task["round"], task["pending_summary"], author,
+                         task["pending_submission"], json.dumps(ignored or [], ensure_ascii=False),
+                         json.dumps(unplanned, ensure_ascii=False)))
         # A part with no review of its own is done once committed; it is reviewed with the whole (design 5.8).
+        # So is a part whose conflict was just resolved; one with a review of its own is reviewed again.
         status = "developed" if task["kind"] == "dev" and not task["review_first"] else "in_review"
         self.db.execute("UPDATE tasks SET status = ?, pending_summary = NULL, pending_submission = NULL, "
-                        "conflict = NULL WHERE id = ?", (status, task["id"]))
-        return {"change_id": cid, "status": status}
+                        "conflict = NULL, conflict_with = NULL WHERE id = ?", (status, task["id"]))
+        return {"change_id": cid, "status": status, "unplanned": unplanned}
 
     def _record_main_merged(self, ctx, sha: str, feedback: bool = False) -> dict:
         """Main merged into the requirement branch with no conflict (design 7.3), before the branch goes into
@@ -1664,12 +1695,30 @@ class Store:
             self.db.execute("UPDATE feedback SET refreshed = 1 WHERE note_id = ?", (fb["note_id"],))
         return {"change_id": cid, "task_id": task["id"]}
 
-    def _record_conflict(self, ctx, files: list[str], feedback: bool = False) -> dict:
+    def _record_conflict(self, ctx, files: list[str], feedback: bool = False,
+                         conflict_with: list[str] | None = None) -> dict:
         """Merging main into the requirement branch conflicts in `files` (design 7.3): the integration task
-        goes to rework, marked, for an implementer to resolve; what it commits is reviewed again."""
+        goes to rework, marked, for an implementer to resolve; what it commits is reviewed again.
+
+        Or (v0.12) merging a part into the requirement branch conflicts: that part goes to rework, marked with
+        the files and the parts on the other side (`conflict_with`). Once resolved it is `developed` again, or
+        back in its own review if it has one. Not a rework round: its round stays as it is."""
         task = self._task(ctx.task_id)
+        if task["kind"] == "dev":
+            if feedback:
+                raise RuleError("a send-back is taken in on the integration task, not on a part")
+            if not (task["status"] == "rework" and task["conflict"]):  # else: merged again, after an undo
+                self._require(task, "developed", "accepted")
+            if not files:
+                raise RuleError("name the conflicted files")
+            others = [x for x in dict.fromkeys(conflict_with or []) if x != task["id"] and self._one(
+                "SELECT 1 FROM tasks WHERE id = ? AND requirement_id = ? AND kind = 'dev'", x, task["requirement_id"])]
+            self.db.execute("UPDATE tasks SET status = 'rework', conflict = ?, conflict_with = ?, pending_summary = NULL, "
+                            "pending_submission = NULL WHERE id = ?",
+                            (json.dumps(files, ensure_ascii=False), json.dumps(others), task["id"]))
+            return {"task_id": task["id"], "status": "rework", "conflict": files, "conflict_with": others}
         if task["kind"] != "integration":
-            raise RuleError("only the integration task's branch takes main in")
+            raise RuleError("only a part of a plan, or the integration task, takes a conflict")
         if not (task["status"] == "rework" and task["conflict"]):  # else: main merged in again, after an undo
             self._require(task, "accepted", "merged")
         if not files:
@@ -1718,10 +1767,9 @@ class Store:
         if check_id not in {c["id"] for c in self._checks_of(task)}:
             raise RuleError(f"{check_id} is not an acceptance check of {task['id']}. A defect must cite the "
                             "check it violates; if no check covers the problem, call escalate instead.")
-        files = self._task_files(task)
-        if not owns(files, file):
-            raise RuleError(f"{file} is not one of this task's files: {files}. If the problem lies outside them, "
-                            "call escalate instead.")
+        file = file.strip()
+        if not file:  # any file: the plan's file list is a hint, and the problem is where it is (v0.12)
+            raise RuleError("name the file the problem is in")
         if not summary.strip():
             raise RuleError("say what is wrong and how to reproduce it")
         change = self._one("SELECT id FROM changes WHERE task_id = ? ORDER BY CAST(SUBSTR(id, 4) AS INTEGER) DESC "

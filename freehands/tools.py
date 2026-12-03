@@ -29,14 +29,16 @@ TOOLS = {
         annotations=READ),
     "get_task": tool(
         "get_task",
-        "Read your task: its spec, the files it owns, its acceptance checks, the person's requirement and answers, "
-        "the latest change and every defect that is not closed. Call this first; it is the only source of what "
-        "you should do.", annotations=READ),
+        "Read your task: its spec, the files the plan names for it (a hint, not a limit), its acceptance checks, the "
+        "person's requirement and answers, the latest change and every defect that is not closed; when a merge "
+        "conflicted, the conflicted files and what each side was doing. Call this first; it is the only source of "
+        "what you should do.", annotations=READ),
     "create_task": tool(
         "create_task",
         "Create the one task for this requirement. `checks` are acceptance checks a reviewer will test one by one, "
-        "so each must be a single observable behaviour. `files` are the repository paths this task owns (a path "
-        "ending in `/` owns a directory). A person reviews the plan before any work starts.",
+        "so each must be a single observable behaviour. `files` are the repository paths this task is expected to "
+        "change (a path ending in `/` is a directory): a hint, since every change is committed. A person reviews "
+        "the plan before any work starts.",
         {"title": STR, "spec": STR, "files": {"type": "array", "items": STR, "minItems": 1},
          "checks": {"type": "array", "items": STR, "minItems": 2},
          "summary": {**STR, "description": "The plan explained to the person, who approves it from this text, not "
@@ -56,7 +58,7 @@ TOOLS = {
                                            "no ids and no code."},
          "tasks": {"type": "array", "minItems": 1, "items": {
              "type": "object", "additionalProperties": False,
-             "required": ["name", "title", "spec", "files", "checks", "depends_on", "review_first"],
+             "required": ["name", "title", "spec", "checks", "depends_on", "review_first"],
              "properties": {
                  "name": {**STR, "description": "A short name for this part, used only to refer to it in depends_on."},
                  "title": {**STR, "description": "What this part is, in the language of the requirement. The person "
@@ -65,9 +67,10 @@ TOOLS = {
                                                 "and specs of the parts it depends on, and the code they left in the "
                                                 "repository. Spell out every interface other parts rely on: names, "
                                                 "signatures, file formats."},
-                 "files": {"type": "array", "items": STR, "minItems": 1,
-                           "description": "Repository paths this part owns; a path ending in `/` owns a directory. No "
-                                          "two parts may own the same path, and only owned files are committed."},
+                 "files": {"type": "array", "items": STR,
+                           "description": "Optional hint: the repository paths this part will mainly change (a path "
+                                          "ending in `/` is a directory). It limits nothing: whatever the "
+                                          "implementer changes is committed, and two parts may name the same path."},
                  "checks": {"type": "array", "items": STR, "minItems": 2,
                             "description": "Acceptance checks, one observable behaviour each."},
                  "depends_on": {"type": "array", "items": STR,
@@ -80,8 +83,8 @@ TOOLS = {
         ("summary", "tasks")),
     "submit_change": tool(
         "submit_change",
-        "Declare your work finished. The system commits the task's files and sends them to review. Refused while "
-        "any defect is open or disputed.",
+        "Declare your work finished. The system commits everything you changed (but new caches, .log files and "
+        "files over 1 MB) and sends it on. Refused while any defect is open or disputed.",
         {"summary": {**STR, "description": "One sentence on what this change does."}}, ("summary",)),
     "mark_fixed": tool(
         "mark_fixed", "Mark one open defect as fixed, after you changed the code. The reviewer verifies it.",
@@ -94,8 +97,8 @@ TOOLS = {
         ("defect_id", "reason")),
     "report_defect": tool(
         "report_defect",
-        "Record one defect in the change under review. It must cite the acceptance check it violates and a file "
-        "the task owns. A problem no check covers is not a defect: use escalate.",
+        "Record one defect in the change under review. It must cite the acceptance check it violates and name the "
+        "file the problem is in, whichever file that is. A problem no check covers is not a defect: use escalate.",
         {"check_id": STR, "file": STR,
          "summary": {**STR, "description": "What is wrong and how to reproduce it, in one or two sentences."}},
         ("check_id", "file", "summary")),
@@ -141,9 +144,9 @@ TOOLS = {
                 "summary": {**STR, "description": "What is wrong and how to see it, in one or two sentences."},
                 "quote": {**STR, "description": "The person's words of this send-back this defect rests on, copied "
                                                 "exactly. At least 4 characters."},
-                "add_file": {"type": "boolean", "description": "True when the file is not one of the requirement's "
-                                                               "and the person's words are about it (a README, say): "
-                                                               "it is added to the files of the work."}}}}},
+                "add_file": {"type": "boolean", "description": "Optional, and no longer needed: a defect may name "
+                                                               "any file. True also adds the file to the files "
+                                                               "the plan names."}}}}},
         ("defects",)),
     "propose_new_requirement": tool(
         "propose_new_requirement",

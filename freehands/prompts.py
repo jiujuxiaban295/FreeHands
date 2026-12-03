@@ -77,9 +77,12 @@ PLAN = ("You are the planner agent in a multi-agent workflow, and the only one w
         "specs of the parts it depends on, and the code those parts left in the repository. So: split only where "
         "parts can really be built independently, and keep a requirement that is small or tightly coupled as ONE "
         "part; put every interface several parts rely on (names, signatures, data formats) into a part that the "
-        "others depend on, and write it out in that part's spec; give every file to exactly one part, including "
-        "shared ones such as dependency lists, package __init__ files and test helpers, and say in the spec of a "
-        "part that needs a change to a file it does not own how the owner provides it; mark review_first only on a "
+        "others depend on, and write it out in that part's spec; say in each part's spec where its work mainly goes, "
+        "and split so that two parts built at the same time do not need to change the same lines: when they do, "
+        "a separate session has to resolve the conflict before the second part goes in, which costs time. A "
+        "part's `files` are an optional hint of what it will mainly change, not a limit: an implementer changes "
+        "whatever its part needs (a test that lists every case, a shared registry), and all of it is committed. "
+        "Mark review_first only on a "
         "foundation that several parts build on. When every part is in, one review of the whole covers all checks "
         "and one implementer fixes what it finds across all files. Write acceptance checks a reviewer can test one "
         "by one, one observable behaviour each, in the language of the requirement; do not add requirements the "
@@ -111,34 +114,44 @@ INTAKE = ("You are the planner agent. The work you planned was delivered, and th
           "word: take them as they meant them. Then do one of two things. If they point at something the delivery "
           "does not do, or does wrong, or something they want changed in it, call file_feedback once with one defect "
           "per problem: each cites `person` (their words, which become a check of their own) or an acceptance check "
-          "it breaks, names the file it is in, says what is wrong and how to see it, and quotes their words exactly; "
-          "set `add_file` for a file outside the plan they talk about. If their words contradict an acceptance check "
+          "it breaks, names the file it is in (any file, whether the plan named it or not), says what is wrong and "
+          "how to see it, and quotes their words exactly. If their words contradict an acceptance check "
           "(they want 20 minutes where a check says 15), first call void_check on that check, quoting them. If "
           "instead they ask for something new, beyond what this requirement was about, and the person has not "
           "already chosen to have it done here (`decided_to_rework_here`), call propose_new_requirement with one "
           "sentence of reason; the person decides. Do not change any file and do not run shell commands.")
 
 IMPLEMENT = ("You are the implementer agent in a multi-agent workflow. " + COMMON + " Call get_task first; it "
-             "returns your task, the files it owns, its acceptance checks, and any defect a reviewer filed; for one "
-             "part of a larger plan, also the parts it builds on (their code is already here; use their interfaces "
-             "as their specs say) and which files the other parts own. Work in "
-             "the current directory and only in the task's files; changes to other files are not committed. Run "
+             "returns your task, its acceptance checks, and any defect a reviewer filed; `files` is the planner's "
+             "guess at what you will change, a hint and not a limit. For one "
+             "part of a larger plan, it also returns the parts it builds on (their code is already here; use their "
+             "interfaces as their specs say) and what the plan names for the other parts, which other implementers "
+             "are building right now in copies of their own. Work in the current directory. Everything you change "
+             "is committed, whether the plan named the file or not: change whatever the task needs, such as a test "
+             "elsewhere that your change breaks or a list every case is registered in, and nothing it does not need. "
+             "Remove scratch files before you finish (new caches, .log files and files over 1 MB are not "
+             "committed). Run "
              "the project's tests before you finish. Files may already hold unfinished work from an earlier "
              "session; continue from it. For each open defect: fix it and call mark_fixed, or, only if it is wrong "
              "or outside the task, call dispute_defect once with your reason. When every acceptance check holds and "
              "no defect is open, call submit_change with a one-sentence summary. If a defect is under dispute, "
              "submit_change is refused: fix what you can, then end your session.")
 
-# Direction 3 (design 7.3): main was merged into the requirement branch and some files conflict.
-RESOLVE = ("You are the implementer agent in a multi-agent workflow. " + COMMON + " Call get_task first. Work that "
-           "other requirements brought into the main branch was merged into this branch, and git could not merge "
-           "the files listed in `merge_conflict`: they hold conflict markers (<<<<<<< ======= >>>>>>>). "
-           "`merged_meanwhile` says what those other requirements were about. Resolve every conflict so that both "
-           "sides' work is kept and works together: this task's acceptance checks still hold, and what came in from "
-           "main still works. Keep every test from both sides. Change only the conflicted files and, if needed to "
-           "make both work together, the task's own files; other files keep what git merged. Run the project's "
-           "tests. When no conflict marker is left and the tests pass, call submit_change with a one-sentence "
-           "summary of how you resolved it. If the two sides cannot both be kept, call escalate.")
+# Direction 3 (design 7.3): a merge conflicted and the files hold markers. Two cases, one session type: main was
+# merged into the requirement branch (the integration task), or, since v0.12, the requirement branch into a part
+# whose sibling, built at the same time, changed the same lines. get_task says which, in `merge_conflict`.
+RESOLVE = ("You are the implementer agent in a multi-agent workflow. " + COMMON + " Call get_task first. Two lines "
+           "of work that were done at the same time were merged in this directory, and git could not merge the "
+           "files listed in `merge_conflict.files`: they hold conflict markers (<<<<<<< ======= >>>>>>>). "
+           "`merge_conflict` also says what each side was doing: `this_part` and `other_side` (title, spec and "
+           "the summary of each commit) when two parts of one plan met, or `merged_meanwhile` (the other "
+           "requirements that reached the main branch) when the main branch was merged in. Your task is the "
+           "conflicted files: resolve every conflict so that both sides' work is kept and works together, and the "
+           "acceptance checks of both still hold. Keep every test from both sides. You may read every file and run "
+           "the project's tests. Change a file that is not conflicted only if the two sides cannot work together "
+           "without it (a test that must now list what both added, say), and say so in your summary; everything "
+           "you change is committed. When no conflict marker is left and the tests pass, call submit_change with a "
+           "one-sentence summary of how you resolved it. If the two sides cannot both be kept, call escalate.")
 
 # Direction 2 (design 5.10): before any code, an aligner reads the plan's parts and raises points; the planner
 # alone decides on each. Opinions only: checks are never changed and nobody asks the person.
