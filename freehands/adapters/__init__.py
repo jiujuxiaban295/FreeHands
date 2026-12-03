@@ -24,8 +24,8 @@ RESEARCH_HARNESSES = ("dsh", "fake")
 # `effort.<role>` in the store's config, in the harness's own naming), so a change to the harness's
 # global configuration never changes FreeHands' runs. agy names the thinking level in the model id, so
 # it has no separate effort. Codex's own default effort for gpt-6.1-terra is low.
-MODELS = {"reviewer": {"codex": "gpt-6.1-terra", "agy": "claude-sonnet-5-5-medium"}}
-EFFORTS = {"reviewer": {"codex": "medium"}}
+MODELS = {"reviewer": {"codex": codex.DEFAULT_MODEL, "agy": "claude-sonnet-5-5-medium"}}
+EFFORTS = {"reviewer": {"codex": codex.DEFAULT_EFFORT}}
 
 
 def run(spec: str, launch: Launch) -> Run:

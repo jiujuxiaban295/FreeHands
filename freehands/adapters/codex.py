@@ -1,5 +1,6 @@
 """Codex CLI: `codex exec --json`, MCP server passed with -c overrides (verified on codex-cli 0.172.0).
-Nothing is written to Codex's own configuration.
+Nothing is written to Codex's own configuration, and since 2026-12-03 nothing of the person's own is read from
+it either (ISOLATION below); the login is kept.
 
 A session whose turn ends before its goal is resumed with `codex exec ... resume <thread id>
 <nudge>`. Resuming was verified on 0.172.0; this exact flag order with -c overrides was not.
@@ -11,6 +12,26 @@ import json
 import os
 
 from .base import Launch, Run, bare, headless, server_spec
+
+
+# A FreeHands session must not depend on what the person set up for their own Codex use (v0.12, decision 17 in
+# docs/v0.12-directions.md; the person agreed on 2026-12-03 to switch off memories and plugins). Started as
+# before, a one-line prompt in an empty folder saw 22 MCP tool namespaces (the person's connected apps among
+# them: mail, calendar, contacts, drive), 57 skills, a memory section and their global instructions, in 25.7k
+# input tokens; with these flags, 3 namespaces, 10 skills and no memories, in 14.6k (codex-cli 0.172.0, three
+# short runs by the session that asked for this). `--ignore-user-config` keeps the login, which comes from
+# CODEX_HOME, and the `-c` overrides below still apply on top of it.
+# Still on, with no switch found: the skills the person installed themselves and their global
+# ~/.codex/AGENTS.md (`features.skip_host_skill_discovery` and `project_doc_max_bytes=0` changed nothing).
+# A separate CODEX_HOME would cut those too, but risks the person's login: not done.
+ISOLATION = ["--ignore-user-config", "--ignore-rules",
+             "-c", "features.memories=false", "-c", "features.plugins=false", "-c", "features.chronicle=false",
+             "-c", "features.hooks=false", "-c", "features.apps=false"]
+# `--ignore-user-config` drops the person's default model and effort with the rest, so one is always passed:
+# what the role's configuration names (`model.<role>`, `effort.<role>`), or these. They are what a new home pins
+# for a Codex reviewer (adapters.MODELS, EFFORTS); Codex's own default effort for this model is low.
+DEFAULT_MODEL = "gpt-6.1-terra"
+DEFAULT_EFFORT = "medium"
 
 
 def toml(value) -> str:  # TOML rejects the surrogate pairs json.dumps uses for characters past U+FFFF
@@ -35,8 +56,8 @@ def sandbox(launch: Launch) -> list[str]:
 def _base(launch: Launch) -> list[str]:
     command, args = server_spec()
     toml_env = "{" + ",".join(f"{k}={toml(v)}" for k, v in launch.mcp_env.items()) + "}"
-    return ["codex", "exec", "--json", *sandbox(launch), *(["-m", launch.model] if launch.model else []),
-            *(["-c", f"model_reasoning_effort={toml(launch.effort)}"] if launch.effort else []),
+    return ["codex", "exec", "--json", *ISOLATION, *sandbox(launch), "-m", launch.model or DEFAULT_MODEL,
+            "-c", f"model_reasoning_effort={toml(launch.effort or DEFAULT_EFFORT)}",
             "--skip-git-repo-check", "-C", launch.cwd,
             "-c", f"mcp_servers.onto.command={toml(command)}",
             "-c", f"mcp_servers.onto.args={toml(args)}",
