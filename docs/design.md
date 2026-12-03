@@ -923,6 +923,17 @@ v0.2（已设计）：作废的范围从"同一需求"缩小到"同一任务"。
 | 用量从哪读 | `turn.completed` 事件 | `status` 事件（`step_end`） | `session/prompt` 的返回值 |
 | 续接会话（实测可用，本设计不用） | `codex exec resume <id>` | `--session-id <id>` | `--conversation <id>` |
 
+**Codex 不带人自己的配置启动（2026-12-03，已实测；`docs/v0.12-directions.md` 决定 17，人定的是"先关掉记忆和插件"）。** 适配器起 Codex 时（新开会话和续接会话都一样）在 `codex exec` 后面加：
+
+`--ignore-user-config --ignore-rules -c features.memories=false -c features.plugins=false -c features.chronicle=false -c features.hooks=false -c features.apps=false`
+
+- **为什么。** 这之前，FreeHands 起的 Codex 会话带着人自己用 Codex 时攒下的东西：记忆（里面写着别的项目和评测的事）、人装的插件和连接的应用。验收者的判断不该受这些影响，评测也要能重复。
+- **效果**（codex-cli 0.172.0，空目录、只读、`gpt-6.1-terra`、一句话的提示，三次短的真实运行）：不加这些参数时，会话看到 22 组 MCP 工具（其中有人连接的邮箱、日历、通讯录、网盘、GitHub）、57 个技能、一节记忆和人的全局指令，输入 25.7k token；加了之后是 3 组工具（`functions`、`clock`、`collaboration`）、10 个技能、没有记忆，输入 14.6k token。
+- **登录还在。** `--ignore-user-config` 不读人的 `config.toml`，登录状态来自 `CODEX_HOME`，不受影响；FreeHands 自己的 `-c mcp_servers.onto.*` 照样叠加在上面。适配器不换 `CODEX_HOME`：那样会动到人的 Codex 登录，人没有同意。
+- **模型和推理强度一定传。** `--ignore-user-config` 连人设的默认模型一起不读了，所以适配器每次都传 `-m` 和 `model_reasoning_effort`：角色的配置（`model.<角色>`、`effort.<角色>`）写了就用它；没写时用 `gpt-6.1-terra` 和 `medium`（`adapters/codex.py` 的 `DEFAULT_MODEL`、`DEFAULT_EFFORT`，和新建目录时给验收者固定的值是同一个）。这之前，没写配置的角色用的是人自己 Codex 配置里的默认模型。
+- **和验收者的沙箱一起用。** 权限配置（`permissions.review...`、`default_permissions`）和这些参数一起传，接入探测（`python3 -m freehands.probe codex`）2026-12-03 跑过一次，全部通过：会话启动、`onto` 的工具被调用、续接会话接上、测试能写会话自己的临时目录、工作区没被改。这一次用了 137,006 输入 token（其中 122,368 是缓存）、373 输出 token；2026-11-28 不加这些参数时同一个探测约 21 万输入 token。
+- **关不掉的两样（已知的遗留）。** 人自己装的 6 个技能（`find-skills`、`langchain-dev-guide`、`langsmith-trace`、`orchestration`、`stop-slop`、`tech-resume-optimizer`）和人的全局 `~/.codex/AGENTS.md` 仍然进会话；`-c features.skip_host_skill_discovery=true` 和 `-c project_doc_max_bytes=0` 试过，没有变化。要去掉它们只能换 `CODEX_HOME`，见上一条。
+
 为什么 agy 走 ACP：它的 MCP 服务只能注册在全局配置里，没有项目级或单次会话级的方式；而 ACP 可以在建会话时传入。dsh 也有 ACP 入口（`dsh acp`），用同一个客户端实测可用，所以正式实现时可以考虑让 dsh 也走 ACP，减少一种适配器。Codex 没有内置 ACP 入口。
 
 ### 8.2 归一后的运行报告
@@ -1032,7 +1043,8 @@ python3 -m freehands config timeout 0     # 可选的总时限，默认 0，表�
 | agy 的 MCP 只有全局配置；`--settings` 不接受 `mcpServers` | 走 ACP |
 | 三家的工具名前缀和事件格式都不同 | 适配器归一 |
 | dsh 的线上文档落后于实际版本（文档说无交互模式没有 JSON 输出、不能续接，实际都有） | 以 `dsh headless --help` 和应用包内的 README 为准 |
-| Codex 每次调用固定开销大，一句问候约 2.6 万输入 token | 记入成本指标，见第 10 节 |
+| Codex 每次调用固定开销大，一句问候约 2.6 万输入 token | 记入成本指标，见第 10 节。2026-12-03：其中约 1.1 万来自人自己的 Codex 配置（连接的应用、插件、记忆），适配器不再带它们启动，一句话的提示降到约 1.46 万（8.1） |
+| FreeHands 起的 Codex 会话带着人自己的 Codex 配置：记忆、插件、连接的应用、全局指令（2026-12-03 的 spike 里验收者读了一个插件的说明） | 已实现（2026-12-03，8.1）：`--ignore-user-config --ignore-rules`，并关掉记忆、插件、chronicle、hooks、应用。人自己装的技能和 `~/.codex/AGENTS.md` 关不掉，是已知的遗留 |
 | Codex 的只读沙箱连临时目录都不能写。2026-11-28 的只读重放里，每个多文件项目有 14 到 93 个需要临时目录的测试跑不起来，验收者只能读代码、手工调函数（9.9） | 有原型，已验证（9.9）：不用 `-s read-only`，改用 Codex 的权限配置 `-c 'permissions.review.filesystem={":root"="read","<会话自己的临时目录>"="write"}' -c 'default_permissions="review"'`，再把 `TMPDIR` 指向这个目录。不能放开整个 `/tmp`（`:slash_tmp`）：FreeHands 目录放在 `/tmp` 下时，验收工作区会一起变成可写 |
 | Codex 账号的用量到上限后，每次调用都返回 `turn.failed`，报"usage limit"和恢复时间。适配器把它当成普通的失败会话，还会提醒 agent 继续，最后记一次"无进展"（9.9） | 已实现，见 8.6 |
 | agy 的 Claude 额度用完时，把通知当成普通回复、正常结束这一轮，只看失败会话的认法认不出来，又提醒了两次（2026-11-28） | 已实现：ACP 适配器看每一轮的回复，见 8.6 的表 |
