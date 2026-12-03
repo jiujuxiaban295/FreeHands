@@ -83,10 +83,11 @@ def timeline(store: Store, rid: str) -> list[dict]:
         elif a == "start_work":
             items.append({**base, "kind": "system", "text": f"{base['task']} 开工"})
         elif a == "record_change":
-            ignored = args.get("ignored") or []
+            ignored, unplanned = args.get("ignored") or [], result.get("unplanned") or []
             done = "，写好了（和其他部分一起检查）" if result.get("status") == "developed" else "，送去验收"
             items.append({**base, "kind": "system", "text": f"提交 {args.get('sha', '')[:10]}{done}"
-                          + (f"；任务之外的改动没有提交：{', '.join(ignored)}" if ignored else "")})
+                          + (f"；计划里没提到、这次也改了：{', '.join(unplanned)}" if unplanned else "")
+                          + (f"；没有提交（缓存、日志或过大的新文件）：{', '.join(ignored)}" if ignored else "")})
         elif a == "create_integration":
             items.append({**base, "kind": "system", "text": f"各部分都已合进需求分支，建 {result.get('task_id')} 整体检查"})
         elif a == "merge":
@@ -142,8 +143,14 @@ def timeline(store: Store, rid: str) -> list[dict]:
         elif a == "void_check":
             items.append({**base, "kind": "say", "verb": f"作废检查项 {args.get('check_id')}", "text": args.get("quote", "")})
         elif a == "record_conflict":
-            items.append({**base, "kind": "system",
-                          "text": f"把主分支合进来时有冲突：{', '.join(args.get('files') or [])}，交给实现者处理，处理完再验收"})
+            files = ", ".join(args.get("files") or [])
+            if "conflict_with" in result:  # two parts of the plan, built at once, changed the same lines (v0.12)
+                others = "、".join(result.get("conflict_with") or [])
+                text = (f"{base['task']} 合进需求分支时有冲突：{files}" + (f"（和 {others} 改了同一处）" if others else "")
+                        + "，交给实现者处理，处理完再合进来")
+            else:
+                text = f"把主分支合进来时有冲突：{files}，交给实现者处理，处理完再验收"
+            items.append({**base, "kind": "system", "text": text})
         elif a == "begin_alignment":
             items.append({**base, "kind": "system", "text": "开工前先核对计划"})
         elif a == "flag_issue":

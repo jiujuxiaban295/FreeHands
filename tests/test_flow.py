@@ -255,13 +255,15 @@ class HappyPath(FlowCase):
         self.assertTrue(any(s.startswith("T-1 round 1:") for s in subjects), subjects)
         self.assertEqual(git(self.repo, "rev-parse", "main"), git(self.repo, "rev-parse", self.branch("T-1")))
 
-    def test_file_outside_the_task_is_not_committed_and_is_listed_as_ignored(self):
-        self.assertNotIn("notes.txt", self.main_files())
-        self.assertNotIn("notes.txt", git(self.repo, "ls-tree", "-r", "--name-only", self.branch("T-1")).splitlines())
+    def test_file_outside_the_tasks_list_is_committed_and_is_listed_as_unplanned(self):
+        # v0.12, stage 0 (design 7.3): until then notes.txt was left out of every commit, without an error.
+        self.assertIn("notes.txt", self.main_files())
+        self.assertIn("notes.txt", git(self.repo, "ls-tree", "-r", "--name-only", self.branch("T-1")).splitlines())
         changes = self.store()._all("SELECT * FROM changes WHERE task_id = 'T-1' ORDER BY id")
-        for change in changes:
-            self.assertEqual(json.loads(change["ignored"]), ["notes.txt"])
-        self.assertIn("not committed, outside the task: ['notes.txt']", self.out)
+        self.assertEqual([json.loads(c["ignored"]) for c in changes], [[], []], "nothing was left out")
+        self.assertEqual([json.loads(c["unplanned"]) for c in changes], [["notes.txt"], []],
+                         "listed on the change that touched it, not on the next one")
+        self.assertIn("changed though the plan did not name them: ['notes.txt']", self.out)
 
     def test_no_refused_actions_on_the_happy_path(self):
         refused = [(e["action"], e["detail"]) for e in self.store().events() if not e["ok"]]

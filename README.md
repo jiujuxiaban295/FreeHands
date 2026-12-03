@@ -62,7 +62,7 @@ python3 -m freehands config timeout 0                            # 可选的总�
 | `freehands/tools.py` | 每个角色和用途能看到的工具 |
 | `freehands/mcp_server.py` | 把存储的动作暴露成 MCP 工具，身份只来自会话令牌 |
 | `freehands/scheduler.py` | 读状态、做一件事的调度循环 |
-| `freehands/gitops.py` | 幂等的 git 操作：每个任务一个分支、只提交任务的文件、提交号防重复 |
+| `freehands/gitops.py` | 幂等的 git 操作：每个任务一个分支、提交实现者的全部改动（只过滤缓存、日志和过大的新文件）、提交号防重复、合并冲突 |
 | `freehands/adapters/` | codex、dsh、ACP（agy）适配器，以及不调模型的假 harness |
 | `freehands/prompts.py` | 给模型的固定提示词，不含任何任务内容 |
 | `freehands/cli.py` | 命令行：人的输入原样写库的入口之一 |

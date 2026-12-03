@@ -596,12 +596,15 @@ class Work(StoreCase):
             self.assertIn("not an acceptance check", msg)
             self.assertIn("escalate", msg)
 
-    def test_report_defect_must_name_a_file_of_this_task(self):
+    def test_report_defect_takes_a_file_the_task_did_not_list_but_must_name_one(self):
+        # v0.12, stage 0 (design 5.2): the task's files are a hint. Until then a defect outside them was refused
+        # and the reviewer could only ask the person.
         rid, tid = self.in_review()
-        self.assertIn("not one of this task's files", self.refused(
-            "reviewer", "report_defect", task_id=tid, check_id="C-1", file="other.py", summary="x"))
-        self.assertIn("not one of this task's files", self.refused(
-            "reviewer", "report_defect", task_id=tid, check_id="C-1", file="tests", summary="x"))
+        for file in ("other.py", "tests"):
+            self.report(tid, file=file)
+        self.assertEqual([d["file"] for d in self.s.defects(tid)], ["other.py", "tests"])
+        self.assertIn("name the file", self.refused(
+            "reviewer", "report_defect", task_id=tid, check_id="C-1", file="  ", summary="x"))
 
     def test_report_defect_accepts_owned_files_and_directory_contents(self):
         rid, tid = self.in_review()
@@ -611,11 +614,17 @@ class Work(StoreCase):
         self.assertEqual(len(self.s.defects(tid)), 4)
         self.assertEqual(self.s.defects(tid)[0]["change_id"], self.s.latest_change(tid)["id"])
 
-    def test_report_defect_refuses_a_path_that_escapes_an_owned_directory(self):
-        # 5.2: a defect must name one of the task's files. `tests/../secret.py` is `secret.py`.
-        rid, tid = self.in_review()
-        self.assertIn("not one of this task's files", self.refused(
-            "reviewer", "report_defect", task_id=tid, check_id="C-1", file="tests/../secret.py", summary="x"))
+    def test_a_changed_path_that_escapes_a_listed_directory_counts_as_outside_the_plan(self):
+        # 5.2: `tests/../secret.py` is `secret.py`, not something under `tests/`. The list no longer decides what
+        # a defect may name or what is committed (v0.12); it decides what a change lists as `unplanned`.
+        rid, tid = self.approved()
+        self.do("system", "start_work", task_id=tid)
+        self.do("implementer", "submit_change", task_id=tid, summary="s")
+        made = self.do("system", "record_change", task_id=tid, sha="abc", author="dsh",
+                       changed=["pager.py", "tests/test_pager.py", "tests/../secret.py", "other.py", "other.py"])
+        self.assertEqual(made["unplanned"], ["tests/../secret.py", "other.py"])
+        self.assertEqual(self.do("reviewer", "get_task", task_id=tid)["latest_change"]["unplanned_paths"],
+                         ["tests/../secret.py", "other.py"])
 
     def test_report_defect_needs_a_summary(self):
         rid, tid = self.in_review()
@@ -1688,11 +1697,13 @@ class Arguments(StoreCase):
             with self.subTest(path=path):
                 self.assertFalse(owns(files, path))
 
-    def test_report_defect_names_escalate_for_an_unowned_file(self):
+    def test_report_defect_no_longer_sends_a_reviewer_to_the_person_for_a_file_outside_the_list(self):
+        # Before v0.12 this was refused with "call escalate instead": a question to the person for what the
+        # reviewer could simply report.
         rid, tid = self.in_review()
-        msg = self.refused("reviewer", "report_defect", task_id=tid, check_id="C-1", file="../pager.py", summary="x")
-        self.assertIn("not one of this task's files", msg)
-        self.assertTrue(msg.endswith("If the problem lies outside them, call escalate instead."), msg)
+        made = self.do("reviewer", "report_defect", task_id=tid, check_id="C-1", file="docs/usage.md", summary="x")
+        self.assertEqual(made["status"], "open")
+        self.assertEqual(self.s.decisions(rid), [])
 
 
 # ====================================================================================================

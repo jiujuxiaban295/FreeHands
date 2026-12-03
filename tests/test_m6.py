@@ -302,24 +302,37 @@ class CreatePlan(StoreCase):
             "depends on itself": [part("x", ["x.py"], ["x"])],
             "go round in a circle": [part("x", ["x.py"], ["z"]), part("y", ["y.py"], ["x"]), part("z", ["z.py"], ["y"])],
             "two parts are named x": [part("x", ["x.py"]), part("x", ["y.py"])],
-            "both own api.py / api.py": [part("x", ["api.py"]), part("y", ["api.py"])],
-            "both own pkg/ / pkg/x.py": [part("x", ["pkg/"]), part("y", ["pkg/x.py"])],
-            "both own pkg / pkg/x.py": [part("x", ["pkg"]), part("y", ["pkg/x.py"])],  # a file cannot be a directory
-            "both own Config.py / config.py": [part("x", ["Config.py"]), part("y", ["config.py"])],  # macOS folds case
-            "lists app.py and App.py": [part("x", ["app.py", "App.py"])],
             "needs at least two acceptance checks": [dict(part("x", ["x.py"]), checks=["only one"])],
-            "must list the files it owns": [dict(part("x", ["x.py"]), files=[])],
-            "not a path inside the repository": [part("x", ["../x.py"])],
             "needs a `title`": [dict(part("x", ["x.py"]), title=" ")],
         }
         for expected, parts in cases.items():
             with self.subTest(expected):
                 self.assertIn(expected, self.refusal(*parts))
 
+    def test_files_are_a_hint_and_refuse_nothing(self):
+        # v0.12, stage 0 (design 5.2). Each of these was refused until then (D10's ownership rule): two parts on
+        # one place, a file that is also a directory, names that differ only in case, no files at all, a path
+        # outside the repository. What two parts both change is merged, or resolved by a session of its own (7.3).
+        cases = {
+            "the same file": [part("x", ["api.py"]), part("y", ["api.py"])],
+            "a directory and a file in it": [part("x", ["pkg/"]), part("y", ["pkg/x.py"])],
+            "a file that is also a directory": [part("x", ["pkg"]), part("y", ["pkg/x.py"])],
+            "case only": [part("x", ["Config.py"]), part("y", ["config.py"])],
+            "case only, in one part": [part("x", ["app.py", "App.py"])],
+            "no files": [dict(part("x", ["x.py"]), files=[])],
+            "no `files` key": [{k: v for k, v in part("x", ["x.py"]).items() if k != "files"}],
+            "outside the repository": [part("x", ["../x.py", "x.py"])],
+        }
+        for what, parts in cases.items():
+            with self.subTest(what):
+                rid, made = self.plan_of(*parts)
+                self.assertEqual(self.s.requirement(rid)["status"], "awaiting_approval")
+        self.assertEqual(json.loads(self.s.task(made["parts"]["x"])["files"]), ["x.py"], "the bad entry is dropped")
+
     def test_every_problem_is_said_at_once(self):
-        text = self.refusal(part("x", ["api.py"], ["nope"]), part("y", ["api.py"]))
+        text = self.refusal(dict(part("x", ["api.py"], ["nope"]), checks=["only one"]), part("y", ["api.py"]))
         self.assertIn("nope", text)
-        self.assertIn("both own api.py", text)
+        self.assertIn("needs at least two acceptance checks", text)
 
     def test_preconditions(self):
         rid, _ = self.plan_of(part("x", ["x.py"]))
