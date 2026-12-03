@@ -25,7 +25,7 @@ if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 from freehands import cli, gitops  # noqa: E402
-from freehands.store import Store  # noqa: E402
+from freehands.store import RuleError, Store  # noqa: E402
 from tests import scenarios  # noqa: E402
 
 FAKE = {role: f"fake:tests.scenarios:{role}" for role in ("planner", "implementer", "reviewer", "researcher")}
@@ -204,12 +204,12 @@ class BeforeApproval(FlowCase):
         store = self.store()
         self.assertEqual(store.requirement("R-1")["status"], "awaiting_approval")
         self.assertEqual(store.current_task("R-1")["status"], "todo")
-        self.assertEqual(self.purposes(), ["plan"])
+        self.assertEqual(self.purposes(), ["converse", "plan"])
 
     def test_no_work_starts_before_approval(self):
         code, out = self.run_fh()
         self.assertEqual(code, 3, out)
-        self.assertEqual(self.purposes(), ["plan"], "running again before approval must not start any agent")
+        self.assertEqual(self.purposes(), ["converse", "plan"], "running again before approval must not start any agent")
         self.assertEqual(self.store().current_task("R-1")["status"], "todo")
         self.assertEqual(git(self.repo, "branch", "--list", "freehands/*"), "")
 
@@ -235,7 +235,7 @@ class HappyPath(FlowCase):
         self.assertIn("=== delivery report ===\n" + REPORT_TEXT, self.out)
 
     def test_session_sequence_is_plan_implement_review_rework_review_report(self):
-        self.assertEqual(self.purposes(), ["plan", "implement", "review", "implement", "review", "report"])
+        self.assertEqual(self.purposes(), ["converse", "plan", "implement", "review", "implement", "review", "report"])
 
     def test_code_is_on_main(self):
         self.assertEqual(self.main_file("pager.py"), (scenarios.GOOD + "# fixed D-1\n").strip())
@@ -323,7 +323,7 @@ class SubprocessExitCodes(FlowCase):
         self.assertEqual(self.store().requirement("R-1")["status"], "delivered")
 
 
-# --- the plan is sent back ----------------------------------------------------------------------
+# --- the person does not agree with the plan (design 5.13: they say so, and the planner plans again) -------
 
 class Replan(FlowCase):
     NOTE = "请把每页条数的默认值也写进检查项"
@@ -331,26 +331,28 @@ class Replan(FlowCase):
     def build(self):
         self.cli("submit", scenarios.REQUIREMENT)
         self.assertEqual(self.run_fh()[0], 3)
-        code, out = self.cli("replan", "R-1", "--note", self.NOTE)
+        code, out = self.cli("say", "R-1", self.NOTE)  # instead of approving the plan that is shown
         self.assertEqual(code, 0, out)
         self.code, self.out = self.run_fh()
 
-    def test_replan_note_is_stored_verbatim(self):
-        notes = self.store().notes("R-1")
-        self.assertEqual([(n["kind"], n["text"]) for n in notes], [("replan", self.NOTE)])
+    def test_what_the_person_said_is_stored_verbatim(self):
+        turns = self.store().turns("R-1")
+        self.assertEqual([(t["who"], t["kind"], t["text"]) for t in turns], [("person", "say", self.NOTE)])
+        self.assertEqual(self.store().notes("R-1"), [])
 
     def test_old_task_is_void_and_kept(self):
         store = self.store()
         self.assertEqual(store.task("T-1")["status"], "void")
         self.assertEqual(len(store.checks("T-1")), 2, "the voided plan's checks are kept for reference")
 
-    def test_next_plan_waits_for_approval_and_includes_the_note(self):
+    def test_next_plan_waits_for_approval_and_includes_what_they_said(self):
         self.assertEqual(self.code, 3, self.out)
         store = self.store()
         self.assertEqual(store.requirement("R-1")["status"], "awaiting_approval")
         self.assertEqual(store.current_task("R-1")["id"], "T-2")
         self.assertIn("Revised after: " + self.NOTE, [c["text"] for c in store.checks("T-2")])
-        self.assertEqual(self.purposes(), ["plan", "plan"])
+        # Each time: the planner's turn in the conversation (it has nothing to ask), then the plan.
+        self.assertEqual(self.purposes(), ["converse", "plan", "converse", "plan"])
 
     def test_replanned_requirement_delivers_on_the_new_task_only(self):
         self.cli("approve", "R-1")
@@ -362,14 +364,15 @@ class Replan(FlowCase):
         self.assertEqual(store.task("T-2")["status"], "merged")
         self.assertEqual(self.branches(), [self.branch("T-2")])
 
-    def test_replan_is_refused_once_the_plan_is_approved(self):
+    def test_once_the_plan_is_approved_the_person_no_longer_sets_it_aside(self):
         self.cli("approve", "R-1")
-        code, out = self.cli("replan", "R-1", "--note", "again")
+        code, out = self.cli("say", "R-1", "again")
         self.assertEqual(code, 2)
-        self.assertIn("only a plan awaiting approval can be sent back", out)
+        self.assertIn("is approved and the work is under way", out)
+        self.assertEqual(self.store().task("T-2")["status"], "todo")
 
 
-# --- the planner asks before it plans -----------------------------------------------------------
+# --- the planner asks before it plans (design 5.13: in the conversation) ----------------------------------
 
 class PlannerAsksFirst(FlowCase):
     def build(self):
@@ -377,56 +380,54 @@ class PlannerAsksFirst(FlowCase):
         self.cli("submit", scenarios.REQUIREMENT)
         self.code, self.out = self.run_fh()
 
-    def test_run_exits_3_with_a_requirement_level_question(self):
+    def test_run_exits_3_with_the_planners_question(self):
         self.assertEqual(self.code, 3, self.out)
         self.assertIn("WAITING FOR A PERSON", self.out)
         self.assertIn("ValueError 还是 TypeError", self.out)
         store = self.store()
-        d = store.open_decision("R-1")
-        self.assertIsNotNone(d)
-        self.assertIsNone(d["task_id"])
-        self.assertEqual(d["requirement_id"], "R-1")
-        self.assertEqual(d["options"], ["ValueError", "TypeError", "终止这个需求"])
-        self.assertEqual(store.requirement("R-1")["status"], "draft")
+        self.assertIsNone(store.open_decision("R-1"), "a turn of the conversation, not a question with options")
+        self.assertEqual([(t["who"], t["kind"], t["text"]) for t in store.turns("R-1")],
+                         [("planner", "ask", scenarios.QUESTION)])
+        self.assertEqual(store.requirement("R-1")["status"], "talking")
         self.assertIsNone(store.current_task("R-1"))
 
     def test_running_again_while_waiting_starts_no_session(self):
+        before = self.purposes()
         code, _ = self.run_fh()
         self.assertEqual(code, 3)
-        self.assertEqual(self.purposes(), ["plan"])
+        self.assertEqual(self.purposes(), before)
+        self.assertEqual(before, ["converse", "plan"])
 
-    def test_a_check_cannot_be_added_to_a_requirement_level_question(self):
-        d = self.store().open_decision("R-1")
-        code, out = self.cli("answer", d["id"], "0", "--check", "something")
-        self.assertEqual(code, 2)
-        self.assertIn("about the requirement, not a task", out)
-        self.assertEqual(self.store().open_decision("R-1")["id"], d["id"], "a refused answer leaves it open")
+    def test_the_planner_cannot_plan_or_ask_again_while_the_person_has_not_answered(self):
+        store = self.store()
+        for action, args in (("reply", {"kind": "ask", "text": "还有一个问题"}),
+                             ("create_task", {"title": "t", "spec": "s", "files": ["a.py"], "checks": ["a", "b"]})):
+            with self.assertRaises(RuleError) as caught:
+                store.act("agy", "planner", action, requirement_id="R-1", **args)
+            self.assertIn("talking", str(caught.exception) + store.requirement("R-1")["status"])
+        self.assertEqual(len(store.turns("R-1")), 1, "a refused turn is not a turn")
 
-    def test_a_decision_is_answered_only_once(self):
-        d = self.store().open_decision("R-1")
-        self.assertEqual(self.cli("answer", d["id"], "0")[0], 0)
-        code, out = self.cli("answer", d["id"], "1")
+    def test_an_empty_turn_is_refused_and_the_requirement_goes_on_waiting(self):
+        code, out = self.cli("say", "R-1", "  ")
         self.assertEqual(code, 2)
-        self.assertIn("already answered", out)
-        self.assertEqual(self.store().decisions("R-1")[0]["choice"], "ValueError")
+        self.assertIn("say something", out)
+        self.assertEqual(self.store().requirement("R-1")["status"], "talking")
 
     def test_answer_then_run_continues_to_a_plan(self):
-        d = self.store().open_decision("R-1")
-        code, out = self.cli("answer", d["id"], "0", "--note", "用 ValueError")
+        code, out = self.cli("say", "R-1", "用 ValueError")
         self.assertEqual(code, 0, out)
         code, out = self.run_fh()
         self.assertEqual(code, 3, out)
         store = self.store()
         self.assertEqual(store.requirement("R-1")["status"], "awaiting_approval")
         self.assertEqual(store.current_task("R-1")["id"], "T-1")
-        answered = store.decisions("R-1")[0]
-        self.assertEqual((answered["status"], answered["choice"], answered["note"]),
-                         ("answered", "ValueError", "用 ValueError"))
-        self.assertEqual(self.purposes(), ["plan", "plan"])
+        self.assertEqual([(t["who"], t["text"]) for t in store.turns("R-1")],
+                         [("planner", scenarios.QUESTION), ("person", "用 ValueError")])
+        self.assertEqual(store.decisions("R-1"), [])
+        self.assertEqual(self.purposes(), ["converse", "plan", "converse", "plan"])
 
     def test_answer_then_approve_then_run_delivers(self):
-        d = self.store().open_decision("R-1")
-        self.cli("answer", d["id"], "0")
+        self.cli("say", "R-1", "用 ValueError")
         self.assertEqual(self.run_fh()[0], 3)
         self.cli("approve", "R-1")
         code, out = self.run_fh()
@@ -443,10 +444,10 @@ class DisputeChecks:
     def test_ruling_session_runs_before_anyone_works_on_the_task_again(self):
         purposes = self.purposes()
         # plan, implement (round 0), review (files D-1), implement (leaves a note against D-1), ruling, ...
-        self.assertEqual(purposes[:5], ["plan", "implement", "review", "implement", "ruling"], purposes)
+        self.assertEqual(purposes[:6], ["converse", "plan", "implement", "review", "implement", "ruling"], purposes)
         sessions = self.store().sessions("R-1")
-        self.assertEqual(sessions[4]["role"], "planner")
-        self.assertTrue(sessions[3]["progressed"], "the session that left the note moved the defect, so it is progress")
+        self.assertEqual(sessions[5]["role"], "planner")
+        self.assertTrue(sessions[4]["progressed"], "the session that left the note moved the defect, so it is progress")
 
     def test_submit_is_refused_while_a_defect_has_a_note(self):
         refused = self.events("submit_change", ok=False)
@@ -483,7 +484,7 @@ class DisputeUpheld(DisputeChecks, FlowCase):
         self.assertIn("raise ValueError", self.main_file("pager.py"))
 
     def test_the_refusal_sent_it_back_to_the_implementer_without_a_round(self):
-        self.assertEqual(self.purposes()[5], "implement")
+        self.assertEqual(self.purposes()[6], "implement")
         self.assertEqual(self.store().task("T-1")["round"], 1, "the one round is the review's, not the refusal's")
 
 
@@ -505,7 +506,8 @@ class DisputeDismissed(DisputeChecks, FlowCase):
     def test_with_nothing_left_to_fix_the_same_change_is_reviewed_again(self):
         # The planner closed the only defect: no implementer session with nothing to do, and nobody but a
         # reviewer accepts the work.
-        self.assertEqual(self.purposes(), ["plan", "implement", "review", "implement", "ruling", "review", "report"])
+        self.assertEqual(self.purposes(), ["converse", "plan", "implement", "review", "implement", "ruling", "review",
+                                           "report"])
         self.assertEqual(len(self.store()._all("SELECT * FROM changes")), 1)
 
 
@@ -691,7 +693,7 @@ class LazyImplementer(FlowCase):
         sessions = store.sessions("R-1")
         # D11: the planner decides first (one more try); when it stalls again, the store makes the planner ask.
         self.assertEqual([s["purpose"] for s in sessions],
-                         ["plan", "implement", "implement", "ruling", "implement", "implement", "ruling"])
+                         ["converse", "plan", "implement", "implement", "ruling", "implement", "implement", "ruling"])
         self.assertEqual([s["progressed"] for s in sessions if s["purpose"] == "implement"], [0, 0, 0, 0])
         self.assertEqual([(n["author"], n["topic"], n["verdict"]) for n in store.memos("R-1")],
                          [("system", "stalled", "let_through"), ("system", "stalled", None)])
@@ -914,7 +916,7 @@ class ImplementerSubmitsThenAsks(FlowCase):
         (change,) = store._all("SELECT * FROM changes")
         (note,) = store.memos("R-1")
         self.assertEqual((note["kind"], note["change_id"]), ("person", change["id"]), "the change carries the note")
-        self.assertEqual(self.purposes(), ["plan", "implement", "ruling"], "nobody reviewed it yet")
+        self.assertEqual(self.purposes(), ["converse", "plan", "implement", "ruling"], "nobody reviewed it yet")
 
     def test_after_the_answer_the_planner_rules_and_only_then_is_it_reviewed(self):
         d = self.store().open_decision("R-1")
@@ -923,7 +925,7 @@ class ImplementerSubmitsThenAsks(FlowCase):
         self.assertEqual(code, 0, out)
         store = self.store()
         self.assertEqual(store.requirement("R-1")["status"], "delivered")
-        self.assertEqual(self.purposes()[:5], ["plan", "implement", "ruling", "ruling", "review"],
+        self.assertEqual(self.purposes()[:6], ["converse", "plan", "implement", "ruling", "ruling", "review"],
                          "the planner's second session carries the answer out, before any review")
         second = store.sessions("R-1")[3]
         reads = [e for e in store.events() if e["session"] == second["n"] and e["action"] == "get_task"]

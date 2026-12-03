@@ -14,7 +14,8 @@ thread). Ctrl-C and SIGTERM reach the main thread only: it sets every session's 
 for each to stop its harness, ends them in the store as interrupted, then exits.
 
     exit code 0   every requirement is delivered or aborted
-    exit code 3   something waits for a person (a plan to approve, a question to answer, or a delivery to accept)
+    exit code 3   something waits for a person (their turn in the conversation, a plan to approve, a question to
+                  answer, or a delivery to accept)
     exit code 1   the step fuse blew, or something failed that needs looking at
     exit code 4   another scheduler is already running on this home
     exit code 5   what is left only waits for an account's usage limit to come back (design 8.6);
@@ -35,7 +36,7 @@ import time
 from . import adapters, gitops, prompts
 from .adapters.base import DEFAULT_CHURN_S, DEFAULT_STALL_S, DEFAULT_TIMEOUT_S, Launch, Run, kill_group
 from .adapters.dsh import FORBIDDEN
-from .store import AWAITING, TERMINAL_REQUIREMENT, RuleError, Store
+from .store import AWAITING, TALKING, TERMINAL_REQUIREMENT, RuleError, Store
 
 # A research session's hard limit: the person is waiting for the plan. Three minutes at first (E6); five since
 # M10's real runs (2026-11-30), where two of four researchers were cut off at three, reading, with nothing recorded.
@@ -491,10 +492,20 @@ class Scheduler:
         if decision:
             self.show_once(("decision", decision["id"]), lambda: self.show_decision(decision))
             return "wait"
+        if req["status"] == TALKING:  # the planner asked: the person's turn in the conversation (design 5.13)
+            self.show_once(("talk", rid, len(self.store.turns(rid))), lambda: self.show_talk(rid))
+            return "wait"
         if req["status"] == "awaiting_approval":
             self.show_once(("plan", rid, task and task["id"]), lambda: self.show_plan(rid))
             return "wait"
         review = self.paths.review_for(rid)
+        if req["status"] == "draft" and not req["settled"]:
+            # The conversation before the plan: the planner reads what was said and replies, asking or saying
+            # the direction is settled. One session per round; a later round loads the earlier session.
+            self.room("planner")
+            self.review_at_main(rid)
+            self.start(rid, None, "planner", "converse", review)
+            return "started"
         if req["status"] == "draft":
             research = self.store.research(rid)
             if research and research["status"] == "researching":  # design 5.11: after the questions, before the plan
@@ -1013,7 +1024,7 @@ class Scheduler:
         req = self.store.requirement(rid)
         if req["status"] in TERMINAL_REQUIREMENT:
             return "done"
-        if req["status"] in ("awaiting_approval", AWAITING):
+        if req["status"] in (TALKING, "awaiting_approval", AWAITING):
             return "wait"
         if self.planned(rid):  # a question on one part leaves the others work to do
             return "wait" if self.store._open_on(rid, None) else None
@@ -1207,7 +1218,9 @@ class Scheduler:
             req = store.requirement(rid)
             if req["status"] in TERMINAL_REQUIREMENT or (tid and store.task(tid)["status"] in ("aborted", "void")):
                 return True  # finished meanwhile (e.g. a person aborted it): nothing left for the session
-            if purpose == "plan":  # planned, or handed over to the researcher (design 5.11)
+            if purpose == "converse":  # it replied: it asked (the person is next), or the direction is settled
+                return req["status"] != "draft" or bool(req["settled"])
+            if purpose == "plan":  # planned (or asked), or handed over to the researcher (design 5.11)
                 research = store.research(rid)
                 return req["status"] != "draft" or bool(research and research["status"] == "researching")
             if purpose == "research":
@@ -1296,6 +1309,7 @@ class Scheduler:
             os.makedirs(tmp, exist_ok=True)
         os.makedirs(self.paths.raw, exist_ok=True)
         raw = os.path.join(self.paths.raw, f"{time.strftime('%Y%m%d-%H%M%S')}-{rid}-{purpose}-{agent}-{token[:8]}.jsonl")
+        resume = self.resume_of(rid, purpose, spec, key)
         settings = dict(timeout=float(self.store.config("timeout", str(DEFAULT_TIMEOUT_S))),
                         stall=float(self.store.config("stall", str(DEFAULT_STALL_S))),
                         churn=float(self.store.config("churn", str(DEFAULT_CHURN_S))),
@@ -1318,7 +1332,8 @@ class Scheduler:
                 launch = Launch(cwd=cwd, prompt=prompts.BY_PURPOSE[purpose], mcp_env=mcp_env, role=role,
                                 purpose=purpose, writable=writable, raw_path=raw, on_spawn=on_spawn,
                                 progress=self.progress(rid, cwd, writable, tid), goal=self.goal(rid, tid, purpose),
-                                nudge=prompts.CONTINUE, cancel=live.cancel, **settings, **confine)
+                                nudge=prompts.CONTINUE, cancel=live.cancel, resume_session=resume and resume[0],
+                                resume_prompt=resume[1] if resume else "", **settings, **confine)
                 run = adapters.run(spec, launch)
             except Exception as exc:  # the harness would not even start: a failed session, not a crash
                 run = Run(agent, False, error=f"{type(exc).__name__}: {exc}")
@@ -1341,6 +1356,27 @@ class Scheduler:
         live.thread.start()
         return live
 
+    def resume_of(self, rid: str, purpose: str, spec: str, key: str) -> tuple[str, str] | None:
+        """The harness session a planner's session before the plan goes on from, and what it is told there
+        (design 5.13, decision 1). The first round is a new session; a later one loads the session of the round
+        before, so the planner remembers what it read and said. Only when that one ended well and did what it
+        was for, on the same harness and model, and the harness can load a session at all; in every other case,
+        and whenever the load itself fails (the adapter then starts anew), a new session reads the stored
+        conversation. The store is the truth either way. A session that already heard this purpose's
+        instructions gets the short ones. `config resume off` turns loading off."""
+        if purpose not in prompts.AGAIN or spec.split(":")[0] not in adapters.RESUMABLE or \
+                (self.store.config("resume", "on") or "on").strip().lower() in ("off", "false", "no", "0"):
+            return None
+        last = self.store._one("SELECT * FROM sessions WHERE requirement_id = ? AND role = 'planner' AND purpose IN "
+                               f"({','.join('?' * len(prompts.AGAIN))}) AND ended IS NOT NULL ORDER BY n DESC LIMIT 1",
+                               rid, *prompts.AGAIN)
+        if last is None or not last["ok"] or not last["progressed"] or not last["harness_session"] \
+                or last["harness"] != key:
+            return None  # one that failed, or did nothing, is not a session worth going on from
+        heard = self.store._one("SELECT 1 FROM sessions WHERE requirement_id = ? AND harness_session = ? AND "
+                                "purpose = ? AND ended IS NOT NULL", rid, last["harness_session"], purpose)
+        return last["harness_session"], prompts.AGAIN[purpose] if heard else prompts.BY_PURPOSE[purpose]
+
     def finish(self, live: Live, interrupted: bool = False) -> None:
         """End a session in the store, here in the main thread, once its thread is over."""
         run = live.run or Run(live.agent, False, error="the session's thread ended without a report")
@@ -1351,11 +1387,12 @@ class Scheduler:
                                harness_session=run.session, seconds=run.seconds, tokens_in=run.tokens_in,
                                tokens_cached=run.tokens_cached, tokens_out=run.tokens_out, final_text=run.text,
                                error=run.error, limited=run.limited or "", resets_at=run.resets_at,
-                               limit_text=run.limit_text)
+                               limit_text=run.limit_text, resumed=run.resumed)
         if live.tid:
             self.finished.add(live.tid)
         self.runs.append((live.purpose, run))
-        self.say(f"  [{live.rid} {live.purpose}] {run.harness}: {'ok' if run.ok else 'FAILED'} in {run.seconds:.0f}s, "
+        self.say(f"  [{live.rid} {live.purpose}] {run.harness}{' (went on from its earlier session)' if run.resumed else ''}"
+                 f": {'ok' if run.ok else 'FAILED'} in {run.seconds:.0f}s, "
                  f"{run.tokens_in:,} in ({run.tokens_cached:,} cached) / {run.tokens_out:,} out tokens, "
                  f"onto calls: {', '.join(run.onto_calls()) or 'none'}"
                  + ("" if ended["progressed"] or run.limited else f" — no progress ({ended['stalls']} in a row)")
@@ -1386,12 +1423,20 @@ class Scheduler:
         if d.get("role") == "planner":
             self.say("  (the choices are words for the planner: it reads your answer and carries it out)")
 
+    def show_talk(self, rid: str) -> None:
+        asked = [t for t in self.store.turns(rid) if t["who"] == "planner"]
+        self.say(f"  WAITING FOR A PERSON — the planner asks about {rid}:")
+        for line in (asked[-1]["text"] if asked else "").splitlines():
+            self.say("    " + line)
+        self.say(f"  answer in your own words: freehands say {rid} TEXT")
+        self.say(f"  or have it plan with what it has: freehands start {rid}")
+
     def show_plan(self, rid: str) -> None:
         self.say(f"  WAITING FOR A PERSON — the plan for {rid} needs approval:")
         for line in plan_lines(self.store, rid):
             self.say("    " + line)
-        self.say(f"  approve with: freehands approve {rid} [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]")
-        self.say(f"  or send back: freehands replan {rid} --note WHY")
+        self.say(f"  approve with: freehands approve {rid}")
+        self.say(f"  or say what should change, and the planner plans again: freehands say {rid} TEXT")
 
 
 def plan_lines(store: Store, rid: str) -> list[str]:
@@ -1411,7 +1456,8 @@ def plan_lines(store: Store, rid: str) -> list[str]:
                      + ("  [reviewed before the parts after it start]" if task["review_first"] else ""))
         lines.extend("  " + l for l in task["spec"].splitlines())
         for c in store.checks(task["id"]):
-            lines.append(f"  {c['id']} ({c['source']}): {c['text']}")
+            lines.append(f"  {c['id']} ({c['source']}): {c['text']}"
+                         + (f"  [the person's words: \"{c['quote']}\"]" if c["quote"] else ""))
     return lines
 
 
@@ -1433,6 +1479,12 @@ def report(store: Store, rid: str | None = None) -> list[str]:
             tout = sum(s["tokens_out"] or 0 for s in sessions)
             lines.append(f"  sessions: {len(sessions)} | tokens in {tin:,} ({tcached:,} cached) / out {tout:,} | "
                          f"questions to a person: {len(store.decisions(req['id']))}")
+        turns = store.turns(req["id"])
+        if turns:  # design 5.13: the conversation before the plan
+            lines.append(f"  conversation: the person spoke {sum(t['who'] == 'person' and t['kind'] == 'say' for t in turns)} "
+                         f"time(s), the planner asked {sum(t['who'] == 'planner' for t in turns)} time(s)"
+                         + (", the person said start" if any(t["kind"] == "start" for t in turns) else "")
+                         + f" | planner sessions that went on from an earlier one: {sum(bool(x['resumed']) for x in sessions)}")
         notes = [m for m in store.memos(req["id"]) if m["kind"] != "info"]
         if notes:  # design 5.12: what stopped for the planner, and how it ruled
             ruled = {v: sum(1 for m in notes if m["verdict"] == v) for v in ("let_through", "refuse")}

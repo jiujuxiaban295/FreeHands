@@ -34,7 +34,10 @@ DESIGN_MATRIX = {
     "create_plan": {"planner"},
     "create_integration": {"system"},
     "approve_plan": {"human"},
-    "replan": {"human"},
+    "say": {"human"},  # v0.12, stage 3 (design 5.13): the conversation before the plan
+    "start": {"human"},
+    "reply": {"planner"},
+    "get_conversation": {"planner", "system"},
     "get_requirement": {"planner", "reviewer", "researcher", "system"},  # the reviewer: in the plan check (design 5.10)
     "get_task": {"planner", "implementer", "reviewer", "system"},
     "start_work": {"system"},
@@ -84,6 +87,11 @@ DESIGN_MATRIX = {
     "finish_research": {"researcher"},
     "end_research": {"system"},
 }
+
+
+def settle(store, rid: str, reading: str = "Build what the requirement says.") -> None:
+    """The planner says the direction is settled, so that a plan can be made (design 5.13)."""
+    store.act(ACTOR["planner"], "planner", "reply", requirement_id=rid, kind="settled", reading=reading)
 
 
 class StoreCase(unittest.TestCase):
@@ -139,18 +147,29 @@ class StoreCase(unittest.TestCase):
 
     # --- building state -------------------------------------------------------------------------
 
-    def submit(self, text: str = REQ) -> str:
-        return self.do("human", "submit_requirement", text=text)["requirement_id"]
+    def submit(self, text: str = REQ, settled: bool = True) -> str:
+        """A requirement the planner can plan: the conversation before the plan (design 5.13) is over, with
+        nothing asked. `settled=False` leaves it as the person submitted it (tests/test_v012_talk.py)."""
+        rid = self.do("human", "submit_requirement", text=text)["requirement_id"]
+        if settled:
+            settle(self.s, rid)
+        return rid
 
     def plan(self, rid: str, files=None, checks=None) -> str:
         return self.do("planner", "create_task", requirement_id=rid, title="paginate",
                        spec="Write paginate() in pager.py with tests.", files=list(files or FILES),
                        checks=list(checks or CHECKS))["task_id"]
 
-    def approved(self, **approve) -> tuple[str, str]:
+    def approved(self, said: str = "") -> tuple[str, str]:
+        """`said`: a turn of the person's in the conversation before the plan (design 5.13). It is their own
+        words, as the requirement text is, so the planner may quote it later."""
         rid = self.submit()
+        if said:
+            self.do("human", "say", requirement_id=rid, text=said)
+            self.do("planner", "get_requirement", requirement_id=rid)
+            settle(self.s, rid)
         tid = self.plan(rid)
-        self.do("human", "approve_plan", requirement_id=rid, **approve)
+        self.do("human", "approve_plan", requirement_id=rid)
         return rid, tid
 
     def submit_and_record(self, tid: str, sha: str = "abc123") -> None:
@@ -450,22 +469,51 @@ class Approval(StoreCase):
         draft = self.submit()
         self.assertIn("`draft`", self.refused("human", "approve_plan", requirement_id=draft))
 
-    def test_added_check_is_stored_as_typed_with_source_human(self):
-        typed = "  负数 page 要抛 ValueError，并在消息里写明 page 的值  "
-        result = self.do("human", "approve_plan", requirement_id=self.rid, add=[typed])
-        (cid,) = result["added"]
-        check = next(c for c in self.s.checks(self.tid) if c["id"] == cid)
-        self.assertEqual((check["text"], check["source"], check["task_id"]), (typed, "human", self.tid))
+    # v0.12, stage 3 (design 5.13): nothing is added, dropped or edited at approval, and there is no `replan`.
+    # A person who wants something else says so, as a turn of the conversation: stored as typed, the plan
+    # shown is voided, and the planner plans again with their words.
 
-    def test_edited_check_becomes_human(self):
-        self.do("human", "approve_plan", requirement_id=self.rid, edit={self.c2: "page < 1 raises ValueError('page')"})
-        check = next(c for c in self.s.checks(self.tid) if c["id"] == self.c2)
-        self.assertEqual((check["text"], check["source"]), ("page < 1 raises ValueError('page')", "human"))
-        untouched = next(c for c in self.s.checks(self.tid) if c["id"] == self.c1)
-        self.assertEqual(untouched["source"], "planner")
+    def test_approve_takes_no_extras_and_a_refused_one_changes_nothing(self):
+        typed = "  负数 page 要抛 ValueError，并在消息里写明 page 的值  "
+        for extra in ({"add": [typed]}, {"edit": {self.c2: "page < 1 raises ValueError('page')"}},
+                      {"drop": [self.c1]}, {"drop": [self.c1, self.c2], "add": ["first", "second"]},
+                      {"add_to": {self.tid: [typed]}}, {"add": ["  "]}):
+            with self.subTest(extra=extra):
+                msg = self.refused("human", "approve_plan", requirement_id=self.rid, **extra)
+                self.assertTrue(msg.startswith("bad arguments for approve_plan"), msg)
+        checks = self.s.checks(self.tid, active_only=False)
+        self.assertEqual([(c["status"], c["source"], c["text"]) for c in checks],
+                         [("active", "planner", CHECKS[0]), ("active", "planner", CHECKS[1])])
+        self.assertEqual(self.s.requirement(self.rid)["status"], "awaiting_approval")
+
+    def test_what_the_person_adds_is_a_turn_stored_as_typed(self):
+        typed = "  负数 page 要抛 ValueError，并在消息里写明 page 的值  "
+        self.do("human", "say", requirement_id=self.rid, text=typed)
+        (turn,) = self.s.turns(self.rid)
+        self.assertEqual((turn["who"], turn["kind"], turn["text"]), ("person", "say", typed))
+        self.assertEqual(self.s.notes(self.rid), [])  # a turn of the conversation, not a note on the side
+
+    def test_a_check_from_their_words_is_theirs_in_the_new_plan(self):
+        self.do("human", "say", requirement_id=self.rid, text="size 为 0 时也要抛 ValueError")
+        self.do("planner", "get_requirement", requirement_id=self.rid)
+        settle(self.s, self.rid)
+        made = self.do("planner", "create_plan", requirement_id=self.rid, summary="s", tasks=[{
+            "name": "a", "title": "paginate", "spec": "s", "checks": CHECKS,
+            "checks_from_person": [{"text": "size 为 0 时抛 ValueError。", "quote": "size 为 0 时也要抛 ValueError"}],
+            "depends_on": [], "review_first": False}])
+        theirs = self.s.checks(made["parts"]["a"])[-1]
+        self.assertEqual((theirs["text"], theirs["from_person"], theirs["quote"]),
+                         ("size 为 0 时抛 ValueError。", 1, "size 为 0 时也要抛 ValueError"))
+        self.do("human", "approve_plan", requirement_id=self.rid)
+        self.assertIn("comes from the person's own words", self.refused(
+            "planner", "set_check", requirement_id=self.rid, op="drop", check_id=theirs["id"], reason="r"))
 
     def test_dropped_check_is_kept_but_inactive_and_cannot_be_cited(self):
-        self.do("human", "approve_plan", requirement_id=self.rid, drop=[self.c1], add=["size < 1 raises ValueError"])
+        # Since v0.12 it is the planner that drops a check it wrote (set_check), once the plan is approved.
+        self.do("human", "approve_plan", requirement_id=self.rid)
+        self.do("planner", "set_check", requirement_id=self.rid, op="add", part=self.tid,
+                text="size < 1 raises ValueError", reason="r")
+        self.do("planner", "set_check", requirement_id=self.rid, op="drop", check_id=self.c1, reason="r")
         statuses = {c["id"]: c["status"] for c in self.s.checks(self.tid, active_only=False)}
         self.assertEqual(statuses[self.c1], "dropped")
         self.assertEqual(len(self.s.checks(self.tid)), 2)
@@ -474,65 +522,44 @@ class Approval(StoreCase):
         self.assertIn("not an acceptance check", self.refused("reviewer", "report_defect", task_id=self.tid,
                                                               check_id=self.c1, file="pager.py", summary="x"))
 
-    def test_approve_refuses_to_leave_fewer_than_two_active_checks_and_changes_nothing(self):
-        msg = self.refused("human", "approve_plan", requirement_id=self.rid, drop=[self.c1],
-                           edit={self.c2: "rewritten"})
+    def test_a_plan_keeps_at_least_two_active_checks(self):
+        self.do("human", "approve_plan", requirement_id=self.rid)
+        msg = self.refused("planner", "set_check", requirement_id=self.rid, op="drop", check_id=self.c1, reason="r")
         self.assertIn("at least two", msg)
-        checks = self.s.checks(self.tid, active_only=False)
-        self.assertEqual([(c["status"], c["source"], c["text"]) for c in checks],
-                         [("active", "planner", CHECKS[0]), ("active", "planner", CHECKS[1])])
-        self.assertEqual(self.s.requirement(self.rid)["status"], "awaiting_approval")
+        self.assertEqual([c["status"] for c in self.s.checks(self.tid, active_only=False)], ["active", "active"])
 
-    def test_approve_may_drop_both_checks_when_adding_two(self):
-        self.do("human", "approve_plan", requirement_id=self.rid, drop=[self.c1, self.c2], add=["first", "second"])
-        self.assertEqual([(c["text"], c["source"]) for c in self.s.checks(self.tid)],
-                         [("first", "human"), ("second", "human")])
-
-    def test_approve_refuses_unknown_or_foreign_checks(self):
-        other = self.submit("另一个需求")
-        other_tid = self.plan(other)
-        foreign = self.check_ids(other_tid)[0]
-        self.assertIn("not an active check of this plan",
-                      self.refused("human", "approve_plan", requirement_id=self.rid, drop=[foreign]))
-        self.assertIn("not an active check of this plan",
-                      self.refused("human", "approve_plan", requirement_id=self.rid, edit={"C-99": "x"}))
-        self.assertEqual(len(self.s.checks(other_tid)), 2)
-
-    def test_approve_refuses_blank_added_or_edited_checks(self):
-        self.assertIn("needs text", self.refused("human", "approve_plan", requirement_id=self.rid, add=["  "]))
-        self.assertIn("drop it instead", self.refused("human", "approve_plan", requirement_id=self.rid,
-                                                      edit={self.c1: " "}))
-
-    def test_replan_stores_note_verbatim_and_voids_tasks_without_deleting(self):
+    def test_saying_so_stores_the_words_verbatim_and_voids_tasks_without_deleting(self):
         note = "  检查项没覆盖 size < 1。\n另外 tests/ 目录不要动。 "
-        result = self.do("human", "replan", requirement_id=self.rid, note=note)
+        result = self.do("human", "say", requirement_id=self.rid, text=note)
         self.assertEqual(result["voided"], [self.tid])
         self.assertEqual(self.s.requirement(self.rid)["status"], "draft")
         self.assertEqual(self.s.task(self.tid)["status"], "void")
         self.assertEqual(len(self.s.checks(self.tid, active_only=False)), 2, "voided task keeps its checks")
-        (stored,) = self.s.notes(self.rid)
-        self.assertEqual((stored["kind"], stored["text"]), ("replan", note))
+        (stored,) = self.s.turns(self.rid)
+        self.assertEqual((stored["who"], stored["text"]), ("person", note))
 
-    def test_replan_needs_a_reason(self):
-        self.assertIn("say why", self.refused("human", "replan", requirement_id=self.rid, note="  "))
+    def test_a_turn_needs_words(self):
+        self.assertIn("say something", self.refused("human", "say", requirement_id=self.rid, text="  "))
         self.assertEqual(self.s.task(self.tid)["status"], "todo")
 
-    def test_replan_only_while_awaiting_approval(self):
+    def test_the_plan_is_set_aside_only_before_it_is_approved(self):
         self.do("human", "approve_plan", requirement_id=self.rid)
-        self.assertIn("only a plan awaiting approval can be sent back",
-                      self.refused("human", "replan", requirement_id=self.rid, note="redo"))
+        self.assertIn("is approved and the work is under way",
+                      self.refused("human", "say", requirement_id=self.rid, text="redo"))
         self.assertEqual(self.s.task(self.tid)["status"], "todo")
+        self.assertIn("may not replan", self.refused("human", "replan", requirement_id=self.rid, note="redo"))
 
-    def test_after_replan_a_new_task_can_be_created_and_planner_sees_history(self):
+    def test_after_the_person_objects_a_new_task_can_be_created_and_planner_sees_history(self):
         note = "检查项没覆盖 size < 1"
-        self.do("human", "replan", requirement_id=self.rid, note=note)
+        self.do("human", "say", requirement_id=self.rid, text=note)
         token = self.session(self.rid, "planner", "plan")
         seen = self.s.act_session(token, "get_requirement")
         self.assertEqual(seen["requirement"]["text"], REQ)
-        self.assertEqual([(n["kind"], n["text"]) for n in seen["human_notes"]], [("replan", note)])
+        self.assertEqual([(t["who"], t["text"]) for t in seen["conversation"]["turns"]], [("person", note)])
         (old,) = seen["plans"]
         self.assertEqual((old["task_id"], old["status"]), (self.tid, "void"))
         self.assertEqual([c["text"] for c in old["checks"]], CHECKS)
+        self.s.act_session(token, "reply", kind="settled", reading="paginate, and size < 1 is an error")
         new = self.s.act_session(token, "create_task", title="t2", spec="s", files=["pager.py"],
                                  checks=CHECKS + ["size < 1 raises ValueError"])["task_id"]
         self.assertNotEqual(new, self.tid)
@@ -569,7 +596,7 @@ class Work(StoreCase):
     def test_start_work_refused_on_a_voided_task(self):
         rid = self.submit()
         tid = self.plan(rid)
-        self.do("human", "replan", requirement_id=rid, note="redo it")
+        self.do("human", "say", requirement_id=rid, text="redo it")
         self.assertIn("`void`", self.refused("system", "start_work", task_id=tid))
 
     def test_submit_change_only_in_progress_or_rework(self):
@@ -947,10 +974,12 @@ class Disputes(StoreCase):
                                                                  note_id=note["id"], verdict="let_through", reason="r",
                                                                  quote=quote))
 
-    def test_a_ruling_accepts_a_quote_from_a_human_replan_note(self):
+    def test_a_ruling_accepts_a_quote_from_a_turn_of_the_persons(self):
         rid = self.submit()
         self.plan(rid)
-        self.do("human", "replan", requirement_id=rid, note="错误信息里要带上非法的参数值")
+        self.do("human", "say", requirement_id=rid, text="错误信息里要带上非法的参数值")
+        self.do("planner", "get_requirement", requirement_id=rid)
+        settle(self.s, rid)
         tid = self.plan(rid)
         self.do("human", "approve_plan", requirement_id=rid)
         self.do("system", "start_work", task_id=tid)
@@ -961,13 +990,16 @@ class Disputes(StoreCase):
         self.rule(tid, verdict="refuse", reason="the person said so", quote="要带上非法的参数值")
         self.assertEqual(self.s.memos(rid)[0]["quote"], "要带上非法的参数值")
 
-    def test_a_ruling_accepts_a_quote_from_a_human_check(self):
-        rid, tid, did = self.disputed(add=["size 为 0 时也要抛 ValueError"])
-        self.rule(tid, verdict="let_through", reason="human check", quote="size 为 0 时也要抛")
+    def test_a_ruling_accepts_a_quote_from_what_the_person_said_before_the_plan(self):
+        rid, tid, did = self.disputed(said="size 为 0 时也要抛 ValueError")
+        self.rule(tid, verdict="let_through", reason="the person said it", quote="size 为 0 时也要抛")
 
-    def test_a_ruling_accepts_a_quote_from_an_edited_check(self):
-        rid, tid, did = self.disputed(edit={"C-2": "page 小于 1 时抛 ValueError"})
-        self.rule(tid, verdict="let_through", reason="edited check", quote="page 小于 1 时抛")
+    def test_a_ruling_accepts_a_quote_from_a_check_the_person_wrote(self):
+        # A check of source `human`: one the person added while answering, or, in a store older than the
+        # conversation, added or rewrote when they approved the plan.
+        rid, tid, did = self.disputed()
+        self.s.db.execute("UPDATE checks SET text = ?, source = 'human' WHERE id = 'C-2'", ("page 小于 1 时抛 ValueError",))
+        self.rule(tid, verdict="let_through", reason="the person's check", quote="page 小于 1 时抛")
 
     def test_a_ruling_accepts_a_quote_from_an_answer_but_not_from_its_question(self):
         rid, tid, did = self.disputed()
@@ -1334,8 +1366,8 @@ class Decisions(StoreCase):
     def test_abort_keeps_voided_tasks_void(self):
         rid = self.submit()
         old = self.plan(rid)
-        self.do("human", "replan", requirement_id=rid, note="重做")
-        asked = self.do("planner", "escalate", requirement_id=rid, question="还要做吗？", options=["做", "不做"])
+        self.do("human", "say", requirement_id=rid, text="重做")
+        asked = self.do("system", "escalate", requirement_id=rid, question="还要做吗？", options=["做", "不做"])
         self.answer(asked["decision_id"], 2)
         self.assertEqual(self.s.requirement(rid)["status"], "aborted")
         self.assertEqual(self.s.task(old)["status"], "void")
@@ -1349,7 +1381,7 @@ class Decisions(StoreCase):
     def test_every_decision_gets_an_abort_option(self):
         made = []
         rid = self.submit()
-        made.append(self.do("planner", "escalate", requirement_id=rid, question="q", options=["a", "b"])["decision_id"])
+        made.append(self.do("system", "escalate", requirement_id=rid, question="q", options=["a", "b"])["decision_id"])
         self.answer(made[-1], 0)
         rid, tid = self.in_review()
         made.append(self.do("system", "escalate", task_id=tid, question="merge failed",
@@ -1368,7 +1400,7 @@ class Decisions(StoreCase):
     def test_an_option_worded_as_abort_always_aborts(self):
         # 6.3: the system adds the abort option so a person can always stop. A planner that offers
         # an option with the same words must not leave a "终止这个需求" that only resumes.
-        rid = self.submit()
+        rid, _ = self.approved()  # the planner asks this way once the plan is approved (design 5.13)
         asked = self.do("planner", "escalate", requirement_id=rid, question="q",
                         options=["继续", ABORT_OPTION, "换个做法", f"  {ABORT_OPTION} "])
         row = next(d for d in self.s.decisions() if d["id"] == asked["decision_id"])
@@ -1377,7 +1409,7 @@ class Decisions(StoreCase):
         self.assertEqual(effects, ["resume", "resume", "abort"])
 
     def test_an_abort_option_does_not_count_towards_two(self):
-        rid = self.submit()
+        rid, _ = self.approved()
         self.assertIn("at least two options", self.refused("planner", "escalate", requirement_id=rid, question="q",
                                                            options=["继续", ABORT_OPTION]))
         self.assertIsNone(self.s.open_decision(rid))
@@ -1448,7 +1480,7 @@ class Decisions(StoreCase):
         self.assertEqual([(a["question"], a["choice"], a["note"]) for a in answers], [("用哪种异常？", "ValueError", note)])
 
     def test_escalate_needs_a_question_and_two_options(self):
-        rid = self.submit()
+        rid, _ = self.approved()
         self.assertIn("write the question", self.refused("planner", "escalate", requirement_id=rid, question=" ",
                                                          options=["a", "b"]))
         self.assertIn("at least two options", self.refused("planner", "escalate", requirement_id=rid, question="q",
@@ -1463,8 +1495,8 @@ class Decisions(StoreCase):
     def test_escalate_refused_on_a_finished_task_or_requirement(self):
         rid = self.submit()
         void = self.plan(rid)
-        self.do("human", "replan", requirement_id=rid, note="换个做法")
-        self.assertIn("`void`", self.refused("planner", "escalate", task_id=void, question="q", options=["a", "b"]))
+        self.do("human", "say", requirement_id=rid, text="换个做法")
+        self.assertIn("`void`", self.refused("system", "escalate", task_id=void, question="q", options=["a", "b"]))
         self.assertIsNone(self.s.open_decision(rid))
         rid, tid = self.merged()
         self.do("planner", "write_report", requirement_id=rid, text="done")
@@ -1474,42 +1506,57 @@ class Decisions(StoreCase):
     # --- requirement-level decisions (C5) -----------------------------------------------------
 
     def test_planner_asks_before_creating_a_task(self):
-        rid = self.submit()
-        token = self.session(rid, "planner", "plan")
-        asked = self.s.act_session(token, "escalate", question="非法参数时抛 ValueError 还是 TypeError？",
-                                   options=["ValueError", "TypeError"])
-        d = self.decision(rid)
-        self.assertEqual((d["id"], d["task_id"], d["requirement_id"]), (asked["decision_id"], None, rid))
-        self.assertEqual(self.effects(d["id"]), ["resume", "resume", "abort"])
-        self.assertEqual(self.s.requirement(rid)["status"], "draft")
-        self.assertIn("still open", self.refused_session(token, "create_task", title="t", spec="s", files=["a.py"],
-                                                         checks=CHECKS))
+        # v0.12, stage 3 (design 5.13): before the plan the planner asks in the conversation, with no options.
+        rid = self.submit(settled=False)
+        token = self.session(rid, "planner", "converse")
+        asked = self.s.act_session(token, "reply", kind="ask", text="非法参数时抛 ValueError 还是 TypeError？")
+        self.assertEqual((asked["status"], self.s.requirement(rid)["status"]), ("talking", "talking"))
+        self.assertIsNone(self.s.open_decision(rid))
+        self.assertIn("`talking`", self.refused_session(token, "create_task", title="t", spec="s", files=["a.py"],
+                                                        checks=CHECKS))
         self.assertIsNone(self.s.current_task(rid))
+        self.assertIn("ask with reply", self.refused_session(
+            token, "escalate", question="非法参数时抛 ValueError 还是 TypeError？", options=["ValueError", "TypeError"]))
 
-    def test_requirement_level_answer_lets_the_planner_create_its_task(self):
-        rid = self.submit()
-        asked = self.do("planner", "escalate", requirement_id=rid, question="用哪种异常？",
-                        options=["ValueError", "TypeError"])
-        result = self.answer(asked["decision_id"], 0, note="ValueError，消息写清楚")
-        self.assertNotIn("task_status", result)
-        self.assertEqual(self.s.requirement(rid)["status"], "draft")
+    def test_the_persons_answer_lets_the_planner_create_its_task(self):
+        rid = self.submit(settled=False)
+        self.do("planner", "reply", requirement_id=rid, kind="ask", text="用哪种异常？")
+        result = self.do("human", "say", requirement_id=rid, text="ValueError，消息写清楚")
+        self.assertEqual((result["status"], self.s.requirement(rid)["status"]), ("draft", "draft"))
         token = self.session(rid, "planner", "plan")
         seen = self.s.act_session(token, "get_requirement")
-        self.assertEqual([(a["choice"], a["note"], a["task_id"]) for a in seen["human_answers"]],
-                         [("ValueError", "ValueError，消息写清楚", None)])
+        self.assertEqual([(t["who"], t["text"]) for t in seen["conversation"]["turns"]],
+                         [("planner", "用哪种异常？"), ("person", "ValueError，消息写清楚")])
+        self.assertEqual(seen["human_answers"], [])
         self.assertIsNone(seen["open_question"])
+        self.s.act_session(token, "reply", kind="settled", reading="paginate; bad arguments raise ValueError")
+        self.s.act_session(token, "create_task", title="t", spec="s", files=["a.py"], checks=CHECKS)
+        self.assertEqual(self.s.requirement(rid)["status"], "awaiting_approval")
+
+    def test_a_question_on_the_requirement_itself_holds_the_plan_until_it_is_answered(self):
+        # The system asks about its own failures on a requirement, also before the plan.
+        rid = self.submit()
+        asked = self.do("system", "escalate", requirement_id=rid, question="规划者卡住了，再试一次吗？", options=["再试"])
+        token = self.session(rid, "planner", "plan")
+        self.assertIn("still open", self.refused_session(token, "create_task", title="t", spec="s", files=["a.py"],
+                                                         checks=CHECKS))
+        result = self.answer(asked["decision_id"], 0, note="再试，别拆太细")
+        self.assertNotIn("task_status", result)
+        seen = self.s.act_session(token, "get_requirement")
+        self.assertEqual([(a["choice"], a["note"], a["task_id"]) for a in seen["human_answers"]],
+                         [("再试", "再试，别拆太细", None)])
         self.s.act_session(token, "create_task", title="t", spec="s", files=["a.py"], checks=CHECKS)
         self.assertEqual(self.s.requirement(rid)["status"], "awaiting_approval")
 
     def test_get_requirement_shows_the_open_question(self):
         rid = self.submit()
-        asked = self.do("planner", "escalate", requirement_id=rid, question="用哪种异常？", options=["a", "b"])
+        asked = self.do("system", "escalate", requirement_id=rid, question="用哪种异常？", options=["a", "b"])
         seen = self.do("planner", "get_requirement", requirement_id=rid)
         self.assertEqual(seen["open_question"], {"decision_id": asked["decision_id"], "question": "用哪种异常？"})
 
     def test_new_check_refused_on_a_requirement_level_answer(self):
         rid = self.submit()
-        asked = self.do("planner", "escalate", requirement_id=rid, question="q", options=["a", "b"])
+        asked = self.do("system", "escalate", requirement_id=rid, question="q", options=["a", "b"])
         msg = self.refused("human", "answer_decision", decision_id=asked["decision_id"], choice=0,
                            new_check="一条检查项")
         self.assertIn("about the requirement, not a task", msg)
@@ -1518,13 +1565,13 @@ class Decisions(StoreCase):
 
     def test_requirement_level_abort_from_draft(self):
         rid = self.submit()
-        asked = self.do("planner", "escalate", requirement_id=rid, question="q", options=["a", "b"])
+        asked = self.do("system", "escalate", requirement_id=rid, question="q", options=["a", "b"])
         self.answer(asked["decision_id"], 2)
         self.assertEqual(self.s.requirement(rid)["status"], "aborted")
 
     def test_requirement_level_answer_note_is_quotable(self):
         rid = self.submit()
-        asked = self.do("planner", "escalate", requirement_id=rid, question="q", options=["a", "b"])
+        asked = self.do("system", "escalate", requirement_id=rid, question="q", options=["a", "b"])
         self.answer(asked["decision_id"], 0, note="空列表时返回空列表即可")
         tid = self.plan(rid)
         self.do("human", "approve_plan", requirement_id=rid)
@@ -1570,7 +1617,9 @@ class Delivery(StoreCase):
     def test_voided_tasks_do_not_block_the_report(self):
         rid = self.submit()
         self.plan(rid)
-        self.do("human", "replan", requirement_id=rid, note="重做")
+        self.do("human", "say", requirement_id=rid, text="重做")
+        self.do("planner", "get_requirement", requirement_id=rid)
+        settle(self.s, rid)
         tid = self.plan(rid)
         self.do("human", "approve_plan", requirement_id=rid)
         self.do("system", "start_work", task_id=tid)
@@ -1825,7 +1874,7 @@ class Arguments(StoreCase):
     def test_handler_errors_become_logged_bad_arguments(self):
         rid, tid = self.in_review()
         # an object where a mapping of strings belongs, and a missing required argument
-        self.assertIn("must be", self.refused("human", "approve_plan", requirement_id=rid, edit=["C-1"]))
+        self.assertIn("must be", self.refused("human", "say", requirement_id=rid, text=["C-1"]))
         msg = self.refused("reviewer", "verify_fix", task_id=tid, defect_id="D-1")
         self.assertTrue(msg.startswith("bad arguments for verify_fix"), msg)
 
@@ -1860,8 +1909,8 @@ class Durability(StoreCase):
         self.refused("planner", "create_task", requirement_id=rid, title="t", spec="s", files=[], checks=CHECKS)
         self.plan(rid)
         events = [(e["actor"], e["role"], e["action"], e["ok"]) for e in self.s.events()]
-        self.assertEqual(events, [("person", "human", "submit_requirement", 1), ("agy", "planner", "create_task", 0),
-                                  ("agy", "planner", "create_task", 1)])
+        self.assertEqual(events, [("person", "human", "submit_requirement", 1), ("agy", "planner", "reply", 1),
+                                  ("agy", "planner", "create_task", 0), ("agy", "planner", "create_task", 1)])
         detail = json.loads(self.s.events()[-1]["detail"])
         self.assertEqual(detail["result"]["task_id"], "T-1")
         self.assertEqual(detail["args"]["files"], FILES)
@@ -1876,7 +1925,10 @@ class Durability(StoreCase):
     def test_a_refusal_rolls_back_partial_writes(self):
         rid = self.submit()
         self.plan(rid)
-        self.refused("human", "approve_plan", requirement_id=rid, drop=["C-1"], add=["x"], edit={"C-2": " "})
+        self.do("human", "approve_plan", requirement_id=rid)
+        # set_check marks the check dropped, then finds the task left with one: the mark must not stay.
+        self.assertIn("at least two", self.refused("planner", "set_check", requirement_id=rid, op="drop",
+                                                   check_id="C-1", reason="r"))
         self.assertEqual([(c["status"], c["source"]) for c in self.s.checks("T-1", active_only=False)],
                          [("active", "planner"), ("active", "planner")])
 

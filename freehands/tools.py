@@ -19,17 +19,49 @@ def tool(name: str, description: str, properties: dict | None = None, required=(
 
 
 QUOTE = {**STR, "description": "Words copied exactly from the requirement or from something a person wrote "
-                               "(a note, an answer, a check of source `human`). At least 4 characters."}
+                               "(a turn of theirs in the conversation, a note, an answer, a check of source "
+                               "`human`). At least 4 characters."}
+CHECKS_FROM_PERSON = {
+    "type": "array", "description": "Acceptance checks drawn from the person's own words: for each thing they asked "
+                                    "for in so many words, above all what they added or corrected in the conversation. "
+                                    "Each carries the words it comes from, copied exactly; such a check is theirs, and "
+                                    "no agent can drop or change it later.",
+    "items": {"type": "object", "additionalProperties": False, "required": ["text", "quote"],
+              "properties": {"text": {**STR, "description": "The check: one observable behaviour."}, "quote": QUOTE}}}
 
 TOOLS = {
     "get_requirement": tool(
         "get_requirement",
-        "Read the requirement exactly as the person wrote it, every note they left (for example why an earlier "
-        "plan was sent back), their answers to questions, and every plan made so far, including voided ones. For "
+        "Read the requirement exactly as the person wrote it, every note they left, their answers to questions, "
+        "every plan made so far, including voided ones (the person did not agree with them, and said why in the "
+        "conversation), and last `conversation`: every turn the person and you said, verbatim and in order, the "
+        "newest at the end, whether the person said to start, and whether the direction is settled. For "
         "the planner also: `notes` (what implementers and reviewers left for you, on every part, and how you "
         "ruled), `plan_changes` (what you changed in the plan after the person approved it), and on each part "
         "`changed_beyond_the_plan` (files it changed that the plan did not name for it).",
         annotations=READ),
+    "get_conversation": tool(
+        "get_conversation",
+        "Read the conversation in pages, when it is too long to come back whole in get_requirement: the turns after "
+        "number `after` (0 for the beginning), and `more_after`, the number to pass next, until it is null.",
+        {"after": {"type": "integer", "description": "Return the turns after this number. 0 starts at the beginning."}},
+        annotations=READ),
+    "reply": tool(
+        "reply",
+        "Your turn in the conversation with the person, before the plan. `ask`: `text` is said to the person, in "
+        "their language and in plain everyday words; put everything you need to ask into this one turn, and ask "
+        "only what would change the plan. The work then waits for them, and your session ends. `settled`: the "
+        "direction is settled (not every detail has to be); `reading` is what you understand they want, with "
+        "every assumption you make where they left something open. It is kept as your reading of the requirement, "
+        "and the plan comes next. Once the person said to start (`conversation.person_said_start`), `ask` is "
+        "refused: settle, and plan with what you have.",
+        {"kind": {"type": "string", "enum": ["ask", "settled"]},
+         "text": {**STR, "description": "For `ask`: what you say to the person. Markdown, no ids, no code unless it is "
+                                        "the point. At most 6000 characters."},
+         "reading": {**STR, "description": "For `settled`: your reading of the requirement, in your own words: what "
+                                           "they want, what they said it must and must not do, and the assumptions "
+                                           "you make. At most 6000 characters."}},
+        ("kind",)),
     "get_task": tool(
         "get_task",
         "Read your task: its spec, the files the plan names for it (a hint, not a limit), its acceptance checks, the "
@@ -56,10 +88,13 @@ TOOLS = {
         "Create the whole plan in one call: the explanation for the person and every part. Parts with no "
         "dependency between them are developed at the same time, each in its own copy of the repository; when "
         "every part is in, one review of the whole covers all the checks. All or nothing: a refused plan creates "
-        "nothing, and the refusal says what to change. A person reviews the plan before any work starts.",
+        "nothing, and the refusal says what to change. Refused until you said the direction is settled (reply). A "
+        "person reviews the plan before any work starts; if they do not agree they say so, this plan is voided, and "
+        "you plan again.",
         {"summary": {**STR, "description": "The plan explained to the person, who approves it from this text "
                                            "alone: in the language of their requirement, short sentences, Markdown, "
-                                           "no ids and no code."},
+                                           "no ids and no code. If they said to start before you had asked all you "
+                                           "wanted, it states every assumption you made in their place."},
          "tasks": {"type": "array", "minItems": 1, "items": {
              "type": "object", "additionalProperties": False,
              "required": ["name", "title", "spec", "checks", "depends_on", "review_first"],
@@ -75,8 +110,10 @@ TOOLS = {
                            "description": "Optional hint: the repository paths this part will mainly change (a path "
                                           "ending in `/` is a directory). It limits nothing: whatever the "
                                           "implementer changes is committed, and two parts may name the same path."},
-                 "checks": {"type": "array", "items": STR, "minItems": 2,
-                            "description": "Acceptance checks, one observable behaviour each."},
+                 "checks": {"type": "array", "items": STR,
+                            "description": "Acceptance checks, one observable behaviour each. A part needs at least "
+                                           "two, counting `checks_from_person`."},
+                 "checks_from_person": CHECKS_FROM_PERSON,
                  "depends_on": {"type": "array", "items": STR,
                                 "description": "Names of parts whose code must be in the repository before this part "
                                                "starts. Empty if it can start at once."},
@@ -195,7 +232,8 @@ TOOLS = {
                  "name": {**STR, "description": "A short name, to refer to this new part in depends_on."},
                  "title": STR, "spec": STR,
                  "files": {"type": "array", "items": STR, "description": "Optional hint, as in create_plan."},
-                 "checks": {"type": "array", "items": STR, "minItems": 2},
+                 "checks": {"type": "array", "items": STR},
+                 "checks_from_person": CHECKS_FROM_PERSON,
                  "depends_on": {"type": "array", "items": STR,
                                 "description": "Task ids of existing parts, or names of parts added in this call."},
                  "review_first": {"type": "boolean"}}}},
@@ -274,7 +312,7 @@ TOOLS = {
     "request_research": tool(
         "request_research",
         "Only when get_requirement shows `research` (the person asked to look for existing projects first), and only "
-        "once you have no more questions: a researcher searches the web for open-source projects and libraries to "
+        "once the direction is settled: a researcher searches the web for open-source projects and libraries to "
         "borrow from, and you plan once it is done. Your session ends with this call.",
         {"focus": {**STR, "description": "One sentence for the researcher, in the language of the requirement: what "
                                          "the person settled in their answers and what is worth looking for. At most "
@@ -307,7 +345,8 @@ TOOLS = {
         "`person`.", {"check_id": STR, "quote": QUOTE}, ("check_id", "quote")),
     "escalate": tool(
         "escalate",
-        "Ask the person to decide. Only you, the planner, can. Use it only when the work cannot go on without a "
+        "Ask the person to decide, once they approved the plan and the work is under way (before that, you talk "
+        "with them through reply). Only you, the planner, can. Use it only when the work cannot go on without a "
         "decision that is not yours: something their words do not settle, or a change that goes beyond what they "
         "asked for. The work it is about stops until they answer. Write the question and the options for someone "
         "who has not seen the code: in the language of their requirement, plain words, no ids like T-1 or C-3, no "
@@ -319,7 +358,10 @@ TOOLS = {
 }
 
 BY_PURPOSE = {
-    ("planner", "plan"): ["get_requirement", "create_plan", "escalate", "request_research"],
+    # v0.12, stage 3 (design 5.13): before the plan the planner talks with the person, a turn per session; once
+    # the direction is settled it plans. Asking is `reply` here: `escalate` is for the work after approval.
+    ("planner", "converse"): ["get_requirement", "get_conversation", "reply"],
+    ("planner", "plan"): ["get_requirement", "get_conversation", "create_plan", "reply", "request_research"],
     ("researcher", "research"): ["get_requirement", "add_reference", "finish_research"],
     # v0.12 (design 5.12): the planner rules on a task's notes, and may change what it planned while it does.
     ("planner", "ruling"): ["get_requirement", "get_task", "rule_note", "dismiss_defect", "extend_rounds",

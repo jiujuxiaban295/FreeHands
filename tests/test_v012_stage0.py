@@ -39,7 +39,7 @@ from freehands import gitops, prompts, tools  # noqa: E402
 from freehands.store import AWAITING, RuleError, Store  # noqa: E402
 from tests import scenarios  # noqa: E402
 from tests.test_flow import FlowCase, git  # noqa: E402
-from tests.test_rules import StoreCase  # noqa: E402
+from tests.test_rules import StoreCase, settle  # noqa: E402
 
 M = "fake:tests.test_v012_stage0:"
 REGISTRY = '# the languages the app speaks\nLANGS = ["en"]\nDEFAULT = "en"\n'
@@ -273,7 +273,7 @@ class PartsConflict(Flow):
         self.assertEqual(self.sessions_of(self.part), ["implement", "resolve"])
         self.assertEqual(self.sessions_of(self.other), ["implement"])
         purposes = [p for p in self.purposes() if p != "align"]
-        self.assertEqual(purposes[:1] + purposes[3:], ["plan", "resolve", "review", "report"], purposes)
+        self.assertEqual(purposes[:2] + purposes[4:], ["converse", "plan", "resolve", "review", "report"], purposes)
 
     def test_the_resolver_saw_the_files_and_what_each_side_was_doing(self):
         (saw,) = self.seen("resolve")
@@ -455,6 +455,7 @@ class OldStore(unittest.TestCase):
         path = os.path.join(self.dir, "old.db")
         s = Store(path)
         rid = s.act("person", "human", "submit_requirement", text="做一个分页函数")["requirement_id"]
+        settle(s, rid)
         tid = s.act("agy", "planner", "create_task", requirement_id=rid, title="t", spec="s", files=["pager.py"],
                     checks=["a", "b"])["task_id"]
         s.act("person", "human", "approve_plan", requirement_id=rid)

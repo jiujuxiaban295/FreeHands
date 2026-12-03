@@ -42,7 +42,7 @@ if ROOT not in sys.path:
 
 from freehands import prompts, tools  # noqa: E402
 from freehands.store import ABORT_OPTION, AWAITING, MAX_NOTED, MAX_REFUSALS, RuleError, Store  # noqa: E402
-from tests.test_rules import CHECKS, StoreCase  # noqa: E402
+from tests.test_rules import CHECKS, StoreCase, settle  # noqa: E402
 from tests.test_v012_stage0 import GREETING, PLANS, Flow as Stage0Flow, bare, evidence, union  # noqa: E402
 
 M = "fake:tests.test_v012_notes:"
@@ -58,9 +58,13 @@ def case() -> str:
 
 def planner(agent) -> str:
     if agent.purpose == "plan":
-        agent.call("get_requirement")
-        made = agent.call("create_plan", summary="做完之后多出法语和德语两种问候。",
-                          tasks=PLANS[os.environ.get("FH_PLAN", "one")])
+        view = agent.call("get_requirement")
+        parts = list(PLANS[os.environ.get("FH_PLAN", "one")])
+        # What the person said in the conversation before the plan (design 5.13) becomes a check that quotes them.
+        said = [t["text"] for t in view["conversation"]["turns"] if t["who"] == "person" and t["kind"] == "say"]
+        if said:
+            parts[0] = {**parts[0], "checks_from_person": [{"text": text, "quote": text} for text in said]}
+        made = agent.call("create_plan", summary="做完之后多出法语和德语两种问候。", tasks=parts)
         return str(len(made["parts"]))
     if agent.purpose == "ruling":
         return ruling(agent)
@@ -82,7 +86,7 @@ def ruling(agent) -> str:
     for n in [n for n in view["notes"] if n["status"] == "open"]:
         answer = n.get("person_asked") if (n.get("person_asked") or {}).get("answered") else None
         if case() == "replace":
-            theirs = next(c for p in req["plans"] for c in p["checks"] if c["source"] == "human" and c["status"] == "active")
+            theirs = next(c for p in req["plans"] for c in p["checks"] if c["from_person"] and c["status"] == "active")
             if not answer:
                 # Three ways round the person's own check, each of which the store must refuse; then the right one.
                 why = "the implementer says the users are teenagers"
@@ -271,7 +275,7 @@ class UnnamedFile(Flow):
 
     def test_it_cost_one_planner_session_and_no_rework_round(self):
         purposes = [p for p in self.purposes() if p != "align"]
-        self.assertEqual(purposes, ["plan", "implement", "ruling", "review", "report"])
+        self.assertEqual(purposes, ["converse", "plan", "implement", "ruling", "review", "report"])
         self.assertEqual(self.store().task("T-1")["round"], 0)
 
 
@@ -487,8 +491,9 @@ class PersonsCheck(Flow):
     def build(self):
         os.environ.update(FH_PLAN="one", FH_CASE="replace")
         self.ok("submit", "让问候支持法语和德语。")
+        self.ok("say", "R-1", self.THEIRS)  # said in the conversation, before the plan (design 5.13)
         self.run_to(3)
-        self.ok("approve", "R-1", "--add", self.THEIRS)
+        self.ok("approve", "R-1")
         self.first = self.run_to(3)
         self.question = self.store().open_decision("R-1")
         self.ok("answer", self.question["id"], "0", "--note", "好，改成 salut 吧")
@@ -508,8 +513,8 @@ class PersonsCheck(Flow):
         s = self.store()
         checks = {c["text"]: c for c in s.checks("T-1", active_only=False)}
         old, new = checks[self.THEIRS], checks["法语的问候用 salut。"]
-        self.assertEqual((old["source"], old["status"], old["replaced_by"], old["void_quote"]),
-                         ("human", "replaced", new["id"], "改成 salut"))
+        self.assertEqual((old["from_person"], old["quote"], old["status"], old["replaced_by"], old["void_quote"]),
+                         (1, self.THEIRS, "replaced", new["id"], "改成 salut"))
         self.assertEqual((new["status"], new["from_person"], new["quote"]), ("active", 1, "改成 salut"))
         self.assertNotIn(self.THEIRS, [c["text"] for c in s.checks("T-1")])
 
@@ -746,16 +751,24 @@ class Guards(StoreCase):
         self.do("planner", "rule_note", task_id=tid, note_id=note, verdict="let_through", reason="the person said go on")
 
 
-def plan_of(case: StoreCase, *parts: dict, approve: dict | None = None) -> tuple[str, dict]:
+def plan_of(case: StoreCase, *parts: dict, said: str = "") -> tuple[str, dict]:
+    """`said`: a turn of the person's in the conversation before the plan (design 5.13). The first part holds it
+    as a check that quotes them: a check that comes from the person's own words."""
     rid = case.submit()
-    ids = case.do("planner", "create_plan", requirement_id=rid, summary="说明", tasks=list(parts))["parts"]
-    case.do("human", "approve_plan", requirement_id=rid, **(approve or {}))
+    tasks = list(parts)
+    if said:
+        case.do("human", "say", requirement_id=rid, text=said)
+        case.do("planner", "get_requirement", requirement_id=rid)
+        settle(case.s, rid)
+        tasks[0] = {**tasks[0], "checks_from_person": [{"text": said, "quote": said}]}
+    ids = case.do("planner", "create_plan", requirement_id=rid, summary="说明", tasks=tasks)["parts"]
+    case.do("human", "approve_plan", requirement_id=rid)
     return rid, ids
 
 
 class Powers(StoreCase):
-    def two(self, **approve) -> tuple[str, str, str]:
-        rid, ids = plan_of(self, bare("a", files=["a.py"]), bare("b", files=["b.py"], depends_on=["a"]), approve=approve)
+    def two(self, said: str = "") -> tuple[str, str, str]:
+        rid, ids = plan_of(self, bare("a", files=["a.py"]), bare("b", files=["b.py"], depends_on=["a"]), said=said)
         return rid, ids["a"], ids["b"]
 
     # --- revise_spec (D14) ----------------------------------------------------------------------
@@ -821,8 +834,8 @@ class Powers(StoreCase):
                                                           check_id="C-99", text="x", reason="r"))
 
     def test_no_agent_drops_changes_or_moves_a_check_the_person_wrote(self):
-        rid, a, b = self.two(add_to={"T-1": ["a 的结果保留两位小数"]})
-        theirs = next(c["id"] for c in self.s.checks(a) if c["source"] == "human")
+        rid, a, b = self.two(said="a 的结果保留两位小数")
+        theirs = next(c["id"] for c in self.s.checks(a) if c["from_person"])
         for op, extra, verb in (("drop", {}, "drop"), ("change", {"text": "三位小数"}, "change"),
                                 ("move", {"part": b}, "move")):
             msg = self.refused("planner", "set_check", requirement_id=rid, op=op, check_id=theirs, reason="r", **extra)
@@ -844,8 +857,8 @@ class Powers(StoreCase):
         self.assertEqual([c["from_person"] for c in seen], [False, False, True])
 
     def test_only_the_persons_later_words_replace_their_check(self):
-        rid, a, b = self.two(add_to={"T-1": ["a 的结果保留两位小数"]})
-        theirs = next(c["id"] for c in self.s.checks(a) if c["source"] == "human")
+        rid, a, b = self.two(said="a 的结果保留两位小数")
+        theirs = next(c["id"] for c in self.s.checks(a) if c["from_person"])
         for quote in ("参数不合法时要报错", "保留两位小数", ""):  # the requirement, the check itself, nothing
             msg = self.refused("planner", "set_check", requirement_id=rid, op="replace", check_id=theirs,
                                text="a 的结果保留三位小数。", reason="r", quote=quote)
@@ -861,8 +874,8 @@ class Powers(StoreCase):
         self.assertEqual((new["text"], new["from_person"], new["quote"]), ("a 的结果保留三位小数。", 1, "可以，三位小数"))
 
     def test_the_option_the_person_picked_counts_as_their_later_words(self):
-        rid, a, b = self.two(add_to={"T-1": ["a 的结果保留两位小数"]})
-        theirs = next(c["id"] for c in self.s.checks(a) if c["source"] == "human")
+        rid, a, b = self.two(said="a 的结果保留两位小数")
+        theirs = next(c["id"] for c in self.s.checks(a) if c["from_person"])
         asked = self.do("planner", "escalate", requirement_id=rid, question="可以改成三位吗？",
                         options=["改成三位小数", "保持两位"])
         self.answer(asked["decision_id"], 0)  # no note: they only picked

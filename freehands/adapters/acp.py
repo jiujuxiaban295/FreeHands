@@ -7,6 +7,9 @@ tools and the allowed kinds are approved once, everything else is rejected. A se
 write gets edits and commands; a read-only session confined by the OS sandbox (a reviewer, which
 must run the tests) gets commands but never edits; any other read-only session only reads.
 
+`Launch.resume_session` (design 5.13) loads an ended session again with `session/load` instead of starting
+a new one (verified on agy 1.5.19, across processes); a load that fails falls back to `session/new`.
+
 `Launch.model` is set with `session/set_model` right after `session/new` (agy 1.5.18 names models
 like `claude-sonnet-5-5-medium`, the thinking level included). A model the agent does not offer
 fails the session: it never runs silently on another model.
@@ -209,12 +212,32 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
 
     command, args = server_spec()
     try:
-        call("initialize", {"protocolVersion": 1, "clientInfo": {"name": "freehands", "version": "0.1.0"},
-                            "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
-                                                   "terminal": False}})
-        session = call("session/new", {"cwd": os.path.abspath(launch.cwd), "mcpServers": [
+        hello = call("initialize", {"protocolVersion": 1, "clientInfo": {"name": "freehands", "version": "0.1.0"},
+                                    "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
+                                                           "terminal": False}})
+        where = {"cwd": os.path.abspath(launch.cwd), "mcpServers": [
             {"name": "onto", "command": command, "args": args,
-             "env": [{"name": k, "value": v} for k, v in launch.mcp_env.items()]}]})
+             "env": [{"name": k, "value": v} for k, v in launch.mcp_env.items()]}]}
+        session = None
+        if launch.resume_session:
+            # Go on from an earlier session (design 5.13). The MCP server is given again: it carries this
+            # session's token, and the earlier one's was revoked. Whatever goes wrong, short of the agent
+            # dying or the time running out, a new session starts instead: the store holds all that was said.
+            if (hello.get("agentCapabilities") or {}).get("loadSession") is False:
+                run.note("the agent cannot load an earlier session; started a new one")
+            else:
+                try:
+                    session = call("session/load", {"sessionId": launch.resume_session, **where})
+                    session["sessionId"] = launch.resume_session
+                    run.resumed = True
+                except RuntimeError as failure:
+                    if gone[0]:
+                        raise
+                    run.note(f"could not load the earlier session ({str(failure)[:160]}); started a new one")
+                # The agent replays the loaded session's turns as updates: they are not this session's work.
+                chunks.clear(), titles.clear(), kinds.clear(), rejected.clear(), run.tools.clear()
+        if session is None:
+            session = call("session/new", where)
         run.session = session.get("sessionId")
         if launch.model:
             offered = [m.get("modelId") for m in (session.get("models") or {}).get("availableModels") or []]
@@ -232,7 +255,7 @@ def run(launch: Launch, agent_cmd: list[str] | None = None, harness: str = "agy"
             return result
 
         turn_start, turn_rejected, turn_calls = len(chunks), len(rejected), len(titles)
-        result = prompt(launch.prompt)
+        result = prompt(launch.resume_prompt or launch.prompt if run.resumed else launch.prompt)
         timed_out = False
         while True:
             # The turn ended. The agent may be waiting on background work, or about to go on by itself:

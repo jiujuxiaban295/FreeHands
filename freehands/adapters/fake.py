@@ -35,10 +35,17 @@ def run(launch: Launch, scenario: str) -> Run:
                 "FREEHANDS_FAKE_PURPOSE": launch.purpose,
                 "FREEHANDS_FAKE_SESSION": session,
                 "FREEHANDS_FAKE_NUDGE": nudge,
+                "FREEHANDS_FAKE_RESUMED": "1" if loaded else "",
+                "FREEHANDS_FAKE_MEMORY": memory_path(launch, session),
                 "FREEHANDS_FAKE_MCP_ENV": json.dumps(launch.mcp_env),
                 "FREEHANDS_FAKE_PATH": os.pathsep.join(sys.path)}
 
-    session = f"fake-{os.getpid()}-{time.time_ns()}"
+    # A session that ended can be loaded again by its id, as a real harness loads one from its own directory
+    # (design 5.13): what the scenario kept in `agent.memory` is the stand-in for what a model remembers. It
+    # lives in a file beside the store; with the file gone, the session cannot be loaded, and a new one starts.
+    asked = launch.resume_session
+    loaded = bool(asked) and os.path.exists(memory_path(launch, asked))
+    session = asked if loaded else f"fake-{os.getpid()}-{time.time_ns()}"
     first = Launch(**{**launch.__dict__, "env": env(session)})
     holder = {"launch": first}
 
@@ -59,7 +66,16 @@ def run(launch: Launch, scenario: str) -> Run:
             part.error = stderr[-1500:]
         return part
 
-    return headless(first, "fake", [sys.executable, SELF], resume, parse)
+    run = headless(first, "fake", [sys.executable, SELF], resume, parse)
+    run.resumed = loaded
+    if asked and not loaded:
+        run.note("could not load the earlier session (no such session); started a new one")
+    return run
+
+
+def memory_path(launch: Launch, session: str) -> str:
+    home = os.path.dirname(launch.mcp_env.get("FREEHANDS_DB") or "") or launch.cwd
+    return os.path.join(home, "fake-sessions", "".join(c for c in session if c.isalnum() or c in "-_") + ".json")
 
 
 class Agent:
@@ -70,6 +86,13 @@ class Agent:
         self.cwd = os.getcwd()
         self.session = os.environ.get("FREEHANDS_FAKE_SESSION", "")
         self.nudge = os.environ.get("FREEHANDS_FAKE_NUDGE", "")  # set when the session is being resumed
+        # An earlier session was loaded: `memory` holds what the scenario kept in it then; else it is empty.
+        self.resumed = bool(os.environ.get("FREEHANDS_FAKE_RESUMED"))
+        self.memory: dict = {}
+        self._memory_path = os.environ.get("FREEHANDS_FAKE_MEMORY", "")
+        if self._memory_path and os.path.exists(self._memory_path):
+            with open(self._memory_path, encoding="utf-8") as f:
+                self.memory = json.load(f)
         self._id = 0
         self.request("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                     "clientInfo": {"name": "fake", "version": "0"}})
@@ -114,6 +137,24 @@ class Agent:
         with open(os.path.join(self.cwd, path), encoding="utf-8") as f:
             return f.read()
 
+    def remember(self) -> None:
+        """Keep `memory` for a later session that loads this one."""
+        if self._memory_path:
+            os.makedirs(os.path.dirname(self._memory_path), exist_ok=True)
+            with open(self._memory_path, "w", encoding="utf-8") as f:
+                json.dump(self.memory, f, ensure_ascii=False)
+
+
+def settle_at_once(agent: Agent) -> str:
+    """What a scenario does in the conversation before the plan when it has nothing to say there (it was written
+    without one, or the test is about something later): it reads the requirement and says the direction is
+    settled, reading the person's words back. A scenario that takes part in the conversation sets
+    `converses = True` on its function and is called for `converse` sessions like for any other."""
+    req = agent.call("get_requirement")
+    said = [t["text"] for t in req["conversation"]["turns"] if t["who"] == "person" and t["text"]]
+    agent.call("reply", kind="settled", reading="\n".join([req["requirement"]["text"], *said]))
+    return "settled"
+
 
 class Refused(Exception):
     pass
@@ -130,7 +171,11 @@ def main() -> None:
                               env={**os.environ, **json.loads(os.environ["FREEHANDS_FAKE_MCP_ENV"])})
     try:
         agent = Agent(server, os.environ["FREEHANDS_FAKE_ROLE"], os.environ["FREEHANDS_FAKE_PURPOSE"])
-        text = scenario(agent) or ""
+        if agent.purpose == "converse" and not getattr(scenario, "converses", False):
+            text = settle_at_once(agent)
+        else:
+            text = scenario(agent) or ""
+        agent.remember()
         print(json.dumps({"type": "final", "text": text}, ensure_ascii=False), flush=True)
     finally:
         server.stdin.close()
