@@ -13,8 +13,9 @@ the work is done or waits for them again; the page polls for the result.
     GET  /api/p/P/requirements                    the project's requirements, and whether it is working
     GET  /api/p/P/requirements/R-1[?log=1]        one requirement's conversation (and the work log)
     POST /api/p/P/requirements      {text}        a new requirement
-    POST /api/p/P/requirements/R-1/approve        {add, drop, edit}
-    POST /api/p/P/requirements/R-1/replan         {note}
+    POST /api/p/P/requirements/R-1/say            {text}    the person's turn in the conversation
+    POST /api/p/P/requirements/R-1/start                    "stop asking, plan with what you have"
+    POST /api/p/P/requirements/R-1/approve                  approve the plan as it is shown
     POST /api/p/P/requirements/R-1/accept         {note}    accept what was delivered
     POST /api/p/P/requirements/R-1/rework         {note}    send a delivery back, saying what is wrong
     POST /api/p/P/decisions/Q-1/answer            {choice, note, check}
@@ -344,11 +345,15 @@ def make_handler(open_projects: Projects):
                     result = store.act(*HUMAN, "submit_requirement", text=body.get("text", ""),
                                        research=body.get("research") is True)
                 elif m2 := re.fullmatch(r"/requirements/(R-\d+)/approve", rest):
-                    result = store.act(*HUMAN, "approve_plan", requirement_id=m2.group(1), add=body.get("add") or [],
-                                       drop=body.get("drop") or [], edit=body.get("edit") or {},
-                                       add_to=body.get("add_to") or {})
-                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/replan", rest):
-                    result = store.act(*HUMAN, "replan", requirement_id=m2.group(1), note=body.get("note", ""))
+                    if any(body.get(key) for key in ("add", "drop", "edit", "add_to")):
+                        # Said plainly rather than dropped in silence: words sent this way would be lost.
+                        return self._json(400, {"error": "批准时不能再加、删或改要求了：把想说的话作为一轮对话发出来"
+                                                         "（say），FreeHands 会据此重新写计划。"})
+                    result = store.act(*HUMAN, "approve_plan", requirement_id=m2.group(1))
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/say", rest):
+                    result = store.act(*HUMAN, "say", requirement_id=m2.group(1), text=body.get("text", ""))
+                elif m2 := re.fullmatch(r"/requirements/(R-\d+)/start", rest):
+                    result = store.act(*HUMAN, "start", requirement_id=m2.group(1))
                 elif m2 := re.fullmatch(r"/requirements/(R-\d+)/accept", rest):
                     result = store.act(*HUMAN, "accept_delivery", requirement_id=m2.group(1), note=body.get("note") or "")
                 elif m2 := re.fullmatch(r"/requirements/(R-\d+)/rework", rest):

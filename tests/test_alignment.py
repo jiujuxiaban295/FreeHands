@@ -129,7 +129,7 @@ class NothingRaised(Flow):
         code, out = self.run_fh()
         self.assertEqual(code, 3, out)  # delivered, waiting for acceptance
         purposes = self.purposes()
-        self.assertEqual(purposes[:3], ["plan", "align", "implement"], purposes)
+        self.assertEqual(purposes[:4], ["converse", "plan", "align", "implement"], purposes)
         self.assertNotIn("settle", purposes)
         self.assertEqual(self.store().alignment("R-1")["status"], "done")
 
@@ -146,7 +146,7 @@ class Adopted(Flow):
 
     def test_the_planner_revised_the_spec_and_the_implementer_worked_from_it(self):
         self.assertEqual(self.code, 3, self.out)
-        self.assertEqual(self.purposes()[:4], ["plan", "align", "settle", "implement"], self.purposes())
+        self.assertEqual(self.purposes()[:5], ["converse", "plan", "align", "settle", "implement"], self.purposes())
         spec = self.part()["spec"]
         self.assertIn(RIGHT, spec)
         self.assertNotIn(WRONG, spec)

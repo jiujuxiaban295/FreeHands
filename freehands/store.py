@@ -18,7 +18,7 @@ Task lifecycle:
     todo -> in_progress -> in_review -> accepted -> merged
                  ^             |
                  +-- rework <--+      any state -> escalated: a question of the system's own waits for a person.
-    todo -> void (the plan was sent back)       escalated -> aborted, or back to where it was.
+    todo -> void (the person spoke instead of approving)   escalated -> aborted, or back to where it was.
     in_progress | rework | in_review, or on its way to developed | in_review | accepted | rework
         -> noted: notes wait for the planner's ruling -> where it was going, or back to rework.
 
@@ -56,6 +56,15 @@ with the conflicted files and the other side marked, an implementer resolves the
 merged (after its own review again, if it has one). Each change records the new files the commit left out
 (`ignored`: caches, logs, big files) and the files it changed that the plan did not name for the task (`unplanned`).
 
+The conversation before the plan (v0.12, stage 3, design 5.13): the person and the planner talk, as many rounds as
+it takes. Every turn is kept verbatim in `turns`. The planner replies (`reply`): it asks, everything it has in one
+turn, and the requirement waits for the person (`talking`); or it says the direction is settled, and its reading
+of what the person wants is kept as a thing of its own (`readings`). The person says a turn (`say`) whenever they
+like before they approve; `start` means "stop asking, plan with what you have", and from then on the store refuses
+the planner's questions until the plan is made. A plan needs a settled direction. A person who does not agree with
+the plan shown says so instead of approving: the plan is voided, the conversation goes on, and the planner plans
+again. Between approval and delivery the person speaks only when asked.
+
 Before the first part of a plan starts (direction 2, design 5.10): an aligner (a reviewer's session, `align`)
 flags conflicts and ambiguities in the parts' specs; the planner (`settle`) adopts each, revising the spec by
 exact replacement, or keeps it. Only opinions: checks are never touched, and nobody asks the person.
@@ -89,6 +98,8 @@ MAX_STALLS = 2  # sessions in a row that leave the state unchanged before the pl
 MAX_REFUSALS = 2  # notes a planner may refuse on one task before it must let the next through or ask the person
 MAX_NOTED = 5  # times a task may stop for the planner, with no person asked about it, before the planner must ask
 MAX_NOTE = 1500  # characters of a note
+MAX_TURN = 6000  # characters of one turn of the planner's in the conversation, and of its reading
+PAGE_CHARS = 8000  # about how much of the conversation get_conversation returns in one call
 NOTE_KINDS = ("info", "ruling", "person")
 # A limit of the system's that reaches the planner as a note. The second time the same one does, the person decides.
 LIMIT_TOPICS = ("failed_fix", "stalled", "rounds")
@@ -180,6 +191,12 @@ CREATE TABLE IF NOT EXISTS memos (
 CREATE TABLE IF NOT EXISTS plan_changes (
     n INTEGER PRIMARY KEY AUTOINCREMENT, requirement_id TEXT NOT NULL REFERENCES requirements(id), task_id TEXT,
     kind TEXT NOT NULL, what TEXT NOT NULL, reason TEXT NOT NULL, ts REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS turns (
+    n INTEGER PRIMARY KEY AUTOINCREMENT, requirement_id TEXT NOT NULL REFERENCES requirements(id),
+    who TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, ts REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS readings (
+    n INTEGER PRIMARY KEY AUTOINCREMENT, requirement_id TEXT NOT NULL REFERENCES requirements(id),
+    text TEXT NOT NULL, after_turn INTEGER NOT NULL, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
     n INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL,
     action TEXT NOT NULL, ok INTEGER NOT NULL, session INTEGER, detail TEXT NOT NULL);
@@ -189,7 +206,11 @@ CREATE TABLE IF NOT EXISTS events (
 ALLOWED = {
     "submit_requirement": {"human"},
     "approve_plan": {"human"},
-    "replan": {"human"},
+    # v0.12, stage 3 (design 5.13): the conversation before the plan.
+    "say": {"human"},
+    "start": {"human"},
+    "reply": {"planner"},
+    "get_conversation": {"planner", "system"},
     "answer_decision": {"human"},
     "get_requirement": {"planner", "reviewer", "researcher", "system"},
     "create_task": {"planner"},
@@ -242,7 +263,7 @@ ALLOWED = {
     "finish_research": {"researcher"},
     "end_research": {"system"},
 }
-READ_ONLY = {"get_requirement", "get_task"}
+READ_ONLY = {"get_requirement", "get_task", "get_conversation"}
 # A handler may return facts for the event log alone under this key: the caller never sees them.
 LOG_ONLY = "_log_only"
 # Actions whose arguments are bound by the session, never chosen by the model.
@@ -250,6 +271,8 @@ BOUND = ("requirement_id", "task_id")
 
 TERMINAL_TASK = {"merged", "aborted", "void"}
 TERMINAL_REQUIREMENT = {"delivered", "aborted"}
+TALKING = "talking"  # the planner asked, and the person has not answered yet (design 5.13)
+BEFORE_APPROVAL = ("draft", TALKING, "awaiting_approval")  # the person and the planner still talk
 AWAITING = "awaiting_acceptance"  # delivered, waiting for the person to accept or send it back (design 5.9)
 OPEN_FEEDBACK = ("open", "asked")  # a send-back not yet taken in: waiting for the planner, or for the person
 ALIGNING = ("aligning", "settling")  # an alignment under way: no part may start (design 5.10)
@@ -428,7 +451,13 @@ class Store:
                 ("checks", "from_person", "INTEGER NOT NULL DEFAULT 0"), ("checks", "quote", "TEXT"),
                 ("checks", "replaced_by", "TEXT"), ("checks", "ts", "REAL"),
                 ("tasks", "redo", "INTEGER NOT NULL DEFAULT 0"), ("tasks", "noted_n", "INTEGER NOT NULL DEFAULT 0"),
-                ("decisions", "role", "TEXT"), ("spec_revisions", "reason", "TEXT"))
+                ("decisions", "role", "TEXT"), ("spec_revisions", "reason", "TEXT"),
+                # v0.12, stage 3: has the planner said the direction is settled since the person last spoke; did the
+                # person say "start"; the last turn the planner read; a session that loaded an earlier one. A
+                # requirement of an older store has no conversation: it reads as "not settled, nothing said".
+                ("requirements", "settled", "INTEGER NOT NULL DEFAULT 0"),
+                ("requirements", "start_now", "INTEGER NOT NULL DEFAULT 0"),
+                ("requirements", "read_turn", "INTEGER NOT NULL DEFAULT 0"), ("sessions", "resumed", "INTEGER"))
 
     def _missing_columns(self) -> list[tuple[str, str, str]]:
         have: dict[str, set[str]] = {}
@@ -640,6 +669,9 @@ class Store:
         words = [] if since is not None else [self._requirement(requirement_id)["text"]]
         words += [r["text"] for r in self._all("SELECT text FROM notes WHERE requirement_id = ? AND ts > ?",
                                                requirement_id, after)]
+        # Every turn the person said in the conversation (v0.12, stage 3), verbatim.
+        words += [r["text"] for r in self._all("SELECT text FROM turns WHERE requirement_id = ? AND who = 'person' "
+                                               "AND kind = 'say' AND ts > ?", requirement_id, after)]
         for d in self._all("SELECT note, choice, role FROM decisions WHERE requirement_id = ? AND status = 'answered' "
                            "AND kind IS NULL AND answered_at > ?", requirement_id, after):
             words.append(d["note"])
@@ -669,8 +701,103 @@ class Store:
                             "from what a person wrote")
         if not any(quote in words for words in self._human_words(requirement_id)):
             raise RuleError("the quote is not copied exactly from the requirement or from anything a person "
-                            "wrote (notes, answers, checks of source `human`). Copy the words, do not paraphrase.")
+                            "wrote (their turns in the conversation, notes, answers, checks of source `human`). Copy "
+                            "the words, do not paraphrase.")
         return quote
+
+    # --- the conversation (v0.12, stage 3, design 5.13) ------------------------------------------------
+
+    def _turn(self, rid: str, who: str, kind: str, text: str) -> int:
+        """One turn of the conversation, kept exactly as it was said. Nothing ever changes a turn."""
+        return self.db.execute("INSERT INTO turns (requirement_id, who, kind, text, ts) VALUES (?,?,?,?,?)",
+                               (rid, who, kind, text, time.time())).lastrowid
+
+    def _last_said(self, rid: str) -> int:
+        """The number of the person's latest spoken turn (0: they have said nothing since the requirement)."""
+        return self._one("SELECT MAX(n) AS n FROM turns WHERE requirement_id = ? AND who = 'person' AND kind = 'say'",
+                         rid)["n"] or 0
+
+    def _heard(self, rid: str) -> None:
+        """The planner acts on the conversation only once it has read all of it: the person may say a turn while
+        a session of the planner's is under way."""
+        if self._last_said(rid) > self._requirement(rid)["read_turn"]:
+            raise RuleError("the person said something since you last read the conversation: call get_requirement "
+                            "(or get_conversation), take their words in, and then go on")
+
+    def _read_by_planner(self, ctx: Ctx, rid: str) -> None:
+        if ctx.role == "planner":
+            self.db.execute("UPDATE requirements SET read_turn = (SELECT COALESCE(MAX(n), 0) FROM turns WHERE "
+                            "requirement_id = ?) WHERE id = ?", (rid, rid))
+
+    def _settled(self, rid: str) -> None:
+        """A plan (and the research before it) needs a direction the planner said is settled, after everything
+        the person said: its reading of the requirement is then on record (design 5.13)."""
+        self._heard(rid)
+        req = self._requirement(rid)
+        if not req["settled"]:
+            raise RuleError("say first that the direction is settled: call reply (kind `settled`) with `reading`, "
+                            "what you understand the person wants. "
+                            + ("The person said to start: put every assumption you make into the reading, and into "
+                               "the plan's summary." if req["start_now"] else
+                               "If something that would change the plan is still open, ask it with reply (kind "
+                               "`ask`) instead."))
+
+    def _reading(self, rid: str) -> str | None:
+        row = self._one("SELECT text FROM readings WHERE requirement_id = ? ORDER BY n DESC LIMIT 1", rid)
+        return row["text"] if row else None
+
+    def _conversation(self, rid: str) -> list[dict]:
+        """Everything the person and FreeHands said to each other on one requirement, in the order it was said:
+        the turns before the plan, and the questions asked later with their answers. One conversation, read from
+        where each fact is kept (`turns`, `decisions`), so it cannot drift from them. `i` counts from 1 and never
+        changes for an entry: later entries are only ever added after it."""
+        said = [{"ts": t["ts"], "who": t["who"], "kind": t["kind"], "text": t["text"], "turn": t["n"]}
+                for t in self._all("SELECT * FROM turns WHERE requirement_id = ? ORDER BY n", rid)]
+        for d in self._all("SELECT * FROM decisions WHERE requirement_id = ? AND kind IS NULL ORDER BY raised_at", rid):
+            who = "planner" if d["role"] == "planner" else "system"
+            said.append({"ts": d["raised_at"], "who": who, "kind": "question", "text": d["question"],
+                         "options": json.loads(d["options"]), "decision_id": d["id"],
+                         "answered": d["status"] == "answered" and not (d["choice"] or "").startswith("closed:")})
+            if said[-1]["answered"]:
+                said.append({"ts": d["answered_at"] or d["raised_at"], "who": "person", "kind": "answer",
+                             "text": d["note"] or "", "choice": d["choice"], "decision_id": d["id"]})
+        said.sort(key=lambda e: e["ts"])
+        return [dict(e, i=i + 1) for i, e in enumerate(said)]
+
+    def _conversation_view(self, rid: str) -> dict:
+        """The conversation as an agent reads it. The newest turns come last, and the whole is the last thing in
+        get_requirement: a harness that cuts a long tool result down to its beginning and end still shows them."""
+        req = self._requirement(rid)
+        turns = []
+        for e in self._conversation(rid):
+            turn = {"i": e["i"], "who": e["who"], "kind": e["kind"], "text": e["text"]}
+            for key in ("options", "choice", "answered"):
+                if key in e:
+                    turn[key] = e[key]
+            turns.append(turn)
+        return {"person_said_start": bool(req["start_now"]), "direction_settled": bool(req["settled"]),
+                "waits_for": {"draft": "the planner", TALKING: "the person", "awaiting_approval": "the person"}.get(
+                    req["status"]),
+                "your_reading": self._reading(rid), "turns": turns}
+
+    def _get_conversation(self, ctx, after: int = 0) -> dict:
+        """The conversation in pages, for a session that could not read all of it in get_requirement: the turns
+        after number `after`, about PAGE_CHARS characters of them, and where to go on from."""
+        rid = self._req_of(ctx)
+        view = self._conversation_view(rid)
+        page, size = [], 0
+        for turn in view["turns"]:
+            if turn["i"] <= after:
+                continue
+            if page and size + len(turn["text"]) > PAGE_CHARS:
+                break
+            page.append(turn)
+            size += len(turn["text"])
+        more = page[-1]["i"] if page and page[-1]["i"] < len(view["turns"]) else None
+        if more is None:  # read to the end: nothing the person said is news to the planner any more
+            self._read_by_planner(ctx, rid)
+        return {**{k: v for k, v in view.items() if k != "turns"}, "turns": page, "more_after": more,
+                "of": len(view["turns"])}
 
     # --- notes to the planner (v0.12, design 5.12) ---------------------------------------------------
 
@@ -785,6 +912,33 @@ class Store:
                         (cid, task_id, text, source, int(bool(quote)), quote, time.time()))
         return cid
 
+    def _part_checks(self, rid: str, part: dict, label: str, problems: list[str]) -> list[tuple[str, str | None]]:
+        """The acceptance checks of one part of a plan, as (text, quote). A check may come with the person's own
+        words it is drawn from (`checks_from_person`: objects with `text` and `quote`; such an object is taken
+        among `checks` too): the store verifies the quote, and the check is then the person's, which no agent can
+        drop or change later. What is wrong goes into `problems`."""
+        out: list[tuple[str, str | None]] = []
+        own, theirs = part.get("checks"), part.get("checks_from_person", [])
+        if not isinstance(own, list) and "checks" in part or not isinstance(theirs, list):
+            problems.append(f"{label}: `checks` and `checks_from_person` must be lists")
+            return out
+        for entry in [*(own or []), *theirs]:
+            if isinstance(entry, str):
+                if entry.strip():
+                    out.append((entry.strip(), None))
+            elif isinstance(entry, dict) and isinstance(entry.get("text"), str) and entry["text"].strip() \
+                    and isinstance(entry.get("quote"), str):
+                try:
+                    out.append((entry["text"].strip(), self._check_quote(rid, entry["quote"])))
+                except RuleError as refusal:
+                    problems.append(f"{label}, the check \"{entry['text'].strip()[:40]}\": {refusal}")
+            else:
+                problems.append(f"{label}: a check is a sentence, or an object with `text` and `quote` (the person's "
+                                "words it is drawn from, copied exactly)")
+        if len(out) < 2 and not any(label in p for p in problems):
+            problems.append(f"{label} needs at least two acceptance checks the reviewer can test one by one")
+        return out
+
     def _clean_files(self, files: list[str]) -> list[str]:
         """Normalised the same way owns() normalises what it is asked about, so a listed file always matches."""
         cleaned = []
@@ -866,73 +1020,65 @@ class Store:
                         (rid, text, time.time(), int(research)))  # stored exactly as typed
         return {"requirement_id": rid, "status": "draft", "research": research}
 
-    def _approve_plan(self, ctx, add: list[str] | None = None, drop: list[str] | None = None,
-                      edit: dict[str, str] | None = None, add_to: dict[str, list[str]] | None = None) -> dict:
-        """Accept the plan, optionally changing its checks first. Checks a person adds or rewrites
-        are stored as typed and carry source `human`."""
+    def _approve_plan(self, ctx) -> dict:
+        """The person accepts the plan as it is shown. Nothing can be added, dropped or edited here (v0.12,
+        stage 3): a person who wants something else says so (`say`), and the planner plans again with it."""
         rid = ctx.requirement_id
         req = self._requirement(rid)
         if req["status"] != "awaiting_approval":
             raise RuleError(f"requirement {rid} is `{req['status']}`; only a plan awaiting approval can be approved")
-        tasks = self._active_tasks(rid)
-        task_ids = {t["id"] for t in tasks}
-
-        def own_check(check_id):
-            row = self._one("SELECT * FROM checks WHERE id = ? AND status = 'active'", check_id)
-            if row is None or row["task_id"] not in task_ids:
-                raise RuleError(f"{check_id} is not an active check of this plan")
-            return row
-
-        for check_id in drop or []:
-            own_check(check_id)
-            self.db.execute("UPDATE checks SET status = 'dropped' WHERE id = ?", (check_id,))
-        for check_id, text in (edit or {}).items():
-            own_check(check_id)
-            if not text.strip():
-                raise RuleError("an edited check needs text; drop it instead")
-            self.db.execute("UPDATE checks SET text = ?, source = 'human' WHERE id = ?", (text, check_id))
-        added = []
-        # A person who approves from the summary does not see the parts (2026-11-29). A line they add to a plan
-        # of parts goes to the last part nothing else waits for: it is built after the others, and the review
-        # of the whole answers to every part's checks, so the line is checked across all the files.
-        needed = {d for t in tasks for d in json.loads(t["depends_on"] or "[]")}
-        last = next((t["id"] for t in reversed(tasks) if t["id"] not in needed), tasks[-1]["id"] if tasks else None)
-        for text in add or []:
-            if not text.strip():
-                raise RuleError("an added check needs text")
-            target = ctx.task_id or last
-            if target not in task_ids:
-                raise RuleError(f"{target} is not a part of this plan")
-            added.append(self._new_check(target, text, "human"))
-        for target, texts in (add_to or {}).items():  # a plan of parts: new checks, each for the part it names
-            if target not in task_ids:
-                raise RuleError(f"{target} is not a part of this plan")
-            for text in texts:
-                if not text.strip():
-                    raise RuleError("an added check needs text")
-                added.append(self._new_check(target, text, "human"))
-        for t in tasks:
-            n = self._one("SELECT COUNT(*) AS n FROM checks WHERE task_id = ? AND status = 'active'", t["id"])["n"]
-            if n < 2:
-                raise RuleError(f"task {t['id']} would be left with {n} acceptance check(s); it needs at least two")
         self.db.execute("UPDATE requirements SET status = 'approved' WHERE id = ?", (rid,))
-        return {"requirement_id": rid, "status": "approved", "added": added}
+        return {"requirement_id": rid, "status": "approved"}
 
-    def _replan(self, ctx, note: str) -> dict:
-        """Send the plan back. The person's reason is kept verbatim; the old tasks are voided, not deleted."""
+    def _say(self, ctx, text: str) -> dict:
+        """A turn of the person's in the conversation, stored exactly as typed (design 5.13). Before the plan is
+        approved they may speak whenever they like: to answer the planner, to add something unasked, or, with a
+        plan shown, to say what they do not agree with. That plan is then voided (kept, not deleted), and the
+        planner goes on from their words. After approval they speak when asked, and once the work is delivered."""
         rid = ctx.requirement_id
         req = self._requirement(rid)
-        if req["status"] != "awaiting_approval":
-            raise RuleError(f"requirement {rid} is `{req['status']}`; only a plan awaiting approval can be sent back")
-        if not note.strip():
-            raise RuleError("say why the plan should be redone; the planner reads exactly what you write")
-        nid = self._next_id("N", "notes")
-        self.db.execute("INSERT INTO notes (id, requirement_id, kind, text, ts) VALUES (?,?, 'replan', ?, ?)",
-                        (nid, rid, note, time.time()))
-        voided = [t["id"] for t in self._active_tasks(rid)]
-        self.db.execute("UPDATE tasks SET status = 'void' WHERE requirement_id = ? AND status != 'void'", (rid,))
-        self.db.execute("UPDATE requirements SET status = 'draft' WHERE id = ?", (rid,))
-        return {"requirement_id": rid, "status": "draft", "note_id": nid, "voided": voided}
+        status = req["status"]
+        if status == "approved":
+            raise RuleError(f"the plan of {rid} is approved and the work is under way: FreeHands asks when it needs "
+                            "you to decide something, and once the work is delivered you accept it or send it back "
+                            "with what is wrong")
+        if status == AWAITING:
+            raise RuleError(f"{rid} is delivered: accept it, or send it back saying what is wrong (send_back)")
+        if status in TERMINAL_REQUIREMENT:
+            raise RuleError(f"requirement {rid} is finished; write what you want as a new requirement")
+        if self._open_on(rid, None):
+            raise RuleError(f"a question on {rid} waits for your answer; answer it first")
+        if not text.strip():
+            raise RuleError("say something; the planner reads exactly what you write")
+        n = self._turn(rid, "person", "say", text)  # exactly as typed
+        voided = []
+        if status == "awaiting_approval":
+            # The plan shown is not the one they want. Nothing was built on it; the planner makes a new one.
+            voided = [t["id"] for t in self._active_tasks(rid)]
+            self.db.execute("UPDATE tasks SET status = 'void' WHERE requirement_id = ? AND status != 'void'", (rid,))
+        # Their words reopen the conversation: the direction is not settled until the planner has taken them in,
+        # and a "start" said earlier was about the plan that was made since.
+        self.db.execute("UPDATE requirements SET status = 'draft', settled = 0, start_now = ? WHERE id = ?",
+                        (0 if status == "awaiting_approval" else req["start_now"], rid))
+        return {"requirement_id": rid, "status": "draft", "turn": n, "voided": voided}
+
+    def _start(self, ctx) -> dict:
+        """The person says "start": stop asking, plan with what you have (design 5.13). From now until the plan
+        is made the store refuses the planner's questions; the planner writes its assumptions into the plan's
+        summary, and the person still approves the plan."""
+        rid = ctx.requirement_id
+        req = self._requirement(rid)
+        if req["status"] == "awaiting_approval":
+            raise RuleError(f"the plan for {rid} is there already: approve it, or say what should change")
+        if req["status"] not in ("draft", TALKING):
+            raise RuleError(f"requirement {rid} is `{req['status']}`; \"start\" is said before the plan is made")
+        if self._open_on(rid, None):
+            raise RuleError(f"a question on {rid} waits for your answer; answer it first")
+        if req["start_now"]:
+            raise RuleError(f"you said \"start\" on {rid} already; the plan is being made")
+        n = self._turn(rid, "person", "start", "")
+        self.db.execute("UPDATE requirements SET status = 'draft', start_now = 1 WHERE id = ?", (rid,))
+        return {"requirement_id": rid, "status": "draft", "turn": n, "start": True}
 
     def _restore_voided(self, note_id: str) -> None:
         """A send-back that leads to no rework here gives back the checks it voided (design 5.9, C12)."""
@@ -1086,6 +1232,52 @@ class Store:
 
     # --- the planner -------------------------------------------------------------------------
 
+    def _reply(self, ctx, kind: str, text: str = "", reading: str = "") -> dict:
+        """The planner's turn in the conversation before the plan (design 5.13).
+
+            ask      `text`, said to the person: everything the planner needs to ask, in one turn. The
+                     requirement then waits for the person. Refused once the person said "start".
+            settled  the direction is settled (not every detail): `reading` is what the planner understands the
+                     person wants, kept as a thing of its own. The plan comes next.
+        """
+        rid = self._req_of(ctx)
+        req = self._requirement(rid)
+        if req["status"] == TALKING:
+            raise RuleError("you asked already, and the person has not answered yet; end your session")
+        if req["status"] != "draft":
+            raise RuleError(f"requirement {rid} is `{req['status']}`; you talk with the person this way only before "
+                            "the plan is made" + ("; to ask them something now, call escalate"
+                                                  if req["status"] == "approved" else ""))
+        if self._open_on(rid, None):
+            raise RuleError("a question to a person on this requirement is still open; wait for the answer")
+        if kind not in ("ask", "settled"):
+            raise RuleError("`kind` must be ask or settled")
+        self._heard(rid)
+        if kind == "ask":
+            if req["start_now"]:
+                raise RuleError("the person said to start: ask nothing more before the plan. Call reply with kind "
+                                "`settled` and your reading of the requirement, plan with what you have, and state "
+                                "every assumption you made in the plan's summary, so they can correct it when they "
+                                "read the plan")
+            if not text.strip():
+                raise RuleError("write `text`: what you ask the person, everything in this one turn")
+            if len(text) > MAX_TURN:
+                raise RuleError(f"`text` is at most {MAX_TURN} characters; ask only what would change the plan")
+            n = self._turn(rid, "planner", "ask", text.strip())
+            self.db.execute("UPDATE requirements SET status = ?, settled = 0 WHERE id = ?", (TALKING, rid))
+            return {"status": TALKING, "turn": n,
+                    "note": "The person answers now; end your session. Their answer reaches you in the next one."}
+        if not reading.strip():
+            raise RuleError("write `reading`: what you understand the person wants, in your own words, with every "
+                            "assumption you make where they left something open")
+        if len(reading) > MAX_TURN:
+            raise RuleError(f"`reading` is at most {MAX_TURN} characters")
+        self.db.execute("INSERT INTO readings (requirement_id, text, after_turn, ts) VALUES (?,?,?,?)",
+                        (rid, reading.strip(), self._one("SELECT COALESCE(MAX(n), 0) AS n FROM turns WHERE "
+                                                         "requirement_id = ?", rid)["n"], time.time()))
+        self.db.execute("UPDATE requirements SET settled = 1 WHERE id = ?", (rid,))
+        return {"status": "draft", "direction_settled": True, "note": "The plan comes next (create_plan)."}
+
     def _get_requirement(self, ctx) -> dict:
         rid = ctx.requirement_id or self._req_of(ctx)
         req = dict(self._requirement(rid))
@@ -1093,6 +1285,9 @@ class Store:
             row = self._one("SELECT * FROM research WHERE requirement_id = ?", rid)
             return {"requirement": {"id": rid, "text": req["text"]},
                     "human_answers": self._answers(rid, None, every=True),
+                    "person_said": [t["text"] for t in self._all(
+                        "SELECT text FROM turns WHERE requirement_id = ? AND who = 'person' AND kind = 'say' "
+                        "ORDER BY n", rid)],
                     "focus": row["focus"] if row else None, "references": self._refs(rid)}
         plans = []
         for t in self._all("SELECT * FROM tasks WHERE requirement_id = ? ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)", rid):
@@ -1155,6 +1350,11 @@ class Store:
             old = self._requirement(row["follows"])
             view["follows"] = {"id": old["id"], "text": old["text"], "plan_summary": old["summary"],
                                "report": old["report"]}
+        # Design 5.13: what the person and FreeHands said to each other, the newest turn at the very end.
+        view["conversation"] = self._conversation_view(rid)
+        if ctx.role != "planner":
+            del view["conversation"]["your_reading"]  # the planner's own; the system hands it on when it must
+        self._read_by_planner(ctx, rid)
         return view
 
     def _create_task(self, ctx, title: str, spec: str, files: list[str], checks: list[str], summary: str = "") -> dict:
@@ -1166,6 +1366,7 @@ class Store:
             raise RuleError("a question to a person on this requirement is still open; wait for the answer")
         if self._active_tasks(rid):
             raise RuleError("this requirement already has its task; version 1 allows exactly one task per requirement")
+        self._settled(rid)
         self._research_first(rid)
         if not title.strip() or not spec.strip():
             raise RuleError("a task needs a title and a spec")
@@ -1194,11 +1395,14 @@ class Store:
         rid = self._req_of(ctx)
         req = self._requirement(rid)
         if req["status"] != "draft":
-            raise RuleError(f"requirement {rid} is `{req['status']}`; a plan is made only while it is `draft`")
+            raise RuleError(f"requirement {rid} is `{req['status']}`; a plan is made only while it is `draft`"
+                            + (": you asked the person, and they have not answered yet; end your session"
+                               if req["status"] == TALKING else ""))
         if self._open_on(rid, None):
             raise RuleError("a question to a person on this requirement is still open; wait for the answer")
         if self._active_tasks(rid):
             raise RuleError("this requirement already has its plan")
+        self._settled(rid)
         self._research_first(rid)
         problems = []
         if not summary.strip():
@@ -1219,16 +1423,14 @@ class Store:
                 if not isinstance(t.get(key), str) or not t[key].strip():
                     problems.append(f"part {label} needs a `{key}`")
             files = self._hint_files(t.get("files"))  # optional, and never a reason to refuse (v0.12)
-            checks = t.get("checks")
-            if not isinstance(checks, list) or len([c for c in checks if isinstance(c, str) and c.strip()]) < 2:
-                problems.append(f"part {label} needs at least two acceptance checks the reviewer can test one by one")
+            checks = self._part_checks(rid, t, f"part {label}", problems)
             deps = t.get("depends_on", [])
             if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
                 problems.append(f"part {label}: `depends_on` must be a list of part names")
                 deps = []
             if not isinstance(t.get("review_first", False), bool):
                 problems.append(f"part {label}: `review_first` must be true or false")
-            parts[name or label] = {"t": t, "files": files, "deps": [d.strip() for d in deps]}
+            parts[name or label] = {"t": t, "files": files, "deps": [d.strip() for d in deps], "checks": checks}
         for name, p in parts.items():
             for d in p["deps"]:
                 if d not in parts:
@@ -1252,8 +1454,8 @@ class Store:
                             (ids[name], rid, p["t"]["title"].strip(), p["t"]["spec"].strip(),
                              json.dumps(p["files"], ensure_ascii=False), ROUND_LIMIT, name,
                              int(bool(p["t"].get("review_first")))))
-            for text in [c for c in p["t"]["checks"] if isinstance(c, str) and c.strip()]:
-                self._new_check(ids[name], text.strip(), "planner")
+            for text, quote in p["checks"]:
+                self._new_check(ids[name], text, "planner", quote)
         for name in names:
             self.db.execute("UPDATE tasks SET depends_on = ? WHERE id = ?",
                             (json.dumps([ids[d] for d in parts[name]["deps"]]), ids[name]))
@@ -1869,16 +2071,14 @@ class Store:
             for key in ("title", "spec"):
                 if not isinstance(t.get(key), str) or not t[key].strip():
                     problems.append(f"new part {label} needs a `{key}`")
-            checks = t.get("checks")
-            if not isinstance(checks, list) or len([c for c in checks if isinstance(c, str) and c.strip()]) < 2:
-                problems.append(f"new part {label} needs at least two acceptance checks")
+            checks = self._part_checks(rid, t, f"new part {label}", problems)
             deps = t.get("depends_on", [])
             if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
                 problems.append(f"new part {label}: `depends_on` must be a list of part ids or new parts' names")
                 deps = []
             if not isinstance(t.get("review_first", False), bool):
                 problems.append(f"new part {label}: `review_first` must be true or false")
-            new[name or label] = {"t": t, "deps": [d.strip() for d in deps]}
+            new[name or label] = {"t": t, "deps": [d.strip() for d in deps], "checks": checks}
         for tid in depends:
             t = by_id.get(tid)
             if t is None:
@@ -1920,8 +2120,8 @@ class Store:
                             (ids[name], rid, p["t"]["title"].strip(), p["t"]["spec"].strip(),
                              json.dumps(self._hint_files(p["t"].get("files")), ensure_ascii=False), ROUND_LIMIT, name,
                              int(bool(p["t"].get("review_first")))))
-            for text in [c for c in p["t"]["checks"] if isinstance(c, str) and c.strip()]:
-                self._new_check(ids[name], text.strip(), "planner")
+            for text, quote in p["checks"]:
+                self._new_check(ids[name], text, "planner", quote)
         for node, deps in graph.items():
             if node in new or node in depends:
                 self.db.execute("UPDATE tasks SET depends_on = ? WHERE id = ?",
@@ -1985,9 +2185,8 @@ class Store:
             return
         row = self._one("SELECT status FROM research WHERE requirement_id = ?", rid)
         if row is None:
-            raise RuleError("the person asked to look for existing projects before the plan. Ask your questions first "
-                            "if you have any; once you have none left, call request_research with one sentence of "
-                            "focus, and end your session. You plan once the research is in.")
+            raise RuleError("the person asked to look for existing projects before the plan: call request_research "
+                            "with one sentence of focus, and end your session. You plan once the research is in.")
         if row["status"] == "researching":
             raise RuleError("the research is under way; end your session, you plan once it is in")
 
@@ -2000,6 +2199,7 @@ class Store:
             raise RuleError("the person did not ask for research on this requirement; make the plan")
         if self._open_on(rid, None):
             raise RuleError("a question to a person on this requirement is still open; wait for the answer")
+        self._settled(rid)
         if self._one("SELECT 1 FROM research WHERE requirement_id = ?", rid):
             raise RuleError("the research was asked for already (see `research` in get_requirement); there is one "
                             "per requirement")
@@ -2099,6 +2299,11 @@ class Store:
             "acceptance_checks": self._checks_of(task),
             # The integration task may rewrite every part: it sees what the person answered on each of them.
             "human_answers": self._answers(req["id"], task["id"], every=task["kind"] == "integration"),
+            # What the person and the planner said before the plan (design 5.13): the person's turns are their
+            # own words, as the requirement text is.
+            "conversation": [{"who": t["who"], "text": t["text"]} for t in self._all(
+                "SELECT who, text FROM turns WHERE requirement_id = ? AND kind IN ('say', 'ask') ORDER BY n",
+                req["id"])],
             "defects": [dict(d, from_person=bool(d["from_person"])) for d in self._all(
                 "SELECT id, check_id, file, summary, status, failed_fixes, fix_note, verify_note, dispute_reason, "
                 "ruling_note, from_person FROM defects WHERE task_id = ? AND status != 'closed' "
@@ -2472,6 +2677,11 @@ class Store:
         rid = self._req_of(ctx)
         if self._requirement(rid)["status"] in TERMINAL_REQUIREMENT:
             raise RuleError(f"requirement {rid} is finished")
+        if ctx.role == "planner" and self._requirement(rid)["status"] in BEFORE_APPROVAL:
+            raise RuleError("before the person approved the plan you talk with them in the conversation: ask with "
+                            "reply (kind `ask`), everything in one turn"
+                            + ("; the person said to start, so ask nothing more and plan with what you have"
+                               if self._requirement(rid)["start_now"] else ""))
         if not question.strip():
             raise RuleError("write the question")
         if (detail or redo) and ctx.role != "system":
@@ -2580,8 +2790,12 @@ class Store:
             "SELECT id FROM refs WHERE requirement_id = ? ORDER BY id", rid)
         notes = self._all("SELECT id, status FROM memos WHERE requirement_id = ? AND kind != 'info' ORDER BY id", rid)
         amended = self._one("SELECT COUNT(*) AS n FROM plan_changes WHERE requirement_id = ?", rid)["n"]
+        # v0.12, stage 3: a turn said, by either side, and a direction settled.
+        talked = [req["settled"], req["start_now"],
+                  self._one("SELECT COUNT(*) AS n FROM turns WHERE requirement_id = ?", rid)["n"],
+                  self._one("SELECT COUNT(*) AS n FROM readings WHERE requirement_id = ?", rid)["n"]]
         return json.dumps([req["status"], bool(req["report"]), tasks, defects, decisions, feedback, aligned,
-                           researched, notes, amended])
+                           researched, notes, amended, talked])
 
     def _begin_session(self, ctx, agent: str, role: str, purpose: str, harness: str = "") -> dict:
         """Issue a token for a new session and revoke the earlier ones on the same work: on the same task
@@ -2627,7 +2841,8 @@ class Store:
 
     def _end_session(self, ctx, token: str, ok: bool, harness_session: str | None = None, seconds: float = 0,
                      tokens_in: int = 0, tokens_cached: int = 0, tokens_out: int = 0, final_text: str = "",
-                     error: str = "", limited: str = "", resets_at: float | None = None, limit_text: str = "") -> dict:
+                     error: str = "", limited: str = "", resets_at: float | None = None, limit_text: str = "",
+                     resumed: bool = False) -> dict:
         """Close a session, record whether it moved anything, and ask a person after too many that did not.
         A session that hit its account's usage limit pauses that harness instead (design 8.6)."""
         s = self._one("SELECT * FROM sessions WHERE token = ?", token)
@@ -2645,9 +2860,9 @@ class Store:
             progressed = False
         self.db.execute("UPDATE sessions SET valid = 0, ended = ?, state_after = ?, progressed = ?, ok = ?, "
                         "harness_session = ?, seconds = ?, tokens_in = ?, tokens_cached = ?, tokens_out = ?, "
-                        "final_text = ?, error = ? WHERE token = ?",
+                        "final_text = ?, error = ?, resumed = ? WHERE token = ?",
                         (time.time(), after, int(progressed), int(ok), harness_session, seconds, tokens_in,
-                         tokens_cached, tokens_out, final_text[-4000:], error[-2000:], token))
+                         tokens_cached, tokens_out, final_text[-4000:], error[-2000:], int(resumed), token))
         result = {"progressed": progressed}
         if limited:
             if limited not in ("timed", "balance"):
@@ -2901,6 +3116,21 @@ class Store:
     def integration(self, rid: str) -> dict | None:
         row = self._integration(rid)
         return dict(row) if row else None
+
+    def turns(self, rid: str) -> list[dict]:
+        """The turns of the conversation before the plan, verbatim, oldest first (design 5.13)."""
+        return self._all("SELECT * FROM turns WHERE requirement_id = ? ORDER BY n", rid)
+
+    def conversation(self, rid: str) -> list[dict]:
+        """Everything the person and FreeHands said to each other: the turns, and the later questions and answers."""
+        return self._conversation(rid)
+
+    def reading(self, rid: str) -> str | None:
+        """The planner's latest reading of the requirement, said when it found the direction settled."""
+        return self._reading(rid)
+
+    def readings(self, rid: str) -> list[dict]:
+        return self._all("SELECT * FROM readings WHERE requirement_id = ? ORDER BY n", rid)
 
     def notes(self, rid: str) -> list[dict]:
         return self._all("SELECT * FROM notes WHERE requirement_id = ? ORDER BY ts", rid)

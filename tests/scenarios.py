@@ -5,7 +5,7 @@ Knobs come from environment variables the test sets, so one module serves every 
 
     FH_REVIEW_MODE   strict (default) | picky (files a new defect every round) | approve
     FH_IMPL_MODE     honest (default) | dispute (leaves a note against every defect) | lazy (does nothing)
-    FH_PLAN_MODE     task (default) | ask (asks a question first) | lazy (does nothing)
+    FH_PLAN_MODE     task (default) | ask (asks the person first, in the conversation) | lazy (does nothing)
     FH_RULING_MODE   dismiss (default) | uphold | extend | escalate (asks the person, then carries their answer out)
 """
 
@@ -20,6 +20,7 @@ GOOD = ("def paginate(items, page, size):\n"
         "    return items[(page - 1) * size:page * size]\n")
 TESTS = "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n"
 REQUIREMENT = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开始，参数不合法时要报错。"
+QUESTION = "非法参数时抛 ValueError 还是 TypeError？"
 
 
 def mode(name: str, default: str) -> str:
@@ -39,13 +40,16 @@ def plan(agent) -> str:
     m = mode("FH_PLAN_MODE", "task")
     if m == "lazy":
         return "I could not decide."
-    if m == "ask" and not req["human_answers"]:
-        agent.call("escalate", question="非法参数时抛 ValueError 还是 TypeError？", options=["ValueError", "TypeError"])
+    # Design 5.13: before the plan the planner talks with the person, a turn at a time. (In `converse` sessions the
+    # fake settles for this planner; what it asks, it asks from the plan session, which may also reply.)
+    said = [t["text"] for t in req["conversation"]["turns"] if t["who"] == "person" and t["kind"] == "say"]
+    if m == "ask" and not said and not req["conversation"]["person_said_start"]:
+        agent.call("reply", kind="ask", text=QUESTION)
         return "asked"
     checks = ["按页码取出这一页的内容，页码从 1 开始，每页条数由调用方给定。",
               "页码或每页条数小于 1 时抛出 ValueError，而不是返回空列表。"]
-    if req["plans"]:  # an earlier plan was sent back: answer the person's note
-        checks.append("Revised after: " + req["human_notes"][-1]["text"])
+    if req["plans"]:  # the person did not agree with an earlier plan: answer what they said
+        checks.append("Revised after: " + said[-1])
     result = agent.call("create_task", title="分页函数 paginate", spec="Write paginate() in pager.py with tests.",
                         files=["pager.py", "test_pager.py"], checks=checks,
                         summary="我会在 pager.py 里写一个分页函数：给它一个列表、页码和每页条数，它返回这一页的内容，"

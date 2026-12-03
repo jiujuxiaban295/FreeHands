@@ -82,27 +82,48 @@ class PlanGoal(GoalCase):
         self.assertEqual(self.s.requirement(rid)["status"], "awaiting_approval")
         self.assertTrue(reached())
 
-    def test_reached_by_the_planner_escalating(self):
+    def test_reached_by_the_planner_asking(self):
+        # Design 5.13: before the plan the planner asks in the conversation; the person is next.
         rid = self.submit()
         reached = self.goal(rid, None, "plan")
-        self.do("planner", "escalate", requirement_id=rid, question="非法参数抛哪种异常？",
-                options=["ValueError", "TypeError"])
+        self.do("planner", "reply", requirement_id=rid, kind="ask", text="非法参数抛哪种异常？")
+        self.assertEqual(self.s.requirement(rid)["status"], "talking")
+        self.assertTrue(reached())
+
+    def test_reached_by_a_question_of_the_systems_on_the_requirement(self):
+        rid = self.submit()
+        reached = self.goal(rid, None, "plan")
+        self.do("system", "escalate", requirement_id=rid, question="git 出了问题", options=["重试"])
         self.assertEqual(self.s.requirement(rid)["status"], "draft")
         self.assertTrue(reached())
 
     def test_answered_question_on_a_draft_is_no_longer_reached(self):
         rid = self.submit()
         reached = self.goal(rid, None, "plan")
-        did = self.do("planner", "escalate", requirement_id=rid, question="非法参数抛哪种异常？",
-                      options=["ValueError", "TypeError"])["decision_id"]
+        did = self.do("system", "escalate", requirement_id=rid, question="git 出了问题", options=["重试"])["decision_id"]
         self.do("human", "answer_decision", decision_id=did, choice=0)
         self.assertFalse(reached(), "a fresh plan session after the answer has work to do again")
 
-    def test_replanned_requirement_is_draft_again(self):
+    def test_a_plan_the_person_did_not_agree_with_is_draft_again(self):
         rid = self.submit()
         self.plan(rid)
-        self.do("human", "replan", requirement_id=rid, note="分页从 0 开始")
+        self.do("human", "say", requirement_id=rid, text="分页从 0 开始")
         self.assertEqual(self.s.requirement(rid)["status"], "draft")
+        self.assertFalse(self.goal(rid, None, "plan")())
+        self.assertFalse(self.goal(rid, None, "converse")())
+
+    def test_a_turn_of_the_conversation_ends_when_the_planner_replied(self):
+        # Design 5.13: one session of purpose `converse` is one turn of the planner's.
+        rid = self.submit(settled=False)
+        reached = self.goal(rid, None, "converse")
+        self.assertFalse(reached())
+        self.do("planner", "reply", requirement_id=rid, kind="ask", text="页码从 0 还是 1 开始？")
+        self.assertTrue(reached(), "it asked: the person is next")
+        self.do("human", "say", requirement_id=rid, text="从 1 开始")
+        self.assertFalse(reached(), "the person answered: the planner's turn again")
+        self.do("planner", "get_requirement", requirement_id=rid)
+        self.do("planner", "reply", requirement_id=rid, kind="settled", reading="1-based pages")
+        self.assertTrue(reached(), "it said the direction is settled: the plan is next")
         self.assertFalse(self.goal(rid, None, "plan")())
 
 
@@ -350,7 +371,7 @@ class AnyPurpose(GoalCase):
     def test_a_void_task_reaches_a_session_bound_to_it(self):
         rid = self.submit()
         tid = self.plan(rid)
-        self.do("human", "replan", requirement_id=rid, note="分页从 0 开始")
+        self.do("human", "say", requirement_id=rid, text="分页从 0 开始")
         self.assertEqual(self.s.task(tid)["status"], "void")
         for purpose in ("implement", "review", "ruling"):
             with self.subTest(purpose=purpose):
@@ -595,7 +616,7 @@ class WaitsForItsBackgroundJob(EndToEnd):
         self.assertEqual(code, 0, out)
         store = self.store()
         self.assertEqual(store.requirement("R-1")["status"], "delivered")
-        self.assertEqual(self.purposes(), ["plan", "implement", "review", "report"])
+        self.assertEqual(self.purposes(), ["converse", "plan", "implement", "review", "report"])
         impl = self.sessions()[0]
         self.assertEqual((impl["progressed"], impl["ok"]), (1, 1), impl["error"])
         self.assert_nudges(impl, 1)

@@ -28,6 +28,7 @@ if ROOT not in sys.path:
 
 from freehands.store import MAX_REFS, RuleError  # noqa: E402
 from tests.test_flow import FlowCase  # noqa: E402
+from tests.test_rules import settle  # noqa: E402
 
 M = "fake:tests.test_research:"
 SYS = ("scheduler", "system")
@@ -55,9 +56,12 @@ def planner(agent) -> str:
     research = view.get("research")
     note("FH_PLANNER_SAW", {"research": research})
     if research and research["status"] == "not_started":
-        if os.environ.get("FH_ASK") and not view["human_answers"]:
-            agent.call("escalate", question="网页版还是命令行？", options=["网页版", "命令行"])
+        said = [t for t in view["conversation"]["turns"] if t["who"] == "person"]
+        if os.environ.get("FH_ASK") and not said:  # design 5.13: it asks in the conversation, before the research
+            agent.call("reply", kind="ask", text="网页版还是命令行？")
             return "asked"
+        if not view["conversation"]["direction_settled"]:
+            agent.call("reply", kind="settled", reading="做一个番茄钟，" + "；".join(t["text"] for t in said))
         agent.call("request_research", focus=FOCUS)
         return "handed over"
     names = ", ".join(r["name"] for r in (research or {}).get("references", []))
@@ -118,7 +122,7 @@ class Off(Flow):
         self.ok("submit", "做一个计时器")
         self.assertEqual(self.run_fh()[0], 3)
         s = self.store()
-        self.assertEqual(self.purposes(), ["plan"])
+        self.assertEqual(self.purposes(), ["converse", "plan"])
         self.assertEqual(s.requirement("R-1")["status"], "awaiting_approval")
         self.assertIsNone(s.research("R-1"))
         self.assertEqual(self.seen("planner"), [{"research": None}])
@@ -134,7 +138,7 @@ class Found(Flow):
 
     def test_the_planner_hands_over_then_plans_with_the_references(self):
         self.assertEqual(self.code, 3, self.out)
-        self.assertEqual(self.purposes(), ["plan", "research", "plan"])
+        self.assertEqual(self.purposes(), ["converse", "plan", "research", "plan"])
         s = self.store()
         self.assertEqual(s.requirement("R-1")["status"], "awaiting_approval")
         self.assertIn("参考了 pomodoro, gpl-timer", s.requirement("R-1")["summary"])
@@ -157,7 +161,7 @@ class Found(Flow):
     def test_the_researcher_read_the_words_and_the_focus_only(self):
         (view,) = self.seen("researcher")
         view.pop("cwd")
-        self.assertEqual(set(view), {"requirement", "human_answers", "focus", "references"})
+        self.assertEqual(set(view), {"requirement", "human_answers", "person_said", "focus", "references"})
         self.assertEqual(view["requirement"], {"id": "R-1", "text": "做一个番茄钟"})
         self.assertEqual(view["focus"], FOCUS)
 
@@ -187,13 +191,16 @@ class AskFirst(Flow):
         self.ok("submit", "做一个番茄钟", "--research")
         self.assertEqual(self.run_fh()[0], 3)
         s = self.store()
-        self.assertEqual(self.purposes(), ["plan"])
+        self.assertEqual(self.purposes(), ["converse", "plan"])
+        self.assertEqual(s.requirement("R-1")["status"], "talking")
         self.assertIsNone(s.research("R-1"))  # nothing searched before the question is answered
-        self.ok("answer", "Q-1", "0")
+        self.ok("say", "R-1", "命令行")
         self.assertEqual(self.run_fh()[0], 3)
-        self.assertEqual(self.purposes(), ["plan", "plan", "research", "plan"])
+        # The person's answer is taken in by a turn of the planner's (the fake settles), then the research, the plan.
+        self.assertEqual(self.purposes(), ["converse", "plan", "converse", "plan", "research", "plan"])
         (view,) = self.seen("researcher")
-        self.assertEqual([a["choice"] for a in view["human_answers"]], ["网页版"])
+        self.assertEqual(view["person_said"], ["命令行"])
+        self.assertEqual(view["human_answers"], [])  # an answer in the conversation is a turn, not a choice
 
 
 class Failed(Flow):
@@ -204,7 +211,7 @@ class Failed(Flow):
         self.assertEqual(code, 3, out)
         s = self.store()
         self.assertEqual(s.research("R-1")["status"], "failed")
-        self.assertEqual(self.purposes(), ["plan", "research", "plan"])
+        self.assertEqual(self.purposes(), ["converse", "plan", "research", "plan"])
         self.assertEqual(s.requirement("R-1")["status"], "awaiting_approval")
         self.assertIn("planning goes on", out)
 
@@ -228,7 +235,7 @@ class Failed(Flow):
         s = self.store()
         self.assertEqual(s.research("R-1")["status"], "failed")
         self.assertEqual(s.references("R-1"), [])  # recorded, then discarded
-        self.assertEqual(self.purposes(), ["plan", "research", "plan"])
+        self.assertEqual(self.purposes(), ["converse", "plan", "research", "plan"])
         self.assertIn("nothing from it", out)
 
     def test_nothing_found_is_a_result(self):
@@ -243,9 +250,9 @@ class Replan(Flow):
     def test_a_redone_plan_reuses_the_references(self):
         self.ok("submit", "做一个番茄钟", "--research")
         self.assertEqual(self.run_fh()[0], 3)
-        self.ok("replan", "R-1", "--note", "再简单一点")
+        self.ok("say", "R-1", "再简单一点")  # the person does not agree with the plan shown (design 5.13)
         self.assertEqual(self.run_fh()[0], 3)
-        self.assertEqual(self.purposes(), ["plan", "research", "plan", "plan"])
+        self.assertEqual(self.purposes(), ["converse", "plan", "research", "plan", "converse", "plan"])
         self.assertEqual(len(self.store().references("R-1")), 2)
 
 
@@ -253,6 +260,7 @@ class Rules(Flow):
     def researching(self):
         self.ok("submit", "做一个番茄钟", "--research")
         s = self.store()
+        settle(s, "R-1")
         s.act("agy", "planner", "request_research", requirement_id="R-1", focus=FOCUS)
         return s
 
@@ -262,6 +270,7 @@ class Rules(Flow):
     def test_the_plan_waits_for_the_research(self):
         self.ok("submit", "做一个番茄钟", "--research")
         s = self.store()
+        settle(s, "R-1")
         plan = dict(summary="x", tasks=[{"name": "a", "title": "a", "spec": "a", "files": ["a.py"],
                                          "checks": ["a", "b"]}])
         with self.assertRaisesRegex(RuleError, "call request_research"):
@@ -279,6 +288,7 @@ class Rules(Flow):
 
     def test_focus_is_one_sentence(self):
         self.ok("submit", "做一个番茄钟", "--research")
+        settle(self.store(), "R-1")
         with self.assertRaisesRegex(RuleError, "one sentence"):
             self.store().act("agy", "planner", "request_research", requirement_id="R-1", focus="长" * 301)
 
@@ -356,7 +366,7 @@ class Rules(Flow):
         self.ok("config", "harness.researcher", "codex")
         code, out = self.cli("run")  # codex is never started: the research ends before any session
         self.assertEqual(code, 3, out)
-        self.assertEqual(self.purposes(), ["plan", "plan"])
+        self.assertEqual(self.purposes(), ["converse", "plan", "plan"])
         self.assertEqual(self.store().research("R-1")["status"], "failed")
         self.assertIn("cannot be held to web search", out)
 

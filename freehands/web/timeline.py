@@ -14,12 +14,12 @@ from __future__ import annotations
 import json
 import time
 
-from ..store import AWAITING, TERMINAL_REQUIREMENT, Store
+from ..store import AWAITING, TALKING, TERMINAL_REQUIREMENT, Store
 
 QUIET = {"get_task", "get_requirement", "set_session_process", "revoke_sessions", "begin_session", "escalate"}
 ROLE_OF = {"human": "human", "planner": "planner", "implementer": "implementer", "reviewer": "reviewer",
            "researcher": "researcher", "system": "system"}
-PURPOSE = {"plan": "拆计划", "ruling": "裁定", "report": "写交付报告", "implement": "实现", "review": "验收",
+PURPOSE = {"converse": "和人对话", "plan": "拆计划", "ruling": "裁定", "report": "写交付报告", "implement": "实现", "review": "验收",
            "intake": "看打回的意见", "resolve": "解决合并冲突", "align": "开工前核对计划", "settle": "处理核对意见",
            "research": "找可以借鉴的现成项目"}
 BORROW_WORDS = {"code": "拷代码", "library": "用作依赖", "structure": "参考结构", "edge_cases": "参考边界情况"}
@@ -74,8 +74,20 @@ def timeline(store: Store, rid: str) -> list[dict]:
         elif a == "approve_plan":
             items.append({**base, "kind": "approval", "drop": args.get("drop") or [], "edit": args.get("edit") or {},
                           "add": (args.get("add") or []) + [t for ts in (args.get("add_to") or {}).values() for t in ts]})
-        elif a == "replan":
+        elif a == "replan":  # a store older than the conversation: the person sent a plan back with a reason
             items.append({**base, "kind": "replan", "text": args.get("note", ""), "voided": result.get("voided", [])})
+        elif a == "say":  # design 5.13: the conversation before the plan, every turn as it was said
+            voided = result.get("voided") or []
+            items.append({**base, "kind": "say", "verb": "在对话里说" + (f"（不同意计划，{', '.join(voided)} 作废）"
+                                                                    if voided else ""), "text": args.get("text", "")})
+        elif a == "start":
+            items.append({**base, "kind": "say", "verb": "说「开始」：别再问了，用现有的信息写计划", "text": ""})
+        elif a == "reply":
+            if args.get("kind") == "ask":
+                items.append({**base, "kind": "say", "verb": "问人", "text": args.get("text", "")})
+            else:
+                items.append({**base, "kind": "say", "verb": "认为方向定了，写下它对需求的理解",
+                              "text": args.get("reading", "")})
         elif a == "answer_decision":
             items.append({**base, "kind": "answer", "decision": args.get("decision_id"), "choice": result.get("choice"),
                           "text": args.get("note", ""), "check": args.get("new_check", ""),
@@ -256,6 +268,8 @@ def composer(store: Store, rid: str | None, running: bool) -> dict:
     if decision:
         return {"mode": "answer", "decision": decision["id"], "question": decision["question"],
                 "options": decision["options"], "can_add_check": bool(decision["task_id"])}
+    if req["status"] == TALKING:  # design 5.13: the planner asked; the person answers in their own words
+        return {"mode": "talk", "can_start": not req["start_now"]}
     if req["status"] == "awaiting_approval":
         task = store.current_task(rid)
         return {"mode": "approve", "task": task["id"] if task else None}
@@ -263,7 +277,9 @@ def composer(store: Store, rid: str | None, running: bool) -> dict:
         return {"mode": "accept", "reports": len(store.reports(rid))}
     if req["status"] in TERMINAL_REQUIREMENT:
         return {"mode": "done", "status": req["status"]}
-    return {"mode": "working" if running else "idle"}
+    # Before the plan the person may say "start" at any time, also while the planner is still thinking.
+    can_start = req["status"] == "draft" and not req["start_now"] and not req["settled"]
+    return {"mode": "working" if running else "idle", "can_start": can_start}
 
 
 def summary(store: Store) -> list[dict]:
@@ -272,7 +288,7 @@ def summary(store: Store) -> list[dict]:
     for req in reversed(store.requirements()):
         task = store.current_task(req["id"])
         waiting = bool(store.open_decision(req["id"]) or store.open_account_decisions(req["id"])) \
-            or req["status"] in ("awaiting_approval", AWAITING)
+            or req["status"] in (TALKING, "awaiting_approval", AWAITING)
 
         def status(t: dict) -> str:
             """A task that waits for the planner's ruling (`noted`, design 5.12), in the words the page knows:
@@ -305,11 +321,14 @@ def summary(store: Store) -> list[dict]:
 #
 # The person talks to FreeHands, not to the agents behind it. So the conversation has two voices:
 # the person's words, verbatim, and FreeHands. And FreeHands speaks only when the person has to read
-# or do something (2026-11-29): the plan summary they approve, a question, a problem that holds the
-# work up, and the delivery report. How the work goes in between (parts starting, reviews, rework
+# or do something (2026-11-29): its turns in the conversation before the plan (v0.12, stage 3: the planner's
+# questions are FreeHands speaking), the plan summary they approve, a question, a problem that holds the
+# work up, and the delivery report. It is one conversation: what the planner asks before the plan (`ask`) and
+# what is asked while the work goes on (`decision`) are both FreeHands asking, and what the person says back
+# (`say`, `answer`) are both their words, stored as typed. How the work goes in between (parts starting, reviews, rework
 # rounds, rulings, merges) is the work log's (`timeline`), not here; a live line names only the stage.
 
-DOING = {"plan": "拆计划", "ruling": "检查代码", "report": "写交付说明", "implement": "写代码", "review": "检查代码",
+DOING = {"converse": "读你说的话", "plan": "拆计划", "ruling": "检查代码", "report": "写交付说明", "implement": "写代码", "review": "检查代码",
          "intake": "看你说的问题", "resolve": "合并别的改动", "align": "核对计划", "settle": "核对计划",
          "research": "找有没有现成的可以借鉴"}
 
@@ -345,15 +364,21 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
             say(e, "plan", who="freehands", summary=task["summary"] or "", voided=task["status"] == "void")
         elif a == "create_plan":  # the parts, checks and specs are for the implementers: work log only
             ids = list((result.get("parts") or {}).values())
-            voided = bool(ids) and store.task(ids[0])["status"] == "void"
+            voided = bool(ids) and all(store.task(i)["status"] == "void" for i in ids)
             say(e, "plan", who="freehands", summary=args.get("summary", ""), voided=voided)
         elif a == "approve_plan":
             add = (args.get("add") or []) + [t for ts in (args.get("add_to") or {}).values() for t in ts]
             say(e, "approval", who="human", add=add, drop=[check_text(tid or _task_of_check(store, c), c)
                                                            for c in (args.get("drop") or [])],
                 edit=list((args.get("edit") or {}).values()))
-        elif a == "replan":
+        elif a == "replan":  # a store older than the conversation
             say(e, "replan", who="human", text=args.get("note", ""))
+        elif a == "say":  # the person's turn, as typed; `objects`: said instead of approving the plan shown
+            say(e, "say", who="human", text=args.get("text", ""), objects=bool(result.get("voided")))
+        elif a == "start":
+            say(e, "start", who="human", text="")
+        elif a == "reply" and args.get("kind") == "ask":  # the planner's turn is FreeHands speaking
+            say(e, "ask", who="freehands", text=args.get("text", ""), turn=result.get("turn"))
         elif a == "answer_decision":
             say(e, "answer", who="human", choice=result.get("choice"), text=args.get("note", ""),
                 check=args.get("new_check", ""))
@@ -392,8 +417,11 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
     planned = any(t["kind"] for t in store._active_tasks(rid))
     # In a plan, a question on one part stops only that part: the others' work goes on.
     asked = store._open_on(rid, None) if planned else store.open_decision(rid)
-    their_turn = asked or store.open_account_decisions(rid) or \
-        store.requirement(rid)["status"] in ("awaiting_approval", AWAITING)
+    status = store.requirement(rid)["status"]
+    their_turn = asked or store.open_account_decisions(rid) or status in (TALKING, "awaiting_approval", AWAITING)
+    asks = [i for i in items if i["kind"] == "ask"]
+    for i in asks:  # the one the person is to answer now, if any
+        i["status"] = "open" if status == TALKING and i is asks[-1] else "answered"
     if running and not their_turn:
         # The stage only: which parts, which round, who disputes what stay in the work log.
         stages = list(dict.fromkeys(DOING.get(x["purpose"], "工作") for x in running))

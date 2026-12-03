@@ -210,8 +210,9 @@ class Graph(PlanFlow):
 
     def test_sessions(self):
         purposes = [s["purpose"] for s in self.store().sessions()]
-        # plan; 5 parts; the foundation's review; the whole's review, rework, review; report
-        self.assertEqual(sorted(purposes), sorted(["plan", "align"] + ["implement"] * 5 + ["review"]
+        # the conversation (nothing asked), plan; 5 parts; the foundation's review; the whole's review, rework,
+        # review; report
+        self.assertEqual(sorted(purposes), sorted(["converse", "plan", "align"] + ["implement"] * 5 + ["review"]
                                                   + ["review", "implement", "review"] + ["report"]))
 
 
@@ -246,8 +247,10 @@ class OnePart(PlanFlow):
         self.assertEqual(code, 3, out)
         code, out = self.accept_all()
         self.assertEqual(code, 0, out)
-        # One session more than v0.1: the plan check before work starts (design 5.10), with nothing raised.
-        self.assertEqual([s["purpose"] for s in self.store().sessions()], ["plan", "align", "implement", "review", "report"])
+        # Two sessions more than v0.1: the planner's turn in the conversation before the plan (design 5.13), where
+        # it says the direction is settled, and the plan check before work starts (5.10), with nothing raised.
+        self.assertEqual([s["purpose"] for s in self.store().sessions()],
+                         ["converse", "plan", "align", "implement", "review", "report"])
         self.assertIn("only.py", self.main_files())
 
 
@@ -339,7 +342,7 @@ class CreatePlan(StoreCase):
         with self.assertRaisesRegex(RuleError, "only while it is `draft`"):
             self.do("planner", "create_plan", requirement_id=rid, summary="s", tasks=[part("y", ["y.py"])])
         other = self.submit("另一个")
-        self.do("planner", "escalate", requirement_id=other, question="哪个？", options=["甲", "乙"])
+        self.do("system", "escalate", requirement_id=other, question="哪个？", options=["甲", "乙"])
         with self.assertRaisesRegex(RuleError, "still open"):
             self.do("planner", "create_plan", requirement_id=other, summary="s", tasks=[part("y", ["y.py"])])
         self.assertIn("summary", self.refusal(part("x", ["x.py"]), summary=" "))

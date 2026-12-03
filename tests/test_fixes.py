@@ -26,6 +26,11 @@ SYS = ("scheduler", "system")
 REQ = "我需要一个分页函数 paginate(items, page, size)，页码从 1 开始，参数不合法时要报错。"
 
 
+def settle(store, rid: str) -> None:
+    """Design 5.13: a plan needs a settled direction. Here the planner says so at once, with nothing asked."""
+    store.act("agy", "planner", "reply", requirement_id=rid, kind="settled", reading="Build what the requirement says.")
+
+
 class StoreCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="fh-fixes-")
@@ -38,6 +43,7 @@ class StoreCase(unittest.TestCase):
 
     def planned(self, files=("pager.py", "test_pager.py")) -> tuple[str, str]:
         rid = self.s.act("person", "human", "submit_requirement", text=REQ)["requirement_id"]
+        settle(self.s, rid)
         tid = self.s.act("agy", "planner", "create_task", requirement_id=rid, title="t", spec="s", files=list(files),
                          checks=["a check", "another check"])["task_id"]
         self.s.act("person", "human", "approve_plan", requirement_id=rid)
@@ -120,6 +126,7 @@ class RulingEscalation(StoreCase):
 class TaskFiles(StoreCase):
     def test_listed_files_are_normalised_so_they_always_match(self):
         rid = self.s.act("person", "human", "submit_requirement", text=REQ)["requirement_id"]
+        settle(self.s, rid)
         tid = self.s.act("agy", "planner", "create_task", requirement_id=rid, title="t", spec="s",
                          files=["pkg//mod.py", "./src/./", "a/./b.py"], checks=["x", "y"])["task_id"]
         files = json.loads(self.s.task(tid)["files"])
@@ -129,6 +136,7 @@ class TaskFiles(StoreCase):
 
     def test_the_whole_repository_cannot_be_owned(self):
         rid = self.s.act("person", "human", "submit_requirement", text=REQ)["requirement_id"]
+        settle(self.s, rid)
         for path in (".", "./", "a/.."):
             with self.assertRaises(RuleError):
                 self.s.act("agy", "planner", "create_task", requirement_id=rid, title="t", spec="s", files=[path],
@@ -181,6 +189,7 @@ class DetailIsForThePersonOnly(StoreCase):
 class McpServerShapes(StoreCase):
     def test_non_object_messages_and_params_do_not_stop_the_server(self):
         rid = self.s.act("person", "human", "submit_requirement", text=REQ)["requirement_id"]
+        settle(self.s, rid)
         token = self.s.act(*SYS, "begin_session", requirement_id=rid, agent="agy", role="planner",
                            purpose="plan")["token"]
         lines = ['[{"jsonrpc":"2.0","id":1,"method":"ping"}]',
