@@ -77,7 +77,8 @@ TOOLS = {
         "get_scan",
         "Read the reviewer's scan of the code, made before the plan with the conversation and your reading: `status` "
         "(`done`; `skipped`, the repository has no files yet; `failed`, the scan did not come back, and "
-        "`no_report_because` says why), which reading the report was made for, and `report`, its four sections: "
+        "`no_report_because` says why), which reading the report was made for, how many turns the person has said "
+        "since that the reviewer was not handed (`person_turns_since_it_was_made`), and `report`, its four sections: "
         "`asked` (what the person asked, their words quoted), `code` (where the work lands: paths, names, "
         "signatures, what the code does today, the project's own checks, traps), `decide` (what in the code the "
         "person should still decide) and `departs` (where your reading departs from the person's words). A long "

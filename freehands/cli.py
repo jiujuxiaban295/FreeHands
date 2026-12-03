@@ -129,7 +129,9 @@ def cmd_say(args) -> int:
     text = open(args.file, encoding="utf-8").read() if args.file else args.text
     result = store.act(*HUMAN, "say", requirement_id=args.requirement, text=text or "")
     print(f"stored as you typed it" + ("; the plan that was shown is set aside, the planner plans again"
-                                       if result["voided"] else "") + ". Run `freehands run` for the planner's turn.")
+                                       if result["voided"] else "")
+          + ("; FreeHands is still reading the existing code, and answers you once that is done"
+             if result.get("scanning") else "") + ". Run `freehands run` for the planner's turn.")
     return 0
 
 
@@ -202,6 +204,10 @@ def cmd_status(args) -> int:
     for req in store.requirements():
         if args.requirement and req["id"] != args.requirement:
             continue
+        scanning = store.scanning(req["id"])
+        if scanning and scanning["said_since"]:  # design 5.14: their words wait while the scan ends
+            print(f"\n{req['id']}: what you said is stored. FreeHands is still reading the existing code, and "
+                  "answers you once that is done: freehands run")
         if req["status"] == "talking":
             print(f"\n{req['id']}: the planner asked you something: freehands talk {req['id']}, then freehands say "
                   f"{req['id']} TEXT, or freehands start {req['id']}")

@@ -14,12 +14,19 @@ Replays, each a whole requirement through the real scheduler and the command lin
     NeverReports    two scan sessions end without a report: the scan is recorded as failed, the plan is made
                     without it, nobody is asked, and the person is told so where they read the plan
     EmptyProject    a repository with no files yet: the system records the scan as skipped, and no session runs
+    SpeaksDuringScan  the person speaks, twice, while the scan runs: it is not stopped, the planner's session starts
+                    only after it, the reviewer keeps reading the conversation as it was when the scan began, and
+                    the planner keeps the report for its new reading
+    ScannedAgain    the same, and the planner has the code scanned again with its new reading
+    ScanFailsWhileThePersonWaits  the scan ends without a report while a turn of the person's waits: it is not tried
+                    again for the earlier reading; the planner's new reading gets its scan
+    SpokeBeforeItRan  the person spoke after the scan began and before any session of it ran
     OldStore        a store made before this stage, with a direction that was settled and not yet planned
 
 The store's rules, with no harness:
 
     Rules           no plan before the scan; who may begin, report, skip and end one; a new reading needs a new
-                    scan unless the planner keeps the report; the person speaking drops a scan under way
+                    scan unless the planner keeps the report; the person speaking leaves a scan under way alone
     Handed          what the reviewer is handed, and what the planner reads back
     Page            what the person sees while it runs, and in the work log
     Words           the tool lists and the prompts
@@ -54,6 +61,7 @@ M = "fake:tests.test_v012_scan:"
 REQ = "让问候支持法语。"
 Q1 = "法语的问候用正式的还是随意的？"
 A1 = "  用正式的，bonjour。\n\n另外：英语的问候不要动  "  # typed with spaces around it and a blank line inside
+SPOKEN = ["等一下：德语也要一起加上。", "  还有：法语的问候后面加一个感叹号  "]  # said while the scan runs
 OBJECTION = "不同意：德语也要一起加上。"
 AGAIN = "还是不同意：摘要里把德语写在法语前面。"
 
@@ -114,7 +122,9 @@ def scan_sessions_so_far() -> list[str]:
 
 def reviewer(agent) -> str:
     """In a scan: reads what the system hands it and the code, and reports. FH_SCAN: `report` (default); `once`,
-    its first session crashes before it reports; `never`, it looks around and ends without a report."""
+    its first session crashes before it reports; `never`, it looks around and ends without a report; `spoken`, the
+    person says SPOKEN while its first session runs (the script writes their turns, as the command line would),
+    and it reports; `spoken-silent`, the same, and that first session ends without a report."""
     if agent.purpose != "scan":
         return stage0_reviewer(agent)
     mode = os.environ.get("FH_SCAN", "report")
@@ -125,6 +135,15 @@ def reviewer(agent) -> str:
         return "I looked around."
     if mode == "once" and not earlier:
         raise RuntimeError("the harness fell over")
+    if mode in ("spoken", "spoken-silent") and not earlier:
+        if not agent.nudge:
+            person = Store(json.loads(os.environ["FREEHANDS_FAKE_MCP_ENV"])["FREEHANDS_DB"])
+            said = [person.act("human", "human", "say", requirement_id=brief["requirement"]["id"], text=text)
+                    for text in SPOKEN]
+            person.close()
+            evidence(agent, {"session": agent.session, "said": said, "brief_again": agent.call("get_requirement")})
+        if mode == "spoken-silent":
+            return "I looked around."
     theirs = [brief["requirement"]["text"]] + [t["text"] for t in brief["conversation"]
                                                 if t["who"] == "person" and t["kind"] == "say"]
     langs = next(line for line in agent.read("registry.py").splitlines() if line.startswith("LANGS"))
@@ -460,6 +479,137 @@ class EmptyProject(FlowCase):
         self.assertTrue(sched.has_code())
 
 
+class SpeaksDuringScan(Flow):
+    SHARED = True
+
+    def build(self):
+        self.submit(FH_SCAN="spoken", FH_KEEP_FROM="1")  # the planner will say the report still holds
+        self.out = self.run_to(3)
+
+    def test_the_scan_is_not_stopped_and_its_report_is_taken(self):
+        s = self.store()
+        (row,) = s.scans("R-1")
+        self.assertEqual((row["status"], row["reading"]), ("done", s.readings("R-1")[0]["n"]))
+        self.assertEqual([x["ok"] for x in self.scan_sessions()], [1])
+        self.assertEqual(self.refused(), [])
+
+    def test_both_turns_are_kept_as_typed_and_the_person_is_told_the_scan_goes_on(self):
+        self.assertEqual([(t["who"], t["kind"], t["text"]) for t in self.store().turns("R-1")],
+                         [("person", "say", SPOKEN[0]), ("person", "say", SPOKEN[1])])
+        said = next(e["said"] for e in self.seen("scan") if "said" in e)
+        self.assertEqual([(x["status"], x["scanning"]) for x in said], [("draft", True), ("draft", True)])
+
+    def test_the_planners_session_starts_only_once_the_scan_is_over(self):
+        self.assertEqual(self.purposes(), ["converse", "scan", "converse", "plan"])
+        _, scanned, conversed, _ = self.sessions()
+        self.assertGreaterEqual(conversed["started"], scanned["ended"])
+
+    def test_the_reviewer_keeps_reading_the_conversation_as_it_was_when_the_scan_began(self):
+        (brief,) = self.briefs()
+        again = next(e["brief_again"] for e in self.seen("scan") if "brief_again" in e)
+        self.assertEqual(brief["conversation"], [])
+        self.assertEqual(again, brief)  # read again after the person spoke: the same
+        self.assertNotIn("德语", self.store().scans("R-1")[0]["asked"])
+
+    def test_the_planner_reads_their_words_and_the_report_and_keeps_it(self):
+        shown, reply = next((e["scan_shown"], e["reply"]) for e in reversed(self.seen("converse")) if "reply" in e)
+        self.assertEqual((shown["status"], shown["person_turns_since_it_was_made"]), ("done", 2))
+        self.assertEqual(reply["scan"], "kept")
+        s = self.store()
+        first, second = s.readings("R-1")
+        self.assertEqual((first["scan"], second["scan"]), (1, 1))
+        self.assertEqual(second["text"], "\n".join([REQ, *SPOKEN]).strip())
+
+    def test_the_plan_follows_what_they_said_and_knows_how_old_its_report_is(self):
+        seen = self.plans_seen()[-1]
+        self.assertEqual((seen["get_scan"]["report_made_for"], seen["get_scan"]["person_turns_since_it_was_made"]),
+                         ("an earlier reading of yours", 2))
+        self.assertEqual(sorted(seen["made"]["parts"]), ["de", "fr"])
+        self.assertEqual(self.status(), "awaiting_approval")
+        self.assertEqual(self.store().decisions("R-1"), [])
+        self.assertIn("1 (1 done), kept for a later reading 1 time(s)", self.ok("status", "R-1"))
+
+
+class ScannedAgain(Flow):
+    SHARED = True
+
+    def build(self):
+        self.submit(FH_SCAN="spoken")  # the planner lets the code be scanned again
+        self.out = self.run_to(3)
+
+    def test_the_first_scan_ends_then_the_planner_then_a_scan_of_the_new_reading(self):
+        self.assertEqual(self.purposes(), ["converse", "scan", "converse", "scan", "plan"])
+        s = self.store()
+        self.assertEqual([(x["status"], x["reading"]) for x in s.scans("R-1")],
+                         [("done", r["n"]) for r in s.readings("R-1")])
+        self.assertEqual([e["reply"]["scan"] for e in self.seen("converse") if "reply" in e], ["comes next"] * 2)
+
+    def test_the_second_scan_is_handed_what_the_person_said_meanwhile(self):
+        first, second = self.briefs()
+        self.assertEqual(first["conversation"], [])
+        self.assertEqual(second["conversation"], [{"who": "person", "kind": "say", "text": t} for t in SPOKEN])
+        self.assertIn("德语", second["planner_reading"])
+        self.assertIn("your_earlier_report", second)
+        self.assertEqual(self.plans_seen()[-1]["get_scan"]["person_turns_since_it_was_made"], 0)
+        self.assertEqual(self.status(), "awaiting_approval")
+
+
+class ScanFailsWhileThePersonWaits(Flow):
+    SHARED = True
+
+    def build(self):
+        self.submit(FH_SCAN="spoken-silent")
+        self.out = self.run_to(3)
+        self.page = timeline.conversation(self.store(), "R-1")
+
+    def test_it_is_not_tried_again_for_the_earlier_reading(self):
+        self.assertEqual(self.purposes(), ["converse", "scan", "converse", "scan", "plan"])
+        s = self.store()
+        first, second = s.scans("R-1")
+        r1, r2 = s.readings("R-1")
+        self.assertEqual((first["status"], first["reading"]), ("failed", r1["n"]))
+        self.assertIn("the person spoke after this scan began, and its session ended without a report", first["note"])
+        self.assertIn("it is not run again for the reading it was begun with", first["note"])
+        ran_for_first = [x for x in self.scan_sessions() if x["started"] < first["ended"]]
+        self.assertEqual(len(ran_for_first), 1)  # without a turn waiting it would have been tried twice
+        self.assertIn("it is not run again for the earlier reading, the planner reads their words next", self.out)
+
+    def test_the_new_reading_gets_its_scan(self):
+        s = self.store()
+        _, second = s.scans("R-1")
+        self.assertEqual((second["status"], second["reading"]), ("done", s.readings("R-1")[1]["n"]))
+        self.assertIn("德语", second["asked"])
+        self.assertEqual(self.plans_seen()[-1]["made"]["scan"], "done")
+
+    def test_nobody_is_asked_and_the_plan_carries_no_caveat(self):
+        self.assertEqual(self.status(), "awaiting_approval")
+        self.assertEqual(self.store().decisions("R-1"), [])
+        self.assertEqual(self.refused(), [])
+        self.assertNotIn("提醒", self.page[-1]["summary"])
+        self.assertNotIn("NOTE", self.ok("plan", "R-1"))
+
+
+class SpokeBeforeItRan(Flow):
+    def test_a_scan_that_had_not_run_when_the_person_spoke_is_not_started_for_the_earlier_reading(self):
+        self.submit()
+        s = self.store()
+        s.act("agy", "planner", "get_requirement", requirement_id="R-1")
+        s.act("agy", "planner", "reply", requirement_id="R-1", kind="settled", reading="法语")
+        s.act("scheduler", "system", "begin_scan", requirement_id="R-1")
+        told = self.ok("say", "R-1", SPOKEN[0])
+        self.assertIn("FreeHands is still reading the existing code, and answers you once that is done", told)
+        self.assertIn("R-1: what you said is stored. FreeHands is still reading the existing code",
+                      self.ok("status", "R-1"))
+        out = self.run_to(3)
+        self.assertEqual(self.purposes(), ["converse", "scan", "plan"])
+        first, second = self.store().scans("R-1")
+        self.assertEqual((first["status"], second["status"]), ("failed", "done"))
+        self.assertIn("the person spoke after this scan began, and it had not run yet", first["note"])
+        self.assertEqual(self.briefs()[-1]["conversation"], [{"who": "person", "kind": "say", "text": SPOKEN[0]}])
+        self.assertEqual(self.status(), "awaiting_approval", out)
+        self.assertNotIn("still reading the existing code", self.ok("status", "R-1"))
+
+
 def strip_stage4(path: str) -> None:
     """Make the store at `path` what it would be had it been made before this stage: no scans, and readings
     that know of none."""
@@ -636,19 +786,76 @@ class Rules(StoreCase):
         self.assertIn("the reviewer scans the code before the plan",
                       self.refused("planner", "create_plan", requirement_id=rid, **PLAN))
 
-    def test_the_person_speaking_drops_a_scan_under_way(self):
+    def spoken_during_the_scan(self, *said: str) -> str:
         rid = self.unscanned()
         self.do("system", "begin_scan", requirement_id=rid)
-        self.do("human", "say", requirement_id=rid, text="等一下，还要支持倒序")
+        for text in said or ("等一下，还要支持倒序",):
+            self.do("human", "say", requirement_id=rid, text=text)
+        return rid
+
+    def test_the_person_speaking_does_not_stop_a_scan_under_way(self):
+        rid = self.unscanned()
+        self.do("system", "begin_scan", requirement_id=rid)
+        said = self.do("human", "say", requirement_id=rid, text="等一下，还要支持倒序")
+        self.assertEqual((said["status"], said["scanning"], said["voided"]), ("draft", True, []))
         (row,) = self.s.scans(rid)
-        self.assertEqual((row["status"], row["note"]), ("cancelled", "the person spoke while it ran"))
-        self.assertIn("the person spoke meanwhile and it was dropped",
-                      self.refused("reviewer", "report_scan", requirement_id=rid, **REPORT))
+        self.assertEqual((row["status"], row["note"]), ("scanning", None))
+        self.assertEqual(self.s.scanning(rid)["said_since"], 1)
+        self.do("human", "say", requirement_id=rid, text="还有，每页最多 100 条")  # and a second time
+        self.assertEqual(self.s.scanning(rid)["said_since"], 2)
+        self.assertEqual([t["text"] for t in self.s.turns(rid)], ["等一下，还要支持倒序", "还有，每页最多 100 条"])
+        self.do("reviewer", "report_scan", requirement_id=rid, **REPORT)  # the report is taken as ever
+        self.assertEqual(self.s.scans(rid)[0]["status"], "done")
+        self.assertIsNone(self.s.scanning(rid))
+
+    def test_the_report_of_such_a_scan_is_the_earlier_readings_and_the_plan_waits_for_the_planner(self):
+        rid = self.spoken_during_the_scan("等一下，还要支持倒序", "还有，每页最多 100 条")
+        self.do("reviewer", "report_scan", requirement_id=rid, **REPORT)
+        # The person's words are not taken in yet: no plan on the earlier reading, report or not.
+        self.assertIn("the person said something since you last read the conversation",
+                      self.refused("planner", "create_plan", requirement_id=rid, **PLAN))
+        seen = self.do("planner", "get_requirement", requirement_id=rid)["scan"]
+        self.assertEqual((seen["status"], seen["person_turns_since_it_was_made"]), ("done", 2))
+        self.assertIn("say first that the direction is settled",
+                      self.refused("planner", "create_plan", requirement_id=rid, **PLAN))
+
+    def test_the_planner_then_keeps_that_report_or_has_the_code_scanned_again(self):
+        for rescan, outcome in ((False, "kept"), (True, "comes next")):
+            with self.subTest(rescan=rescan):
+                rid = self.spoken_during_the_scan()
+                self.do("reviewer", "report_scan", requirement_id=rid, **REPORT)
+                self.do("planner", "get_requirement", requirement_id=rid)
+                reply = self.do("planner", "reply", requirement_id=rid, kind="settled", reading="分页，倒序", rescan=rescan)
+                self.assertEqual(reply["scan"], outcome)
+                if rescan:
+                    self.assertIn("the reviewer scans the code before the plan",
+                                  self.refused("planner", "create_plan", requirement_id=rid, **PLAN))
+                    begun = self.do("system", "begin_scan", requirement_id=rid)
+                    self.assertEqual(begun["turns"], [t["n"] for t in self.s.turns(rid)])  # their turn is in this one
+                    self.do("reviewer", "report_scan", requirement_id=rid, **REPORT)
+                else:
+                    kept = self.do("planner", "get_scan", requirement_id=rid)
+                    self.assertEqual((kept["report_made_for"], kept["person_turns_since_it_was_made"]),
+                                     ("an earlier reading of yours", 1))
+                self.assertEqual(self.do("planner", "create_plan", requirement_id=rid, **PLAN)["scan"], "done")
+                self.assertEqual([x["status"] for x in self.s.scans(rid)], ["done", "done"] if rescan else ["done"])
+
+    def test_a_scan_that_ends_without_a_report_while_a_turn_waits_leaves_nothing_to_keep(self):
+        rid = self.spoken_during_the_scan()
+        self.do("system", "end_scan", requirement_id=rid, note="the person spoke after this scan began")
         self.do("planner", "get_requirement", requirement_id=rid)
-        self.do("planner", "reply", requirement_id=rid, kind="settled", reading="分页，倒序", rescan=False)
-        begun = self.do("system", "begin_scan", requirement_id=rid)  # nothing was kept: there was no report
-        self.assertEqual(begun["turns"], [t["n"] for t in self.s.turns(rid)])
-        self.assertEqual([x["status"] for x in self.s.scans(rid)], ["cancelled", "scanning"])
+        reply = self.do("planner", "reply", requirement_id=rid, kind="settled", reading="分页，倒序", rescan=False)
+        self.assertEqual(reply["scan"], "comes next")  # the new reading gets its scan
+        self.assertEqual(self.do("system", "begin_scan", requirement_id=rid)["status"], "scanning")
+        self.assertEqual([x["status"] for x in self.s.scans(rid)], ["failed", "scanning"])
+
+    def test_a_turn_said_when_no_scan_runs_says_nothing_of_one(self):
+        rid = self.submit()
+        self.assertNotIn("scanning", self.do("human", "say", requirement_id=rid, text="还要支持倒序"))
+        self.do("planner", "create_plan", requirement_id=self.submit(), **PLAN)
+        rid = self.s.requirements()[-1]["id"]
+        said = self.do("human", "say", requirement_id=rid, text="不同意")  # with a plan shown: no scan runs then
+        self.assertEqual((said["voided"], "scanning" in said), (["T-1"], False))
 
     def test_one_scan_at_a_time_a_newer_reading_overtakes_the_scan_under_way(self):
         rid = self.unscanned()
@@ -720,6 +927,19 @@ class Handed(StoreCase):
         reviewer = self.session(rid, "reviewer", "scan")
         self.assertEqual(self.s.act_session(reviewer, "get_requirement"), before)
 
+    def test_what_is_handed_over_stays_as_it_was_when_the_scan_began(self):
+        rid, token = self.scanning("页码从 1 开始")
+        before = self.s.act_session(token, "get_requirement")
+        self.do("human", "say", requirement_id=rid, text="等一下，还要支持倒序")
+        self.do("human", "say", requirement_id=rid, text="还有，每页最多 100 条")
+        self.assertEqual(self.s.act_session(token, "get_requirement"), before)  # however often the reviewer reads
+        self.assertEqual(self.s.act_session(self.session(rid, "reviewer", "scan"), "get_requirement"), before)
+        # It is what begin_scan put on record: the turns there were then, and not the two said since.
+        begun = json.loads(next(e for e in self.s.events() if e["action"] == "begin_scan")["detail"])["result"]
+        self.assertEqual(begun["turns"], [t["n"] for t in self.s.turns(rid)][:1])
+        self.assertEqual(len(before["conversation"]), 1)
+        self.assertEqual(self.s.scan(rid)["upto"], begun["turns"][-1])
+
     def test_the_brief_is_only_for_a_scan_under_way(self):
         rid, token = self.scanning()
         self.s.act_session(token, "report_scan", **REPORT)
@@ -781,6 +1001,20 @@ class Page(StoreCase):
         self.assertEqual((live["kind"], live["who"], live["doing"]), ("working", "freehands", "看现有的代码"))
         self.assertEqual({i["who"] for i in timeline.conversation(self.s, rid)}, {"human", "freehands"})
         self.assertEqual(timeline.composer(self.s, rid, running=True)["mode"], "working")
+
+    def test_when_the_person_speaks_while_it_runs_the_stage_line_says_their_words_arrived(self):
+        rid = self.submit(settled=False)
+        settle(self.s, rid, scanned=False)
+        self.do("system", "begin_scan", requirement_id=rid)
+        self.session(rid, "reviewer", "scan")
+        self.do("human", "say", requirement_id=rid, text="等一下，还要支持倒序")
+        items = timeline.conversation(self.s, rid)
+        self.assertEqual([(i["kind"], i["who"]) for i in items],
+                         [("requirement", "human"), ("say", "human"), ("working", "freehands")])
+        self.assertEqual(items[-1]["doing"], "看现有的代码（你刚说的话收到了，看完就回你）")
+        self.assertEqual(timeline.composer(self.s, rid, running=True)["mode"], "working")
+        verbs = [i.get("verb", "") for i in timeline.timeline(self.s, rid)]
+        self.assertIn("在对话里说（扫描还在进行：扫描先做完，规划者之后读这句话）", verbs)
 
     def test_a_plan_made_after_a_failed_scan_carries_the_systems_caveat(self):
         rid = self.submit(settled=False)
