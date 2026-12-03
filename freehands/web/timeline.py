@@ -79,7 +79,9 @@ def timeline(store: Store, rid: str) -> list[dict]:
         elif a == "say":  # design 5.13: the conversation before the plan, every turn as it was said
             voided = result.get("voided") or []
             items.append({**base, "kind": "say", "verb": "在对话里说" + (f"（不同意计划，{', '.join(voided)} 作废）"
-                                                                    if voided else ""), "text": args.get("text", "")})
+                                                                    if voided else "")
+                          + ("（扫描还在进行：扫描先做完，规划者之后读这句话）" if result.get("scanning") else ""),
+                          "text": args.get("text", "")})
         elif a == "start":
             items.append({**base, "kind": "say", "verb": "说「开始」：别再问了，用现有的信息写计划", "text": ""})
         elif a == "reply":
@@ -350,6 +352,9 @@ DOING = {"converse": "读你说的话", "plan": "拆计划", "ruling": "检查�
          "research": "找有没有现成的可以借鉴", "scan": "看现有的代码"}
 # Design 5.14: said to the person above a plan that was made without the scan of the code, so they read it at the
 # moment they decide whether to approve. The system's words, not the planner's.
+# Design 5.14 (the person's decision, 2026-12-03): the person spoke while the code was being read. Nothing stops;
+# the stage line tells them their words arrived and that the answer comes after the reading. It follows "正在".
+SCAN_HEARD = "看现有的代码（你刚说的话收到了，看完就回你）"
 NOT_SCANNED = "**提醒：**写这份计划之前，我没能先看一遍现有的代码（试了两次都没有完成）。计划是只凭你说的话写的，和现有代码对不上的地方，要到动手时才会发现。"
 
 
@@ -446,7 +451,9 @@ def conversation(store: Store, rid: str, auto: float | None = None) -> list[dict
         i["status"] = "open" if status == TALKING and i is asks[-1] else "answered"
     if running and not their_turn:
         # The stage only: which parts, which round, who disputes what stay in the work log.
-        stages = list(dict.fromkeys(DOING.get(x["purpose"], "工作") for x in running))
+        heard = (store.scanning(rid) or {}).get("said_since")
+        stages = list(dict.fromkeys(SCAN_HEARD if x["purpose"] == "scan" and heard else DOING.get(x["purpose"], "工作")
+                                    for x in running))
         first = min(x["started"] for x in running)
         items.append({"id": f"live{running[-1]['n']}", "ts": first, "order": first, "kind": "working",
                       "who": "freehands", "doing": "和".join(stages), "started": first})

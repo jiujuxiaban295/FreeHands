@@ -506,6 +506,12 @@ class Scheduler:
             self.show_once(("plan", rid, task and task["id"]), lambda: self.show_plan(rid))
             return "wait"
         review = self.paths.review_for(rid)
+        if req["status"] == "draft":
+            under_way = self.store.scanning(rid)
+            if under_way:
+                # Design 5.14: a scan that began ends before anything else on the requirement, also when the
+                # person has spoken meanwhile. Their words wait; the planner's turn comes after the scan.
+                return self.step_scan(rid, under_way, waiting=not req["settled"])
         if req["status"] == "draft" and not req["settled"]:
             # The conversation before the plan: the planner reads what was said and replies, asking or saying
             # the direction is settled. One session per round; a later round loads the earlier session.
@@ -683,12 +689,18 @@ class Scheduler:
             self.start(rid, None, "planner", "settle", self.paths.review_for(rid))
         return "started"
 
-    def step_scan(self, rid: str, scan: dict | None) -> str:
+    def step_scan(self, rid: str, scan: dict | None, waiting: bool = False) -> str:
         """The reviewer's scan of the code, between "the direction is settled" and the plan (design 5.14). It
         cannot hold the plan up for good, and it never sends anybody to the person: a repository with nothing in
         it is recorded as skipped; a session that ends without a report is tried once more; after that the scan
         is recorded as failed and the planner plans without it (the person is told so where they read the plan).
-        An interrupted session and one cut short by a usage limit do not count as tries."""
+        An interrupted session and one cut short by a usage limit do not count as tries.
+
+        `waiting`: the person has spoken since the scan began. A scan session that runs then is left to end (this
+        is not reached while it runs: one session at a time before the plan). But no session is started for the
+        scan any more, neither a first one nor another try: it was begun for a reading the planner is about to
+        replace, so it is recorded as failed, and the planner reads the person's words next. Its new reading is
+        scanned, since there is no report to keep."""
         has_code = self.has_code()
         if scan is None or scan["status"] == "cancelled":
             begun = self.store.act(*SYS, "begin_scan", requirement_id=rid)
@@ -700,6 +712,17 @@ class Scheduler:
             self.store.act(*SYS, "skip_scan", requirement_id=rid,
                            note="the repository holds no files yet: there is no code to read")
             self.say(f"  {rid}: no scan: the repository holds no files yet; planning goes on")
+            return "continue"
+        if waiting:
+            ran = [x for x in self.store.sessions(rid) if x["purpose"] == "scan" and x["ended"] is not None
+                   and x["started"] >= scan["started"]]
+            how = (f"its session ended without a report ({(ran[-1]['error'] or 'no report handed in').strip()[:200]})"
+                   if ran else "it had not run yet")
+            self.store.act(*SYS, "end_scan", requirement_id=rid,
+                           note=f"the person spoke after this scan began, and {how}: it is not run again for the "
+                                "reading it was begun with")
+            self.say(f"  {rid}: the person spoke, and the scan under way has no report ({'ended without one' if ran else 'not run yet'}); "
+                     "it is not run again for the earlier reading, the planner reads their words next")
             return "continue"
         tried = [x for x in self.store.sessions(rid) if x["purpose"] == "scan" and x["ended"] is not None
                  and x["started"] >= scan["started"] and not x["limited"] and "interrupted" not in (x["error"] or "")]
@@ -1277,7 +1300,7 @@ class Scheduler:
                 # before any plan (design 5.14), so the session has nothing left to do.
                 scan = store.scan(rid)
                 return bool(req["settled"]) and (scan is None or scan["status"] not in SCAN_OVER)
-            if purpose == "scan":  # handed in, or dropped because the person spoke meanwhile (design 5.14)
+            if purpose == "scan":  # handed in. Not when the person speaks meanwhile: the scan goes on (design 5.14)
                 return not store._one("SELECT 1 FROM scans WHERE requirement_id = ? AND status = 'scanning'", rid)
             if purpose == "research":
                 research = store.research(rid)

@@ -112,6 +112,19 @@ class PlanGoal(GoalCase):
         self.assertFalse(self.goal(rid, None, "plan")())
         self.assertFalse(self.goal(rid, None, "converse")())
 
+    def test_a_scan_under_way_goes_on_when_the_person_speaks(self):
+        # Design 5.14: their words wait; the scan's session ends with its report, and only then is it the planner's turn.
+        rid = self.submit(settled=False)
+        self.do("planner", "reply", requirement_id=rid, kind="settled", reading="1-based pages")
+        self.do("system", "begin_scan", requirement_id=rid)
+        scanning, conversing = self.goal(rid, None, "scan"), self.goal(rid, None, "converse")
+        self.do("human", "say", requirement_id=rid, text="每页最多 100 条")
+        self.assertFalse(scanning(), "the person spoke: the scan goes on")
+        self.assertFalse(conversing(), "the planner has not replied to their words")
+        self.do("reviewer", "report_scan", requirement_id=rid, asked="P1", code="pager.py: nothing there yet")
+        self.assertTrue(scanning(), "the report is in")
+        self.assertFalse(conversing())
+
     def test_a_turn_of_the_conversation_ends_when_the_planner_replied(self):
         # Design 5.13: one session of purpose `converse` is one turn of the planner's.
         rid = self.submit(settled=False)

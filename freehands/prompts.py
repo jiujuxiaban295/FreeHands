@@ -93,7 +93,9 @@ REFERENCES = ("If get_requirement shows `research`, the person asked to look for
 # authority among the agents, says whether the report it has still holds; the default is to scan again.
 SCANNED = ("Your settled reply brings a reviewer in: the system hands it the conversation and your reading, both "
            "exactly as stored, it reads the code, and its report is there when you plan. If get_requirement shows "
-           "`scan`, the code was scanned already for an earlier reading of yours (get_scan shows the report): "
+           "`scan`, the code was scanned already for an earlier reading of yours (get_scan shows the report, and "
+           "`person_turns_since_it_was_made` how many turns the person has said that the reviewer was not handed: "
+           "a scan goes on to its end when they speak while it runs): "
            "when you settle again it is scanned again with your new reading, unless you pass `rescan` false, which "
            "says the report you have still covers everything the person said since (they answered a point the "
            "report itself raised, or changed something that touches no code beyond what the report describes). "
