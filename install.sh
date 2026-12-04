@@ -106,7 +106,7 @@ SKIPPED=""
 # 装一样东西：说明、问、装、再查一遍。
 offer() {  # offer 名字 "说明" "命令" 检查函数
   local name=$1 why=$2 cmd=$3 check=$4
-  if ask "装 $name 吗？（$why）"; then
+  if ask "装 $name 吗？（${why}）"; then
     if run "$cmd"; then
       refresh_path
       if [ "$DRY" = yes ]; then note "（只看不装）"; return 0; fi
@@ -119,7 +119,7 @@ offer() {  # offer 名字 "说明" "命令" 检查函数
     return 1
   fi
   SKIPPED="$SKIPPED $name"
-  note "跳过 $name。以后要装，运行：$cmd"
+  note "跳过 ${name}。以后要装，运行：$cmd"
   return 1
 }
 
@@ -191,9 +191,9 @@ report_agent() {  # report_agent 名字 角色
   path=$(locate "$name") || return 1
   v=$(version_of "$path"); eval "verified=\$VERIFIED_$name"
   if [ -n "$v" ] && [ "$v" != "$verified" ]; then
-    ok "$name $v（$role）  ${D}适配器验证过的是 $verified，一般没问题；不放心可以跑接入探测：python3 -m freehands.probe $name（会花 token）${N}"
+    ok "$name ${v}（${role}）  ${D}适配器验证过的是 ${verified}，一般没问题；不放心可以跑接入探测：python3 -m freehands.probe ${name}（会花 token）${N}"
   else
-    ok "$name ${v:-版本未知}（$role）"
+    ok "$name ${v:-版本未知}（${role}）"
   fi
   return 0
 }
@@ -215,7 +215,7 @@ route_codex() {
 for pair in "agy:规划者" "dsh:实现者" "codex:验收者"; do
   name=${pair%%:*}; role=${pair#*:}
   report_agent "$name" "$role" && continue
-  warn "没有 $name（$role要用）"
+  warn "没有 ${name}（${role}要用）"
   cmd=$(route_$name)
   if [ -z "$cmd" ]; then
     case "$name" in
