@@ -120,6 +120,7 @@ flowchart TB
 | `freehands/adapters/` | 接入各家 Agent 的适配器，以及测试用的脚本化 Agent |
 | `freehands/prompts.py` | 给 Agent 的固定提示词，不含任何任务内容 |
 | `freehands/gateway.py`、`tui/` | 终端界面：Python 一侧的网关，和用 pi-tui 写的界面 |
+| `install.sh` | 一键安装：检查并安装依赖和三个 Agent，再装 FreeHands |
 
 ## 在真实需求上跑过
 
@@ -137,86 +138,22 @@ flowchart TB
 
 这份需求只跑了一次。评测集和运行记录不在这个分支里。
 
-## 启动
+## 使用
 
-### 一键安装
+### 安装
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jiujuxiaban295/FreeHands/main/install.sh | bash
 ```
 
-安装脚本先查 git、Node、uv 和三个 Agent（agy、dsh、codex），缺哪个就说用哪条命令装，问你 `[y/N]`，按 y 才装；有 Homebrew 时都用 Homebrew 装，不用 sudo。最后用 uv 装好 FreeHands，并告诉你每个 Agent 怎么登录。`… | bash -s -- --dry-run` 只看不装。
+安装脚本按顺序检查下面这些，缺哪个就显示要用的安装命令，问你 `[y/N]`，按 y 才装：
 
-### 环境
-
-- Python 3.12，只用标准库，不需要安装依赖。
-- 真实运行需要本机装好并登录 `agy`（Antigravity CLI）、DeepSeek Harness 桌面应用和 `codex`。
-- 终端界面要 Node.js 22.19 以上。界面已经打包成一个文件提交在仓库里，运行时不需要 `npm install`。
-
-### 先不花 token 试一遍
-
-仓库自带一套脚本化的 Agent，不调用任何模型。用它可以把整个流程走一遍：
-
-```bash
-git clone https://github.com/jiujuxiaban295/FreeHands.git
-cd FreeHands
-
-python3 -m freehands init \
-  --planner fake:tests.scenarios:planner \
-  --implementer fake:tests.scenarios:implementer \
-  --reviewer fake:tests.scenarios:reviewer
-
-python3 -m freehands submit "我需要一个分页工具模块 pager.py"
-python3 -m freehands run            # 规划者写出计划后停下，等人确认
-python3 -m freehands plan R-1       # 看计划
-python3 -m freehands approve R-1    # 确认
-python3 -m freehands run            # 实现、验收、返工、合并、交付
-python3 -m freehands status         # 看结果
-python3 -m freehands log            # 看存储上的每一次动作
-```
-
-### 在终端里用
-
-```bash
-cd /path/to/your/repo
-freehands                           # 或者 python3 -m freehands
-```
-
-当前所在的 git 仓库就是项目。界面上只有人和 FreeHands 两方：FreeHands 只在需要人读或者需要人做决定时说话。
-
-- 写下需求，回车发出。规划者有要问的就在对话里问你，你直接在输入框里回答；不想再被问，按 `ctrl+s`，它就用现有的信息写计划。开工之前输入框一直都在，想补充随时可以说。
-- 计划写好后，输入框里弹出"确认，开工 / 自定义输入…"。选"自定义输入…"写下哪里不同意，规划者按你的话重写计划。
-- 开工以后输入框隐去，只剩一行转圈的阶段和用时。规划者有问题时，输入框带着选项弹回来，最后一项是"自定义输入…"。
-- 交付以后输入框回来。你写的话交给规划者判断：只是说"可以"，这条需求就结束；提了要改的，就照打回处理。
-- `ctrl+o` 工作记录，`ctrl+r` 切换需求，`ctrl+n` 新需求，连按两次 `ctrl+c` 退出（下次打开接着做）。
-
-### 在命令行里用
-
-```bash
-python3 -m freehands init --repo /path/to/your/repo    # 不给 --repo 就新建一个空仓库
-python3 -m freehands submit "我需要……"
-python3 -m freehands run                               # 有事等人时停下，并打印下一步该执行的命令
-python3 -m freehands talk R-1                          # 看对话，以及现在轮到谁
-python3 -m freehands say R-1 "页码从 1 开始"            # 用自己的话回答规划者
-python3 -m freehands start R-1                         # 或者：别再问了，开始写计划
-python3 -m freehands approve R-1                       # 确认计划
-python3 -m freehands accept R-1                        # 验收交付
-python3 -m freehands reply R-1 --note "可以"            # 或者只写一句话，由规划者判断是验收还是要改
-```
-
-### 跑测试
-
-```bash
-python3 -m unittest discover -s tests -t .
-```
-
-一共 984 个 Python 测试，约 15 分钟，全部使用脚本化的 Agent，不花 token；终端界面另有 13 个单元测试（`cd tui && npm test`）。
-
-## 文档
-
-| 文档 | 内容 |
-|---|---|
-| [使用手册](docs/usage.md) | 每一条命令、终端界面、配置项、退出码、测试清单 |
-| [设计文档](docs/design.md) | 完整的设计，每一条都标了验证到什么程度 |
-| [v0.12 的方向和决定](docs/v0.12-directions.md) | "规划者居中"这一版为什么这样改，每个决定是怎么定的 |
-| [开发记录](docs/devlog-2026-11-27.md) | 第一版的实现过程和遇到的问题 |
+| 检查什么 | 用来做什么 | 缺了怎么装 |
+|---|---|---|
+| git | FreeHands 在 git 仓库里干活 | `xcode-select --install` |
+| Homebrew（只在 Mac 上问） | 下面几样都用它装，以后也能一起更新 | Homebrew 官方安装程序，它会问你的开机密码 |
+| Node.js 22.19 以上 | 终端界面 | `brew install node` |
+| uv | 安装 FreeHands；没有 Python 3.12 时它自己带一个 | `brew install uv`，或 uv 的官方安装脚本 |
+| `agy`（Antigravity CLI） | 规划者 | `brew install --cask antigravity-cli`，或 Google 的官方安装脚本 |
+| `dsh`（DeepSeek Harness） | 实现者 | `brew install --cask deepseek-harness`，或 `npm install -g @deepseek-ai/dsh` |
+| `codex` | 验收者 | `brew install --cask codex`，或 `npm install -g @openai/codex` |
