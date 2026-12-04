@@ -171,7 +171,7 @@ class Found(Flow):
         self.assertFalse(os.path.exists(cwd))
 
     def test_the_work_log_shows_it(self):
-        from freehands.web.timeline import conversation, timeline
+        from freehands.timeline import conversation, timeline
         log = timeline(self.store(), "R-1")
         verbs = [i.get("verb", "") for i in log if i["kind"] == "say"]
         self.assertTrue(any(v.startswith("找到参考：pomodoro（拷代码）") for v in verbs), verbs)

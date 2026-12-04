@@ -775,7 +775,7 @@ class LimitFlow(Limits, FlowCase):
 
 class LimitPage(Limits, FlowCase):
     def test_the_page_says_it_in_plain_words(self):
-        from freehands.web import timeline
+        from freehands import timeline
         self.limit()
         self.submit_and_approve()
         self.run_fh()
@@ -789,7 +789,7 @@ class LimitPage(Limits, FlowCase):
         self.assertFalse(any("fake" in t or "codex" in t for t in lines))
 
     def test_the_page_offers_the_account_question(self):
-        from freehands.web import timeline
+        from freehands import timeline
         self.limit("insufficient balance", times=1)
         self.submit_and_approve()
         self.run_fh()

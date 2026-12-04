@@ -39,7 +39,7 @@ import acceptance  # noqa: E402
 from acceptance import AWAITING, AcceptanceStore, interventions  # noqa: E402
 from freehands import gitops  # noqa: E402
 from freehands.store import RuleError  # noqa: E402
-from freehands.web import timeline  # noqa: E402
+from freehands import timeline  # noqa: E402
 from tests.test_flow import FlowCase, git  # noqa: E402
 
 acceptance.install()

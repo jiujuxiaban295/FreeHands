@@ -7,3 +7,4 @@ spike/runs/
 *.egg-info/
 *.db-wal
 *.db-shm
+build/

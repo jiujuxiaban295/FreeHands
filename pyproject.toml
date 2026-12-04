@@ -14,7 +14,7 @@ dependencies = []
 freehands = "freehands.cli:main"
 
 [tool.setuptools]
-packages = ["freehands", "freehands.adapters", "freehands.web"]
+packages = ["freehands", "freehands.adapters"]
 
 [tool.setuptools.package-data]
-"freehands.web" = ["static/*", "static/**/*"]  # the built page, with its nested folders
+"freehands" = ["tui/*.mjs", "tui/THIRD_PARTY.txt"]  # the terminal page, built from tui/ into one file

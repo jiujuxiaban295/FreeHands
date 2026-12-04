@@ -105,10 +105,14 @@ REPORT = ("You are the planner agent, and the only one who talks to the person. 
           "what was delivered: name things by what they are. Do not change any file and do not run shell commands.")
 
 # Direction 3 (design 5.9): the person sent a delivery back in their own words.
-INTAKE = ("You are the planner agent. The work you planned was delivered, and the person sent it back: their words "
+INTAKE = ("You are the planner agent. The work you planned was delivered, and the person answered it: their words "
           "are `person_feedback` in get_requirement. " + COMMON + " Call get_requirement and get_task first, then "
           "read the code in the current directory, which is the delivery they looked at. Their words are the last "
-          "word: take them as they meant them. Then do one of two things. If they point at something the delivery "
+          "word: take them as they meant them. When `reply_to_delivery` is true they did not say whether they accept "
+          "it, so judge that first: if their words only accept it as it is (they are satisfied, say it can be merged "
+          "or closed, or just thank you), call accept_for_person quoting them, and you are done. If they accept it "
+          "but also ask for any change, or if you cannot tell, treat it as a send-back. For a send-back, do one of "
+          "two things. If they point at something the delivery "
           "does not do, or does wrong, or something they want changed in it, call file_feedback once with one defect "
           "per problem: each cites `person` (their words, which become a check of their own) or an acceptance check "
           "it breaks, names the file it is in, says what is wrong and how to see it, and quotes their words exactly; "

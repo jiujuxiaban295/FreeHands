@@ -1,0 +1,22 @@
+{
+  "name": "freehands-tui",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "The FreeHands terminal page, on pi-tui. Built into one file the Python package ships (freehands/tui/); only people who change it need npm.",
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@earendil-works/pi-tui": "1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "rolldown": "^1.3.4",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}
