@@ -40,7 +40,7 @@ if ROOT not in sys.path:
 from freehands import adapters, prompts, store as store_module, tools  # noqa: E402
 from freehands.adapters import fake  # noqa: E402
 from freehands.store import AWAITING, TALKING, RuleError, Store  # noqa: E402
-from freehands.web import timeline  # noqa: E402
+from freehands import timeline  # noqa: E402
 from tests import scenarios  # noqa: E402
 from tests.test_rules import CHECKS, StoreCase, scan  # noqa: E402
 from tests.test_v012_stage0 import Flow as Stage0Flow, evidence, lang_part  # noqa: E402

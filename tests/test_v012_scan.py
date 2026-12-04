@@ -50,7 +50,7 @@ from freehands import prompts, scheduler, tools  # noqa: E402
 from freehands.adapters import codex  # noqa: E402
 from freehands.adapters.base import Launch  # noqa: E402
 from freehands.store import AWAITING, PAGE_CHARS, SCAN_SECTIONS, TALKING, Store  # noqa: E402
-from freehands.web import timeline  # noqa: E402
+from freehands import timeline  # noqa: E402
 from tests import scenarios  # noqa: E402
 from tests.test_flow import FlowCase  # noqa: E402
 from tests.test_rules import CHECKS, StoreCase, scan, settle  # noqa: E402

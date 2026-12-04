@@ -406,7 +406,7 @@ class CreatePlan(StoreCase):
             self.do("planner", "escalate", task_id=ids["a"], question="又一个？", options=["是", "否"])
 
     def test_the_page_says_only_the_stage_while_parts_are_written_at_once(self):
-        from freehands.web import timeline
+        from freehands import timeline
         rid, ids = self.approved_graph()
         self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (ids["base"],))
         for name in ("a", "b"):
@@ -445,7 +445,7 @@ class CreatePlan(StoreCase):
             self.do("planner", "create_plan", requirement_id=rid, summary="s", tasks="[{...}]")
 
     def test_the_rail_shows_the_plan_not_its_last_part(self):
-        from freehands.web import timeline
+        from freehands import timeline
         rid, ids = self.approved_graph()
         self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (ids["base"],))
         self.do("system", "start_work", task_id=ids["a"])

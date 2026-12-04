@@ -131,6 +131,7 @@ ABORT_OPTION = "终止这个需求"
 # What an option of a question could do by itself before v0.12 (retry a defect, waive it, two more rounds, accept
 # as is). No question carries them any more; a store made before may still hold an open one.
 LEGACY_EFFECTS = ("retry", "waive", "extend", "accept")
+FREE_ANSWER = "（没有选选项，自己写了回答，见 note）"  # the choice recorded for a person's own answer
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -178,7 +179,7 @@ CREATE TABLE IF NOT EXISTS quota_pauses (
 CREATE TABLE IF NOT EXISTS feedback (
     note_id TEXT PRIMARY KEY REFERENCES notes(id), requirement_id TEXT NOT NULL REFERENCES requirements(id),
     status TEXT NOT NULL, here INTEGER NOT NULL DEFAULT 0, refreshed INTEGER NOT NULL DEFAULT 0, check_id TEXT,
-    defects TEXT, new_requirement TEXT, reason TEXT, ts REAL NOT NULL);
+    defects TEXT, new_requirement TEXT, reason TEXT, reply INTEGER NOT NULL DEFAULT 0, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS follows (requirement_id TEXT PRIMARY KEY REFERENCES requirements(id), follows TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reports (
     requirement_id TEXT NOT NULL REFERENCES requirements(id), n INTEGER NOT NULL, text TEXT NOT NULL, ts REAL NOT NULL,
@@ -271,6 +272,8 @@ ALLOWED = {
     # Direction 3 (design 5.9, 7.3).
     "accept_delivery": {"human", "system"},
     "send_back": {"human"},
+    "reply_delivery": {"human"},
+    "accept_for_person": {"planner"},
     "file_feedback": {"planner"},
     "propose_new_requirement": {"planner"},
     "void_check": {"planner"},
@@ -489,7 +492,9 @@ class Store:
                 ("readings", "scan", "INTEGER"),
                 # The last turn there was when a scan began: what the reviewer is handed ends there, whatever is
                 # said while it runs.
-                ("scans", "upto", "INTEGER"))
+                ("scans", "upto", "INTEGER"),
+                # The terminal page (2026-12-04): words on a delivery that do not say whether they accept it.
+                ("feedback", "reply", "INTEGER NOT NULL DEFAULT 0"))
 
     def _missing_columns(self) -> list[tuple[str, str, str]]:
         have: dict[str, set[str]] = {}
@@ -1316,49 +1321,86 @@ class Store:
     def _send_back(self, ctx, text: str) -> dict:
         """The person says what is wrong, in their own words, stored as typed; the work reopens in the same
         requirement (design 5.9). No limit on how often (C8)."""
+        return self._words_on_delivery(ctx, text, reply=False)
+
+    def _reply_delivery(self, ctx, text: str) -> dict:
+        """The person answers a delivery in their own words, without saying whether they accept it (the terminal
+        page, 2026-12-04). The planner reads the words, as for a send-back: if they accept the delivery it ends
+        the requirement for them (`accept_for_person`); otherwise it files what they say is wrong."""
+        return self._words_on_delivery(ctx, text, reply=True)
+
+    def _words_on_delivery(self, ctx, text: str, reply: bool) -> dict:
         rid = ctx.requirement_id
         req = self._requirement(rid)
         if req["status"] != AWAITING:
-            raise RuleError(f"requirement {rid} is `{req['status']}`; only a delivery waiting for you can be sent back")
+            raise RuleError(f"requirement {rid} is `{req['status']}`; only a delivery waiting for you can be "
+                            + ("answered" if reply else "sent back"))
         if self._integration(rid) is None:
             raise RuleError(f"{rid} was built without a plan and cannot be sent back; write what is wrong as a new "
                             "requirement")
         if not text.strip():
-            raise RuleError("say what is wrong; the planner reads exactly what you write")
+            raise RuleError("say what you think of it; the planner reads exactly what you write" if reply else
+                            "say what is wrong; the planner reads exactly what you write")
         nid = self._next_id("N", "notes")
         now = time.time()
-        self.db.execute("INSERT INTO notes (id, requirement_id, kind, text, ts) VALUES (?,?, 'rework', ?, ?)",
-                        (nid, rid, text, now))  # exactly as typed
-        self.db.execute("INSERT INTO feedback (note_id, requirement_id, status, ts) VALUES (?,?, 'open', ?)",
-                        (nid, rid, now))
+        self.db.execute("INSERT INTO notes (id, requirement_id, kind, text, ts) VALUES (?,?, ?, ?, ?)",
+                        (nid, rid, "reply" if reply else "rework", text, now))  # exactly as typed
+        self.db.execute("INSERT INTO feedback (note_id, requirement_id, status, reply, ts) VALUES (?,?, 'open', ?, ?)",
+                        (nid, rid, int(reply), now))
         self.db.execute("UPDATE requirements SET status = 'approved' WHERE id = ?", (rid,))
         return {"requirement_id": rid, "status": "approved", "note_id": nid}
 
-    def _answer_decision(self, ctx, decision_id: str, choice: int, note: str = "", new_check: str = "") -> dict:
+    def _accept_for_person(self, ctx, quote: str) -> dict:
+        """While taking in a reply to a delivery: the person's words accept it, so the requirement ends, as if they
+        had accepted it themselves. Quoting their words is required; a send-back cannot be turned into this."""
+        task, fb = self._intake(ctx)
+        if not fb["reply"]:
+            raise RuleError("the person sent this delivery back; they did not accept it. File what they say is wrong.")
+        q = self._quote_of_feedback(fb, quote)
+        rid = task["requirement_id"]
+        self._restore_voided(fb["note_id"])
+        self.db.execute("UPDATE feedback SET status = 'accepted', reason = ? WHERE note_id = ?", (q, fb["note_id"]))
+        self.db.execute("UPDATE requirements SET status = 'delivered' WHERE id = ?", (rid,))
+        return {"requirement_id": rid, "status": "delivered", "note": "The delivery is accepted; end your session."}
+
+    def _answer_decision(self, ctx, decision_id: str, choice: int | None, note: str = "",
+                         new_check: str = "") -> dict:
         """Record a person's answer exactly as given, and put the work back in play.
 
         The options of a question the planner asked are words for the person to read (v0.12): the store attaches
         nothing to them. The answer goes back to the planner, who reads it and carries it out with its own
         actions. Only the system's own questions do something by themselves: stop the requirement (always
-        offered), try again, and the two ways to take a send-back that may be a new requirement (design 5.9)."""
+        offered), try again, and the two ways to take a send-back that may be a new requirement (design 5.9).
+
+        `choice` None: the person wrote their own answer instead of picking an option (the terminal page). Only a
+        question that can simply go on (an option of effect `resume`) takes one; the words are the `note`."""
         d = self._one("SELECT * FROM decisions WHERE id = ?", decision_id)
         if d is None:
             raise RuleError(f"no decision {decision_id}")
         if d["status"] != "open":
             raise RuleError(f"{decision_id} was already answered")
         options, effects = json.loads(d["options"]), json.loads(d["effects"])
-        if not isinstance(choice, int) or not 0 <= choice < len(options):
-            raise RuleError(f"choice must be 0..{len(options) - 1}")
+        if choice is None:
+            if not note.strip():
+                raise RuleError("write your answer, or pick one of the options")
+            if "resume" not in effects:
+                raise RuleError("this question needs one of its options: " + " / ".join(options))
+            choice = effects.index("resume")
+            shown = FREE_ANSWER
+        else:
+            if not isinstance(choice, int) or not 0 <= choice < len(options):
+                raise RuleError(f"choice must be 0..{len(options) - 1}")
+            shown = options[choice]
         effect, _, target = effects[choice].partition(":")
         rid = d["requirement_id"]
-        result = {"decision_id": decision_id, "choice": options[choice]}
+        result = {"decision_id": decision_id, "choice": shown}
         added = None
         if new_check.strip():
             if not d["task_id"]:
                 raise RuleError("this question is about the requirement, not a task, so a check cannot be added here")
             added = self._new_check(d["task_id"], new_check, "human")
         self.db.execute("UPDATE decisions SET status = 'answered', choice = ?, note = ?, new_check = ?, "
-                        "answered_at = ? WHERE id = ?", (options[choice], note, added, time.time(), decision_id))
+                        "answered_at = ? WHERE id = ?", (shown, note, added, time.time(), decision_id))
         if d["kind"] == "account":  # the pause goes with its question, whatever the answer (design 8.6)
             self._clear_pause(decision_id)
         if effect == "abort":
@@ -1570,7 +1612,8 @@ class Store:
         fb = self._open_feedback(rid)
         if fb:  # design 5.9: the person's words on the last delivery, not taken in yet
             view["person_feedback"] = {"note_id": fb["note_id"], "text": fb["text"],
-                                       "decided_to_rework_here": bool(fb["here"])}
+                                       "decided_to_rework_here": bool(fb["here"]),
+                                       "reply_to_delivery": bool(fb["reply"])}
         row = self._one("SELECT follows FROM follows WHERE requirement_id = ?", rid)
         if row:  # a new requirement split off another's send-back carries that one's context
             old = self._requirement(row["follows"])

@@ -46,7 +46,7 @@ from freehands import cli, gitops, prompts, scheduler as sched_mod, store as sto
 from freehands.adapters import fake  # noqa: E402
 from freehands.scheduler import SYS, Scheduler, overlap  # noqa: E402
 from freehands.store import EXTRA_ROUNDS, RuleError, Store, _norm  # noqa: E402
-from freehands.web import timeline  # noqa: E402
+from freehands import timeline  # noqa: E402
 
 AWAITING = "awaiting_acceptance"
 MAX_SEND_BACKS = 3  # send-backs that lead to rework, per requirement (`config acceptance.max_send_backs`)

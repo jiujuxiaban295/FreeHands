@@ -1,13 +1,14 @@
 # FreeHands 使用手册
 
-这一页是完整的参考：环境、每一条命令、网页界面、配置项、代码结构和测试。项目是什么、为什么做、架构长什么样，见 [README](../README.md)。
+这一页是完整的参考：环境、每一条命令、终端界面、配置项、代码结构和测试。项目是什么、为什么做、架构长什么样，见 [README](../README.md)。
 
 ## 环境
 
 - Python 3.12，只用标准库
 - 真实运行需要本机装有并登录 `agy`（Antigravity CLI）和 DeepSeek Harness 桌面应用；`codex` 只在把某个角色换成 Codex 时才需要。dsh 命令行的路径可以用 `FREEHANDS_DSH` 指定
 - 测试只用不调模型的假 harness，不花 token
-- 网页界面是构建好提交在 `freehands/web/static/` 里的，运行不需要 Node；只有改界面才需要，见 [web/README.md](../web/README.md)
+- 终端界面要 Node.js 22.19 以上。它已经打包成一个文件提交在 `freehands/tui/` 里，运行时不需要 `npm install`；只有改界面才需要，见 [tui/README.md](../tui/README.md)
+- 一键安装：`curl -fsSL https://raw.githubusercontent.com/jiujuxiaban295/FreeHands/main/install.sh | bash`，见仓库根目录的 `install.sh`
 
 ## 用法
 
@@ -23,17 +24,20 @@ python3 -m freehands approve R-1                            # 同意就批准。
 python3 -m freehands run                                    # 实现 → 验收 → 返工 → 合并 → 交付报告
 python3 -m freehands answer Q-1 0 --note "补充的话"          # 工作期间 FreeHands 问到你时回答
 python3 -m freehands accept R-1                             # 交付之后验收；或 rework R-1 --note "哪里不对" 打回
+python3 -m freehands reply R-1 --note "可以"                 # 或者只写一句话，由规划者判断是验收还是要改
 python3 -m freehands status
 python3 -m freehands log                                    # 存储上的每一次动作，包括被拒绝的
 ```
 
-也可以在浏览器里用，效果和命令行一样：
+也可以在终端里用，效果和命令行一样。进到你的仓库里运行：
 
 ```bash
-python3 -m freehands web                                    # 打开 http://127.0.0.1:8765/
+freehands                                                   # 或者 python3 -m freehands，等于 freehands tui
 ```
 
-在页面左上角选一个项目文件夹（像编辑器打开文件夹一样）：已经是 git 仓库的直接用，工作合并回它当前的分支；空文件夹会新建一个仓库；有文件但还不是 git 仓库的，需要你先自己 `git init` 并提交一次。每个项目的记录存在它自己的 `.freehands` 文件夹里，不会出现在 `git status` 里；最近打开过的项目记在 `~/.freehands/projects.json`。
+当前所在的 git 仓库就是项目（像编辑器打开文件夹一样）：工作合并回它当前的分支；空文件夹会新建一个仓库；有文件但还不是 git 仓库的，需要你先自己 `git init` 并提交一次。每个项目的记录存在它自己的 `.freehands` 文件夹里，不会出现在 `git status` 里；最近打开过的项目记在 `~/.freehands/projects.json`。
+
+终端界面上只有你和 FreeHands 两方。写需求、回答规划者都在底部的输入框里；不想再被问，按 `ctrl+s`。计划写好后输入框里弹出"确认，开工 / 自定义输入…"；开工以后输入框隐去，只剩一行转圈的阶段和用时；FreeHands 问你时输入框带着选项弹回来，最后一项是"自定义输入…"；交付以后你写的话交给规划者判断是验收还是要改。`ctrl+o` 工作记录，`ctrl+r` 切换需求，`ctrl+n` 新需求，连按两次 `ctrl+c` 退出，正在跑的会话先停下，下次打开接着做。
 
 写计划之前，你和规划者可以来回说几轮：规划者每轮把想问的一次问完，它认为方向定了就停；你随时可以说"开始"让它别再问，它会把替你做的假设写进计划摘要，计划仍然要你批准。批准时不能再加、删、改要求：有话就在批准之前说，规划者会按你的话重写计划。批准之后到交付之前，你只在 FreeHands 问到时回答。
 
@@ -73,7 +77,9 @@ python3 -m freehands config timeout 0                            # 可选的总�
 | `freehands/adapters/` | codex、dsh、ACP（agy）适配器，以及不调模型的假 harness |
 | `freehands/prompts.py` | 给模型的固定提示词，不含任何任务内容 |
 | `freehands/cli.py` | 命令行：人的输入原样写库的入口之一 |
-| `freehands/web/` | 网页版：本地 HTTP 服务、从操作日志还原对话、单页前端 |
+| `freehands/timeline.py` | 从操作日志还原对话（只有人和 FreeHands 两方）和工作记录 |
+| `freehands/gateway.py`、`freehands/runner.py` | 终端界面的后台：标准输入输出上一行一个 JSON；调度器在后台线程里跑 |
+| `tui/` | 终端界面的源码（TypeScript，pi-tui），打包成 `freehands/tui/freehands-tui.mjs` |
 | `tests/` | 规则测试、会话与工具面测试、全流程测试、崩溃恢复测试 |
 
 ## 测试
@@ -82,7 +88,7 @@ python3 -m freehands config timeout 0                            # 可选的总�
 python3 -m unittest discover -s tests -t .
 ```
 
-1000 个测试，约 15 分钟，全部用不调模型的假 harness（`freehands/adapters/fake.py` + `tests/scenarios.py`），不花 token。
+984 个 Python 测试，约 15 分钟，全部用不调模型的假 harness（`freehands/adapters/fake.py` + `tests/scenarios.py`），不花 token。
 
 | 文件 | 覆盖 |
 |---|---|
@@ -98,6 +104,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_session_end_headless.py` | 会话按目标结束（命令行类 harness）：等后台任务、续接提醒、进程家谱、卡住和打转判定、工作区指纹、超时、中断 |
 | `tests/test_session_end_acp.py` | 会话按目标结束（ACP）：等 agent 安静、自己接着说、退出、常驻助手进程 |
 | `tests/test_session_end_goals.py` | 每种用途的目标判定，以及"先回复、等后台、再回复"的完整链路 |
-| `tests/test_web.py` | 网页版：对话还原、各状态下能做什么、只接受本页面和本机的请求 |
+| `tests/test_gateway.py` | 终端界面的后台：对话还原、各状态下能做什么、对话和"开始"、自己写的回答、管道协议 |
+| `tests/test_tui.py` | 提交的终端界面打包文件和 `tui/` 源码一致，只依赖 Node 自带的模块 |
 
 用真实 harness 跑通过一次场景 A（从需求到交付，4 个会话约 6 分钟，输入 token 约 80% 命中缓存），结果见设计文档附录 C 末尾；三家 harness 对后台任务的处理见 8.3 节。返工、异议、轮次上限这些路径只在假 harness 下验证过。

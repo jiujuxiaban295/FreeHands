@@ -10,6 +10,8 @@
     Outside         a file outside the plan is added to the work (C6); a contradicted check is voided by quote (C12)
     PersonDefects   defects from the person's words cannot be disputed or dismissed by a ruling
     Rules           who may accept and send back; v0.1's single task ends at delivery (C10); auto-accept is opt-in
+    Reply           the person answers a delivery without saying whether they accept it (the terminal page): the
+                    planner reads the words and either ends the requirement for them or files what they ask for
     Conflict        two requirements on one file at once (the gate is off by default, C14): main is merged into the
                     second's branch in its own worktree, an implementer resolves it, it is reviewed again, and main
                     only fast-forwards; markers left or a resolver giving up asks a person; `gate on` restores
@@ -61,6 +63,9 @@ def planner(agent) -> str:
         view = agent.call("get_task")
         fb = req["person_feedback"]
         words = fb["text"]
+        if fb["reply_to_delivery"] and words.startswith("可以"):  # a reply that only accepts it
+            agent.call("accept_for_person", quote=words[:6])
+            return "accepted"
         if os.environ.get("FH_INTAKE") == "voidnew" and not fb["decided_to_rework_here"]:
             agent.call("void_check", check_id=view["acceptance_checks"][0]["id"], quote=words[:8])
         if "新需求" in words and not fb["decided_to_rework_here"]:
@@ -244,6 +249,64 @@ class SendBack(Flow):
         self.assertEqual(refused, [])
 
 
+ACCEPTING = "可以，没问题，就这样合并吧"
+
+
+class ReplyAccepts(Flow):
+    SHARED = True
+
+    def build(self):
+        self.deliver()
+        self.main_before = git(self.repo, "rev-parse", "main")
+        self.ok("reply", "R-1", "--note", ACCEPTING)
+        self.after_reply = self.store().requirement("R-1")["status"]
+        self.code, self.out = self.run_fh()
+
+    def test_the_words_are_kept_and_the_planner_reads_them(self):
+        s = self.store()
+        self.assertEqual(self.after_reply, "approved")
+        self.assertEqual([n["text"] for n in s.notes("R-1") if n["kind"] == "reply"], [ACCEPTING])
+        self.assertEqual(self.purposes()[-1], "intake")
+
+    def test_the_planner_ends_it_as_accepted_and_nothing_is_reworked(self):
+        s = self.store()
+        self.assertEqual(self.code, 0, self.out)
+        self.assertEqual(s.requirement("R-1")["status"], "delivered")
+        self.assertEqual([f["status"] for f in s.feedback("R-1")], ["accepted"])
+        self.assertEqual(s.defects(self.integ()["id"]), [])
+        self.assertEqual(git(self.repo, "rev-parse", "main"), self.main_before)
+        self.assertEqual(len(s.reports("R-1")), 1)
+
+    def test_the_person_sees_their_words_and_that_it_ended(self):
+        from freehands import timeline
+        items = timeline.conversation(self.store(), "R-1")
+        self.assertEqual([(i["kind"], i["who"]) for i in items[-2:]], [("reply", "human"), ("notice", "freehands")])
+        self.assertEqual(items[-2]["text"], ACCEPTING)
+
+
+class ReplyAsksForChanges(Flow):  # not shared: the second test sends the delivery back again
+
+    def build(self):
+        self.deliver()
+        self.ok("reply", "R-1", "--note", NOTE)
+        self.second = self.run_to(3)
+
+    def test_it_is_taken_in_like_a_send_back_and_delivered_again(self):
+        s = self.store()
+        self.assertEqual([f["status"] for f in s.feedback("R-1")], ["filed"])
+        defects = s.defects(self.integ()["id"])
+        self.assertEqual(len(defects), 1)
+        self.assertTrue(defects[0]["from_person"])
+        self.assertEqual(len(s.reports("R-1")), 2)
+        self.assertEqual(s.requirement("R-1")["status"], AWAITING, self.second)
+
+    def test_accepting_for_the_person_is_refused_on_a_send_back(self):
+        self.ok("rework", "R-1", "--note", "可以是可以，但是跨午夜还是不对")
+        s = self.store()
+        with self.assertRaisesRegex(RuleError, "did not accept it"):
+            s.act("agy", "planner", "accept_for_person", task_id=self.integ()["id"], quote="可以是可以")
+
+
 class NewRequirement(Flow):
     def build(self):
         self.deliver()
@@ -384,6 +447,11 @@ class Rules(Flow):
             s.act("human", "human", "send_back", requirement_id="R-1", text="不对")
         with self.assertRaisesRegex(RuleError, "only a delivery waiting"):
             s.act("human", "human", "accept_delivery", requirement_id="R-1")
+        with self.assertRaisesRegex(RuleError, "only a delivery waiting"):
+            s.act("human", "human", "reply_delivery", requirement_id="R-1", text="可以")
+        for role in ("planner", "implementer", "reviewer"):
+            with self.assertRaises(RuleError):
+                s.act("x", role, "reply_delivery", requirement_id="R-1", text="可以")
 
     def test_intake_rules(self):
         self.deliver()

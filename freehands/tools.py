@@ -319,6 +319,15 @@ TOOLS = {
                                                                "any file. True also adds the file to the files "
                                                                "the plan names."}}}}},
         ("defects",)),
+    "accept_for_person": tool(
+        "accept_for_person",
+        "Only when the person's words are a reply to the delivery (`reply_to_delivery` in `person_feedback`) and "
+        "they accept it as it is (they are satisfied, say it can be merged or closed, thank you): end the "
+        "requirement as accepted, quoting their words exactly. If they also ask for any change, do not call this: "
+        "file what they want changed instead.",
+        {"quote": {**STR, "description": "The person's words that accept the delivery, copied exactly. At least 4 "
+                                         "characters."}},
+        ("quote",)),
     "propose_new_requirement": tool(
         "propose_new_requirement",
         "Say that the person's send-back asks for something new rather than pointing at what the delivery got "
@@ -420,7 +429,7 @@ BY_PURPOSE = {
                             "revise_spec", "set_check", "amend_plan", "accept_as_is", "escalate"],
     ("planner", "report"): ["get_requirement", "get_task", "write_report", "escalate"],
     ("planner", "intake"): ["get_requirement", "get_task", "file_feedback", "void_check", "propose_new_requirement",
-                            "escalate"],
+                            "accept_for_person", "escalate"],
     # Nobody but the planner asks the person: the others leave the planner a note.
     ("implementer", "resolve"): ["get_task", "submit_change", "leave_note"],
     ("reviewer", "align"): ["get_requirement", "flag_issue", "finish_alignment"],

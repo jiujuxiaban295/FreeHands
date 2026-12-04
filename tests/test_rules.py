@@ -75,6 +75,8 @@ DESIGN_MATRIX = {
     # Direction 3 (design 5.7, 5.9, 7.3)
     "accept_delivery": {"human", "system"},
     "send_back": {"human"},
+    "reply_delivery": {"human"},
+    "accept_for_person": {"planner"},
     "file_feedback": {"planner"},
     "propose_new_requirement": {"planner"},
     "void_check": {"planner"},

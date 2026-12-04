@@ -15,6 +15,8 @@
                                                  answer a question asked while the work is under way
     freehands accept R-1 [--note TEXT]           accept what was delivered
     freehands rework R-1 --note WHAT-IS-WRONG    send a delivery back, in your own words
+    freehands reply R-1 --note WORDS             answer a delivery in your own words; the planner judges
+                                                 whether they accept it or ask for changes
     freehands run [R-1] [--wait]                 drive the work until it is done or waits for a person; --wait
                                                  sleeps through an account's usage limit instead of exiting
     freehands status [R-1]
@@ -31,10 +33,12 @@
                                                  research.timeout 300 (seconds a research session may take),
                                                  resume off (each round of the conversation starts a new planner
                                                  session that reads the store, instead of loading the last one)
-    freehands web [--port 8765]                  the same in the browser; pick any project folder there
+    freehands [tui]                              the same in the terminal, on the repository you are in
+                                                 (needs Node 22.19 or newer)
 
 The home directory (store, worktrees, raw harness logs) is --home, or $FREEHANDS_HOME, or
-./.freehands. Exit code 3 from `run` means a person is needed; 5 means what is left only waits
+./.freehands; `freehands tui` without either opens the git repository you are in, with its home in
+<repository>/.freehands. Exit code 3 from `run` means a person is needed; 5 means what is left only waits
 for an account's usage limit to come back (run again then, or use --wait).
 """
 
@@ -43,7 +47,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shutil
 import signal
+import subprocess
 import sys
 import time
 
@@ -168,6 +175,13 @@ def cmd_rework(args) -> int:
     return 0
 
 
+def cmd_reply(args) -> int:
+    store, _ = open_home(args.home)
+    store.act(*HUMAN, "reply_delivery", requirement_id=args.requirement, text=args.note)
+    print(f"{args.requirement}: your words go to the planner; run `freehands run` to have them taken in")
+    return 0
+
+
 def cmd_run(args) -> int:
     if os.environ.get("FREEHANDS_OWN_GROUP"):
         os.setpgrp()  # so a test can kill the scheduler by its group (each harness has a group of its own)
@@ -245,12 +259,47 @@ def cmd_log(args) -> int:
     return 0
 
 
-def cmd_web(args) -> int:
-    from .web.server import serve
-    # With --home (or $FREEHANDS_HOME) that project opens first; any other folder can be opened from the page.
-    home = args.home if (args.home_given or os.environ.get("FREEHANDS_HOME")) else None
-    serve(home, args.port, autorun=not args.no_run)
-    return 0
+TUI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tui", "freehands-tui.mjs")
+NODE_MIN = (22, 19)
+
+
+def cmd_tui(args) -> int:
+    """The terminal page. It is a Node program (tui/), built into one file shipped with the package; it starts
+    `freehands gateway` and talks to it over pipes."""
+    from . import projects
+    if args.home_given or os.environ.get("FREEHANDS_HOME"):
+        home = os.path.abspath(args.home)
+        if not os.path.exists(os.path.join(home, "freehands.db")):
+            print(f"no FreeHands home at {home}; run `freehands init` first", file=sys.stderr)
+            return 1
+    else:
+        try:  # the repository you are in becomes a project, the way an editor opens a folder
+            home = projects.open_folder(args.path or os.getcwd())["home"]
+        except projects.FolderError as problem:
+            print(problem, file=sys.stderr)
+            return 1
+    node = shutil.which("node")
+    if not node:
+        print("the terminal page needs Node.js 22.19 or newer: https://nodejs.org", file=sys.stderr)
+        return 1
+    version = subprocess.run([node, "--version"], capture_output=True, text=True).stdout.strip()
+    m = re.match(r"v(\d+)\.(\d+)", version)
+    if not m or (int(m.group(1)), int(m.group(2))) < NODE_MIN:
+        print(f"the terminal page needs Node.js 22.19 or newer; this is {version or 'unknown'}", file=sys.stderr)
+        return 1
+    if not os.path.exists(TUI):
+        print(f"the terminal page is missing ({TUI}); build it with `npm run build` in tui/", file=sys.stderr)
+        return 1
+    env = dict(os.environ, FREEHANDS_PYTHON=sys.executable, FREEHANDS_HOME=home)
+    # The gateway is `python -m freehands`: make this copy of the package importable, installed or not.
+    package_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (package_root, os.environ.get("PYTHONPATH")) if p)
+    return subprocess.call([node, TUI], env=env)
+
+
+def cmd_gateway(args) -> int:
+    from .gateway import serve
+    return serve(os.path.abspath(args.home), autorun=not args.no_run)
 
 
 def cmd_config(args) -> int:
@@ -263,7 +312,7 @@ def cmd_config(args) -> int:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="freehands", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--home", default=None)
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command")
 
     s = sub.add_parser("init")
     s.add_argument("--repo")
@@ -333,10 +382,18 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("requirement", nargs="?")
     s.set_defaults(func=cmd_log)
 
-    s = sub.add_parser("web", help="open the conversation page on http://127.0.0.1:PORT/")
-    s.add_argument("--port", type=int, default=8765)
-    s.add_argument("--no-run", action="store_true", help="do not start the scheduler by itself after each action")
-    s.set_defaults(func=cmd_web)
+    s = sub.add_parser("reply", help="answer a delivery in your own words; the planner judges them")
+    s.add_argument("requirement")
+    s.add_argument("--note", required=True)
+    s.set_defaults(func=cmd_reply)
+
+    s = sub.add_parser("tui", help="the terminal page, on the repository you are in")
+    s.add_argument("path", nargs="?", help="the repository to open (default: the current directory)")
+    s.set_defaults(func=cmd_tui)
+
+    s = sub.add_parser("gateway")  # started by the terminal page, not by a person
+    s.add_argument("--no-run", action="store_true")
+    s.set_defaults(func=cmd_gateway)
 
     s = sub.add_parser("config")
     s.add_argument("key")
@@ -347,6 +404,8 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.command is None:  # plain `freehands`: the terminal page
+        args = parser().parse_args([*(argv if argv is not None else sys.argv[1:]), "tui"])
     args.home_given = args.home is not None
     if args.home is None:
         args.home = os.environ.get("FREEHANDS_HOME", ".freehands")

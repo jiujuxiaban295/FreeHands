@@ -560,7 +560,7 @@ class SchedulerFailureOnThePage(unittest.TestCase):
 
     def test_a_failed_run_is_retried_and_its_error_cleared(self):
         from freehands.scheduler import Paths
-        from freehands.web import server
+        from freehands import runner as server
         real, calls = server.Store, []
 
         def flaky(path):
@@ -587,7 +587,7 @@ class SchedulerFailureOnThePage(unittest.TestCase):
 
     def test_retries_back_off_and_stop_on_close(self):
         from freehands.scheduler import Paths
-        from freehands.web import server
+        from freehands import runner as server
         real = server.Store
 
         def broken(path):
