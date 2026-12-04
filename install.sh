@@ -279,12 +279,30 @@ if [ "$DRY" = yes ]; then
   warn "以上只是计划，什么都没装。要真的装：去掉 --dry-run；用管道运行又没有终端时，加 --yes"
   exit 0
 fi
-if [ -n "$FAILED" ]; then bad "没装上：$FAILED"; fi
-if [ -n "$SKIPPED" ]; then warn "你跳过了：$SKIPPED"; fi
-if [ -z "$FAILED$SKIPPED" ]; then ok "都齐了"; fi
+case " $FAILED " in
+  *" FreeHands "*)
+    bad "${B}FreeHands 没装成${N}，上面有 uv 自己的输出。修好以后再运行一次这个安装命令。"
+    others=$(printf '%s\n' $FAILED | grep -vx FreeHands | tr '\n' ' ')
+    [ -n "$others" ] && note "另外还没装上：${others}"
+    exit 1 ;;
+esac
+
+fh_path=$(command -v freehands 2>/dev/null || echo "$(uv tool dir --bin 2>/dev/null)/freehands")
+fh_version=$(uv tool list 2>/dev/null | awk '$1 == "freehands" { sub(/^v/, "", $2); print $2; exit }')
 say ""
-case " $FAILED " in *" FreeHands "*) exit 1 ;; esac
-say "   用法：进到一个 git 仓库，输入 ${B}freehands${N}"
-say "   ${D}缺了某个 agent 时，FreeHands 照样能打开，但轮到那个角色干活时会出错；装好以后重新打开即可。${N}"
-[ -n "$FAILED" ] && exit 1
+say "   ${G}${B}✓ FreeHands 安装成功${N}${fh_version:+（版本 ${fh_version}）}"
+note "命令在 ${fh_path}"
+if [ -n "$FAILED$SKIPPED" ]; then
+  say ""
+  [ -n "$FAILED" ] && warn "还没装上：${FAILED}"
+  [ -n "$SKIPPED" ] && warn "你跳过了：${SKIPPED}"
+  note "FreeHands 照样能打开，但轮到缺的那个角色干活时会出错；装好以后重新打开即可（再运行一次这个安装命令也行）。"
+fi
+say ""
+say "   下一步：进到一个 git 仓库，输入 ${B}freehands${N}"
+if ! have freehands; then
+  note "这个终端里还找不到 freehands：先运行 uv tool update-shell，再开一个新终端。"
+fi
+say ""
+[ -n "$FAILED" ] && exit 1  # FreeHands is in, but something it needs is not: say so to a script that checks
 exit 0
