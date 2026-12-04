@@ -8,10 +8,11 @@ import { ChoiceBox, Footer, Header, plainLine, PromptEditor, StatusLine, UserMes
 import type { GatewayClient } from "./gateway.ts"
 import type { Paint, Theme } from "./theme.ts"
 import type { State } from "./types.ts"
-import { blocksOf, elapsed, headline, inputOf, isCustom, logLines, requirementStatus, statusOf, type Input } from "./view.ts"
+import { blocksOf, elapsed, headline, inputOf, isCustom, logLines, requirementStatus, statusOf, type Input, type Status } from "./view.ts"
 
 const KEYS = {
   editor: "enter 发送 · ctrl+r 切换需求 · ctrl+o 工作记录 · ctrl+c 退出",
+  start: "enter 发送 · ctrl+s 别再问了，直接写计划 · ctrl+o 工作记录",
   back: "enter 发送 · esc 回到选项 · ctrl+o 工作记录",
   choice: "↑↓ 选择 · enter 确定 · ctrl+r 切换需求 · ctrl+o 工作记录",
   status: "ctrl+n 新需求 · ctrl+r 切换需求 · ctrl+o 工作记录 · ctrl+c 退出（下次打开接着做）",
@@ -142,6 +143,10 @@ export class App {
     if (input?.kind === "editor") {
       this.editor.placeholder = input.placeholder
       if (was?.kind !== "editor" || was.action !== input.action) this.editor.setText("")
+      if (input.status) { // before the plan: what FreeHands is doing, and the box to speak in below it
+        this.showStatus(input.status)
+        this.bottom.addChild(this.status)
+      }
       this.bottom.addChild(this.editor)
       focus = this.editor
     } else if (input?.kind === "choice") {
@@ -149,14 +154,18 @@ export class App {
       this.bottom.addChild(this.choice)
       focus = this.choice
     } else if (input?.kind === "status") {
-      this.status.text = input.text
-      this.status.paint = input.tone === "error" ? this.theme.fg.error : this.theme.fg.text
-      this.status.spinning = input.spinner
-      this.status.detail = input.spinner ? elapsed(input.since, Date.now() / 1000) : ""
+      this.showStatus(input)
       this.bottom.addChild(this.status)
     }
     this.bottom.addChild(this.footer)
     if (!this.switcher) this.tui.setFocus(focus)
+  }
+
+  private showStatus(status: Status): void {
+    this.status.text = status.text
+    this.status.paint = status.tone === "error" ? this.theme.fg.error : this.theme.fg.text
+    this.status.spinning = status.spinner
+    this.status.detail = status.spinner ? elapsed(status.since, Date.now() / 1000) : ""
   }
 
   private renderFooter(state: State): void {
@@ -167,7 +176,7 @@ export class App {
     } else if (this.showLog || !input) {
       this.footer.left = KEYS.log
     } else if (input.kind === "editor") {
-      this.footer.left = input.back ? KEYS.back : KEYS.editor
+      this.footer.left = input.back ? KEYS.back : input.start ? KEYS.start : KEYS.editor
     } else {
       this.footer.left = input.kind === "choice" ? KEYS.choice : KEYS.status
     }
@@ -178,14 +187,15 @@ export class App {
 
   private tick(): void {
     const input = this.input
+    const status = input?.kind === "status" ? input : input?.kind === "editor" ? input.status : undefined
     if (this.flashUntil && Date.now() >= this.flashUntil) {
       this.flashUntil = 0
       if (this.state) this.renderFooter(this.state)
       this.tui.requestRender()
     }
-    if (input?.kind === "status" && input.spinner) {
+    if (status?.spinner) {
       this.status.tick()
-      const since = elapsed(input.since, Date.now() / 1000)
+      const since = elapsed(status.since, Date.now() / 1000)
       this.status.detail = [since, "需要你的时候会停下来问你"].filter(Boolean).join(" · ")
       this.tui.requestRender()
     }
@@ -208,7 +218,7 @@ export class App {
     this.editor.setText("")
     try {
       if (input.action === "submit") await this.gateway.call("submit", { text: raw })
-      else if (input.action === "replan") await this.gateway.call("replan", { note: raw })
+      else if (input.action === "say") await this.gateway.call("say", { text: raw })
       else if (input.action === "answer") await this.gateway.call("answer", { decision: input.decision, choice: null, note: raw })
       else await this.gateway.call("reply", { text: raw })
       this.custom = false
@@ -263,6 +273,10 @@ export class App {
     }
     if (matchesKey(data, "ctrl+r")) {
       this.openSwitcher()
+      return { consume: true }
+    }
+    if (matchesKey(data, "ctrl+s") && this.input?.kind === "editor" && this.input.start) {
+      void this.gateway.call("start").catch((error: Error) => this.flash(`没有发出去：${error.message}`, 8000))
       return { consume: true }
     }
     if (matchesKey(data, "escape") && this.custom) {

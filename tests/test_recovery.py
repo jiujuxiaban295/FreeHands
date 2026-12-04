@@ -29,7 +29,7 @@ if ROOT not in sys.path:
 
 from freehands import gitops  # noqa: E402
 from freehands.adapters.base import SERVER  # noqa: E402
-from freehands.store import RuleError, Store, owns  # noqa: E402
+from freehands.store import RuleError, Store  # noqa: E402
 from tests import scenarios  # noqa: E402
 
 FAKE = "fake:tests.scenarios:"
@@ -295,7 +295,8 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(change["submission"], submission)
         self.assertEqual(self.trailer_commits(submission), [change["sha"]])
         committed = gitops.git(self.repo(), "show", "--name-only", "--format=", change["sha"]).split()
-        self.assertEqual(sorted(committed), ["pager.py", "test_pager.py"])
+        # everything the session wrote before it was killed, notes.txt (outside the task's list) included: v0.12
+        self.assertEqual(sorted(committed), ["notes.txt", "pager.py", "test_pager.py"])
         self.assert_no_leftovers()
 
     def test_stale_index_lock_in_the_task_worktree_does_not_block_the_next_run(self):
@@ -331,7 +332,7 @@ class RecoveryTest(unittest.TestCase):
         submission = task["pending_submission"]
         self.assertTrue(submission)
         sha, ignored = gitops.commit_submission(
-            self.impl(), lambda p: owns(json.loads(task["files"]), p),
+            self.impl(), gitops.hygiene(self.impl()),
             f"{task['id']} round {task['round']}: {task['pending_summary']}", submission)
         self.assertEqual(self.trailer_commits(submission), [sha])
         return submission, sha, ignored
@@ -357,19 +358,26 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(len(implementers), 1)
         self.assert_no_leftovers()
 
-    def test_reused_commit_still_records_the_paths_it_left_out(self):
-        # The design keeps the paths outside the task on the change. When the commit is reused after a crash,
-        # commit_submission recomputes them from the worktree, so the change still records notes.txt.
+    def test_reused_commit_still_records_what_it_left_out_and_what_the_plan_did_not_name(self):
+        # The design keeps on the change the paths the commit left out and those the plan did not name. When the
+        # commit is reused after a crash, the first is found again in the worktree and the second in the commit
+        # itself, so the change still records both. (v0.12, stage 0: notes.txt, outside the task's list, is
+        # committed now; a new .log file is what a commit leaves out.)
         self.prepare(FH_REVIEW_MODE="approve")
         self.crash("submit_change:1", FH_REVIEW_MODE="approve")
-        _, _, ignored = self.commit_by_hand()
-        self.assertEqual(ignored, ["notes.txt"])
+        with open(os.path.join(self.impl(), "debug.log"), "w", encoding="utf-8") as f:
+            f.write("scratch\n")
+        _, sha, ignored = self.commit_by_hand()
+        self.assertEqual(ignored, ["debug.log"])
+        self.assertIn("notes.txt", gitops.git(self.impl(), "show", "--name-only", "--format=", sha).splitlines())
         code, out = self.run_scheduler(FH_REVIEW_MODE="approve")
         self.assertEqual(code, 0, out)
         with self.store() as store:
             change = store._all("SELECT * FROM changes WHERE task_id = 'T-1'")[0]
-        self.assertEqual(json.loads(change["ignored"]), ["notes.txt"],
+        self.assertEqual(json.loads(change["ignored"]), ["debug.log"],
                          "the recovered change lost the record of the path it left out")
+        self.assertEqual(json.loads(change["unplanned"]), ["notes.txt"],
+                         "the recovered change lost the record of what the plan did not name")
         self.assert_no_leftovers()
 
     # --- (4) a harness outlives its scheduler ----------------------------------------------------

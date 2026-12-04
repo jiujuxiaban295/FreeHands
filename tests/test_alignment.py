@@ -6,7 +6,7 @@ and no model.
                     and adopts it; the implementer works from the revised spec; every revision is kept; checks stay
     Kept            the planner keeps the spec: nothing changes, the point is answered
     Failed          an aligner or planner session that does not finish: the check fails and work starts anyway
-    Rules           no part starts while the plan is checked; quotes; revise_spec's limits; who may do what
+    Rules           no part starts while the plan is checked; quotes; what revise_spec asks for; who may do what
     Off             `config align off`; v0.1's single task is never checked
 
 Run:  python3 -m unittest tests.test_alignment -v
@@ -129,7 +129,7 @@ class NothingRaised(Flow):
         code, out = self.run_fh()
         self.assertEqual(code, 3, out)  # delivered, waiting for acceptance
         purposes = self.purposes()
-        self.assertEqual(purposes[:3], ["plan", "align", "implement"], purposes)
+        self.assertEqual(purposes[:4], ["converse", "plan", "align", "implement"], purposes)
         self.assertNotIn("settle", purposes)
         self.assertEqual(self.store().alignment("R-1")["status"], "done")
 
@@ -146,7 +146,7 @@ class Adopted(Flow):
 
     def test_the_planner_revised_the_spec_and_the_implementer_worked_from_it(self):
         self.assertEqual(self.code, 3, self.out)
-        self.assertEqual(self.purposes()[:4], ["plan", "align", "settle", "implement"], self.purposes())
+        self.assertEqual(self.purposes()[:5], ["converse", "plan", "align", "settle", "implement"], self.purposes())
         spec = self.part()["spec"]
         self.assertIn(RIGHT, spec)
         self.assertNotIn(WRONG, spec)
@@ -236,47 +236,47 @@ class Rules(Flow):
         with self.assertRaises(RuleError):
             s.act("dsh", "implementer", "flag_issue", requirement_id="R-1", part=tid, kind="ambiguity", text="x")
 
-    def test_revise_spec_limits(self):
+    def test_revise_spec_replaces_exact_text_and_says_which_points_it_answers(self):
         s, tid = self.setup_check()
         s.act("codex", "reviewer", "flag_issue", requirement_id="R-1", part=tid, kind="conflict", text="不对",
               quote=WRONG)
-        with self.assertRaisesRegex(RuleError, "not being checked now|over"):  # still aligning: no revision yet
-            s.act("agy", "planner", "revise_spec", requirement_id="R-1", part=tid, old=WRONG, new=RIGHT)
+        with self.assertRaisesRegex(RuleError, "being checked now"):  # still aligning: no revision yet
+            s.act("agy", "planner", "revise_spec", requirement_id="R-1", part=tid, old=WRONG, new=RIGHT, flags=["F-1"])
         s.act("codex", "reviewer", "finish_alignment", requirement_id="R-1")
 
-        def revise(old, new="x"):
-            return s.act("agy", "planner", "revise_spec", requirement_id="R-1", part=tid, old=old, new=new)
+        def revise(old, new="x", **more):
+            return s.act("agy", "planner", "revise_spec", requirement_id="R-1", part=tid, old=old, new=new, **more)
         with self.assertRaisesRegex(RuleError, "appears 0 times"):
-            revise("不在说明里的话")
-        with self.assertRaisesRegex(RuleError, "a third of the"):
-            revise(SPEC)
+            revise("不在说明里的话", flags=["F-1"])
         with self.assertRaisesRegex(RuleError, "exactly once"):
-            revise("e")  # appears more than once
-        with self.assertRaisesRegex(RuleError, "say which points"):
+            revise("e", flags=["F-1"])  # appears more than once
+        with self.assertRaisesRegex(RuleError, "say why"):
             revise(WRONG, RIGHT)
-        with self.assertRaisesRegex(RuleError, "no more than that in their place"):
-            s.act("agy", "planner", "revise_spec", requirement_id="R-1", part=tid, old=WRONG, new="x" * 601,
-                  flags=["F-1"])
+        with self.assertRaisesRegex(RuleError, "F-9 is not a point raised"):
+            revise(WRONG, RIGHT, flags=["F-9"])
         with self.assertRaisesRegex(RuleError, "first revise the spec"):
             s.act("agy", "planner", "answer_flag", requirement_id="R-1", flag_id="F-1", adopt=True, note="采纳")
-        s.act("agy", "planner", "revise_spec", requirement_id="R-1", part=tid, old=WRONG, new=RIGHT, flags=["F-1"])
+        revise(WRONG, RIGHT, flags=["F-1"])
         self.assertIn(RIGHT, self.part()["spec"])
         s.act("agy", "planner", "answer_flag", requirement_id="R-1", flag_id="F-1", adopt=True, note="采纳")
+        self.assertEqual(s.plan_changes("R-1"), [], "the plan check's revisions are its own record (design 5.10)")
 
-    def test_bit_by_bit_the_whole_spec_cannot_be_rewritten(self):
+    def test_d14_a_revision_has_no_size_limit_and_every_one_is_kept(self):
+        # Until v0.12 a revision replaced at most 600 characters and a third of the spec, and half of it in all:
+        # a planner that saw the spec was wrong could not put it right (D14). The limit is gone; the record stays.
         s, tid = self.setup_check()
         sentences = [f"第{i:02d}句话写的是一个很普通的规定，这里只是用来凑长度。" for i in range(60)]
-        s.db.execute("UPDATE tasks SET spec = ? WHERE id = ?", ("".join(sentences), tid))
+        whole = "".join(sentences)
+        s.db.execute("UPDATE tasks SET spec = ? WHERE id = ?", (whole, tid))
         s.act("codex", "reviewer", "flag_issue", requirement_id="R-1", part=tid, kind="ambiguity", text="整份都要改")
         s.act("codex", "reviewer", "finish_alignment", requirement_id="R-1")
-        removed = 0
-        with self.assertRaisesRegex(RuleError, "changed enough"):
-            for sentence in sentences:
-                s.act("agy", "planner", "revise_spec", requirement_id="R-1", part=tid, old=sentence, new="",
-                      flags=["F-1"])
-                removed += 1
-        self.assertLessEqual(removed, len(sentences) // 2)
-        self.assertGreater(len(self.part()["spec"]), len("".join(sentences)) / 2 - len(sentences[0]))
+        s.act("agy", "planner", "revise_spec", requirement_id="R-1", part=tid, old=whole, new="x" * 5000, flags=["F-1"])
+        self.assertEqual(self.part()["spec"], "x" * 5000)
+        s.act("agy", "planner", "revise_spec", requirement_id="R-1", part=tid, old="x" * 5000, new="写清楚每个接口。",
+              reason="shorter is clearer")
+        kept = s.spec_revisions(tid)
+        self.assertEqual([(r["n"], r["old"]) for r in kept], [(1, whole), (2, "x" * 5000)])
+        self.assertEqual(kept[1]["reason"], "shorter is clearer")
         with self.assertRaises(RuleError):  # checks have no action at all in this step
             s.act("agy", "planner", "void_check", task_id=tid, check_id="C-1", quote="x" * 8)
 

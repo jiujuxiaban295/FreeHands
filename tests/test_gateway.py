@@ -14,6 +14,7 @@ import time
 import unittest
 
 from freehands import cli, projects, timeline
+from tests import scenarios
 from freehands.gateway import Gateway
 from freehands.scheduler import Paths
 from freehands.store import RuleError, Store
@@ -122,16 +123,34 @@ class Conversation(GatewayCase):
         self.assertTrue(st["requirements"][0]["waiting"])
         self.assertFalse(st["running"])
 
-    def test_replan_note_is_kept_verbatim_and_the_planner_plans_again(self):
+    def test_what_the_person_says_instead_of_approving_sets_the_plan_aside_and_the_planner_plans_again(self):
+        # The terminal page's "自定义输入…" under a plan is a turn of the conversation (v0.12, design 5.13).
         self.gw.call("submit", {"text": REQ})
         self.wait_idle()
         note = "检查项太少，\n请把错误信息也列出来"
-        self.gw.call("replan", {"note": note})
+        with self.assertRaisesRegex(RuleError, "unknown method"):
+            self.gw.call("replan", {"note": note})
+        self.gw.call("say", {"text": note})
         self.wait_idle()
         items = self.state()["detail"]["items"]
-        self.assertEqual(next(i for i in items if i["kind"] == "replan")["text"], note)
+        said = next(i for i in items if i["kind"] == "say")
+        self.assertEqual((said["who"], said["text"], said["objects"]), ("human", note, True))
+        self.assertEqual([i["kind"] for i in items], ["requirement", "plan", "say", "plan"])
         self.assertEqual([i["voided"] for i in items if i["kind"] == "plan"], [True, False])
-        self.assertEqual(self.state()["composer"]["task"], "T-2")
+        self.assertEqual(self.state()["composer"], {"mode": "approve", "task": "T-2"})
+
+    def test_between_approval_and_delivery_the_person_cannot_say_a_turn(self):
+        self.gw.call("submit", {"text": REQ})
+        self.wait_idle()
+        store = Store(self.paths.db)
+        try:  # approved, with no scheduler run in between
+            store.act("human", "human", "approve_plan", requirement_id="R-1")
+        finally:
+            store.close()
+        with self.assertRaisesRegex(RuleError, "the work is under way"):
+            self.gw.call("say", {"text": "再加一条"})
+        with self.assertRaises(RuleError):
+            self.gw.call("start", {})
 
     def test_a_refusal_comes_back_as_the_rule(self):
         with self.assertRaisesRegex(RuleError, "no requirement is shown"):
@@ -152,71 +171,74 @@ class Conversation(GatewayCase):
         self.assertIsNone(Gateway(self.home, autorun=False).selected, "a delivered one: the page opens on a new one")
 
 
-class Questions(GatewayCase):
+class Talk(GatewayCase):
+    """Before the plan the planner asks in the conversation (v0.12): the person answers in their own words in the
+    input box, or presses ctrl+s ("start": stop asking, plan with what you have)."""
     modes = {"FH_PLAN_MODE": "ask"}
 
-    def test_a_question_then_its_answer(self):
+    def test_the_planner_asks_and_the_person_answers_in_their_own_words(self):
         self.gw.call("submit", {"text": REQ})
         self.wait_idle()
         st = self.state()
-        c = st["composer"]
-        self.assertEqual((c["mode"], c["decision"]), ("answer", "Q-1"))
-        self.assertTrue(c["free"], "an agent's question can be answered in the person's own words")
-        q = next(i for i in st["detail"]["items"] if i["kind"] == "decision")
-        self.assertEqual((q["who"], q["status"]), ("freehands", "open"), "the person is asked by FreeHands")
-        self.gw.call("answer", {"decision": "Q-1", "choice": 0, "note": "就用 ValueError"})
-        self.wait_idle()
-        answer = next(i for i in self.state()["detail"]["items"] if i["kind"] == "answer")
-        self.assertEqual((answer["choice"], answer["text"]), ("ValueError", "就用 ValueError"))
-        self.assertEqual(self.state()["composer"]["mode"], "approve")
-
-    def test_their_own_words_instead_of_an_option(self):
-        self.gw.call("submit", {"text": REQ})
-        self.wait_idle()
-        own = "都不要，抛 IndexError，并写明页码的范围"
-        self.gw.call("answer", {"decision": "Q-1", "choice": None, "note": own})
+        self.assertEqual(st["detail"]["requirement"]["status"], "talking")
+        self.assertEqual(st["composer"], {"mode": "talk", "can_start": True})
+        asked = st["detail"]["items"][-1]
+        self.assertEqual((asked["kind"], asked["who"], asked["text"]), ("ask", "freehands", scenarios.QUESTION))
+        said = "就用 ValueError，\n消息里写明是哪个参数"
+        self.gw.call("say", {"text": said})
         self.wait_idle()
         items = self.state()["detail"]["items"]
-        answer = next(i for i in items if i["kind"] == "answer")
-        self.assertEqual((answer["choice"], answer["text"]), (None, own), "no option is shown as chosen")
-        kinds = [i["kind"] for i in items]
-        self.assertLess(kinds.index("decision"), kinds.index("answer"), "the question comes before its answer")
-        store = Store(self.paths.db)
-        try:
-            seen = store.act("scheduler", "system", "get_requirement", requirement_id="R-1")["human_answers"]
-        finally:
-            store.close()
-        self.assertEqual(seen[0]["note"], own, "the planner reads the person's words")
-        self.assertEqual(self.state()["composer"]["mode"], "approve", "the work went on")
+        self.assertEqual([i["kind"] for i in items], ["requirement", "ask", "say", "plan"])
+        self.assertEqual(next(i for i in items if i["kind"] == "say")["text"], said)
+        self.assertEqual(self.state()["composer"]["mode"], "approve")
 
-    def test_answering_twice_or_with_nothing_is_refused(self):
+    def test_start_stops_the_questions_and_the_plan_still_waits_for_approval(self):
         self.gw.call("submit", {"text": REQ})
         self.wait_idle()
-        with self.assertRaisesRegex(RuleError, "write your answer"):
-            self.gw.call("answer", {"decision": "Q-1", "choice": None, "note": "  "})
-        self.gw.call("answer", {"decision": "Q-1", "choice": 0})
-        with self.assertRaisesRegex(RuleError, "already answered"):
-            self.gw.call("answer", {"decision": "Q-1", "choice": 1})
+        self.gw.call("start", {})
+        self.wait_idle()
+        st = self.state()
+        self.assertEqual([i["kind"] for i in st["detail"]["items"]], ["requirement", "ask", "start", "plan"])
+        self.assertEqual((st["detail"]["requirement"]["status"], st["composer"]["mode"]), ("awaiting_approval", "approve"))
+        with self.assertRaisesRegex(RuleError, "approve it, or say what should change"):
+            self.gw.call("start", {})
+
+    def test_an_empty_turn_is_refused(self):
+        self.gw.call("submit", {"text": REQ})
+        self.wait_idle()
+        with self.assertRaisesRegex(RuleError, "say something"):
+            self.gw.call("say", {"text": "  "})
+        self.assertEqual(self.state()["composer"]["mode"], "talk")
 
 
-class FixedChoices(GatewayCase):
+class PlannerAsksDuringWork(GatewayCase):
+    """After approval only the planner asks the person (v0.12): its options are words to read, so the person may
+    write their own answer instead ("自定义输入…"), and the question sits before its answer."""
     modes = {"FH_REVIEW_MODE": "picky", "FH_RULING_MODE": "extend"}
 
-    def test_a_question_with_fixed_effects_takes_no_free_answer(self):
+    def test_their_own_words_instead_of_an_option(self):
         self.gw.call("submit", {"text": REQ})
         self.wait_idle()
         self.gw.call("approve", {})
         self.wait_idle(120)
         c = self.state()["composer"]
         self.assertEqual(c["mode"], "answer")
-        self.assertFalse(c["free"], "a round ruling's choices carry effects; own words cannot stand for one")
-        with self.assertRaisesRegex(RuleError, "needs one of its options"):
-            self.gw.call("answer", {"decision": c["decision"], "choice": None, "note": "随便"})
+        self.assertTrue(c["free"], "the planner's options carry no effect of their own")
         log = self.log()
         q = [n for n, i in enumerate(log) if i["kind"] == "decision"]
-        before = log[q[-1] - 1]
-        self.assertEqual((before["kind"], before["verdict"]), ("verdict", "request_changes"),
-                         "a question the rules raise comes after its cause")
+        self.assertEqual(log[q[-1]]["who"], "planner", "only the planner asks")
+        with self.assertRaisesRegex(RuleError, "write your answer"):
+            self.gw.call("answer", {"decision": c["decision"], "choice": None, "note": "  "})
+        own = "别再改了，按现在的样子交付"
+        self.gw.call("answer", {"decision": c["decision"], "choice": None, "note": own})
+        items = self.state()["detail"]["items"]
+        answer = next(i for i in items if i["kind"] == "answer")
+        self.assertEqual((answer["choice"], answer["text"]), (None, own), "no option is shown as chosen")
+        kinds = [i["kind"] for i in items]
+        self.assertLess(kinds.index("decision"), kinds.index("answer"), "the question comes before its answer")
+        with self.assertRaisesRegex(RuleError, "already answered"):
+            self.gw.call("answer", {"decision": c["decision"], "choice": 0})
+        self.wait_idle(120)
 
 
 class ComposerUnit(unittest.TestCase):
@@ -238,6 +260,9 @@ class PlanForThePerson(GatewayCase):
         store = Store(self.paths.db)
         try:
             rid = store.act("human", "human", "submit_requirement", text="分几部分做。")["requirement_id"]
+            store.act("planner", "planner", "reply", requirement_id=rid, kind="settled", reading="分几部分做。")
+            store.act("scheduler", "system", "begin_scan", requirement_id=rid)  # design 5.14: scanned before the plan
+            store.act("codex", "reviewer", "report_scan", requirement_id=rid, asked="P1", code="nothing yet")
             ids = store.act("planner", "planner", "create_plan", requirement_id=rid, summary="先接口后界面。",
                             tasks=list(PARTS))["parts"]
             store.act("human", "human", "approve_plan", requirement_id=rid)

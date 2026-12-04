@@ -64,7 +64,7 @@ def planner(agent) -> str:
 def implementer(agent) -> str:
     """Writes its files; records whether the code of the parts it depends on is already in its worktree.
     The integration implementer fixes each open defect in the file it names. FH_ASK_ON=<file>: the first
-    session of the part that owns it asks a person instead."""
+    session of the part that owns it leaves the planner a note that only the person can decide, instead."""
     view = agent.call("get_task")
     task = view["task"]
     evidence = os.environ.get("FH_EVIDENCE")
@@ -74,8 +74,8 @@ def implementer(agent) -> str:
                 os.path.exists(os.path.join(agent.cwd, p)) for d in view.get("depends_on_parts", []) for p in d["files"]]})
                     + "\n")
     if "parts" not in view and os.environ.get("FH_ASK_ON") in task["files"] and not view["human_answers"]:
-        agent.call("escalate", question="这一部分要用哪种算法？", options=["简单的", "复杂的"])
-        return "asked"
+        agent.call("leave_note", kind="person", text="这一部分要用哪种算法？只有人知道。")
+        return "left a note"
     time.sleep(float(os.environ.get("FH_SLOW", "0")))
     for d in view["defects"]:
         if d["status"] == "open":
@@ -210,8 +210,9 @@ class Graph(PlanFlow):
 
     def test_sessions(self):
         purposes = [s["purpose"] for s in self.store().sessions()]
-        # plan; 5 parts; the foundation's review; the whole's review, rework, review; report
-        self.assertEqual(sorted(purposes), sorted(["plan", "align"] + ["implement"] * 5 + ["review"]
+        # the conversation (nothing asked), plan; 5 parts; the foundation's review; the whole's review, rework,
+        # review; report
+        self.assertEqual(sorted(purposes), sorted(["converse", "plan", "align"] + ["implement"] * 5 + ["review"]
                                                   + ["review", "implement", "review"] + ["report"]))
 
 
@@ -246,23 +247,25 @@ class OnePart(PlanFlow):
         self.assertEqual(code, 3, out)
         code, out = self.accept_all()
         self.assertEqual(code, 0, out)
-        # One session more than v0.1: the plan check before work starts (design 5.10), with nothing raised.
-        self.assertEqual([s["purpose"] for s in self.store().sessions()], ["plan", "align", "implement", "review", "report"])
+        # Two sessions more than v0.1: the planner's turn in the conversation before the plan (design 5.13), where
+        # it says the direction is settled, and the plan check before work starts (5.10), with nothing raised.
+        self.assertEqual([s["purpose"] for s in self.store().sessions()],
+                         ["converse", "plan", "align", "implement", "review", "report"])
         self.assertIn("only.py", self.main_files())
 
 
 class PartAsks(PlanFlow):
     def test_a_part_waiting_for_a_person_stops_only_itself_and_what_depends_on_it(self):
-        os.environ["FH_ASK_ON"] = "b.py"
+        os.environ.update(FH_ASK_ON="b.py", FH_RULING_MODE="escalate")  # the planner puts the note to the person
         self.planned_and_approved()
         code, out = self.run_fh()
         self.assertEqual(code, 3, out)
         store = self.store()
         status = {t["id"]: t["status"] for t in store._active_tasks("R-1")}
-        self.assertEqual(status, {"T-1": "merged", "T-2": "merged", "T-3": "escalated", "T-4": "merged",
+        self.assertEqual(status, {"T-1": "merged", "T-2": "merged", "T-3": "noted", "T-4": "merged",
                                   "T-5": "todo"}, "the unrelated parts went on; the one after it and the whole wait")
         d = store.open_decision("R-1")
-        self.assertEqual(d["task_id"], "T-3")
+        self.assertEqual((d["task_id"], d["role"]), ("T-3", "planner"))
         self.assertEqual(self.cli("answer", d["id"], "0")[0], 0)
         code, out = self.run_fh()
         self.assertEqual(code, 3, out)
@@ -302,31 +305,44 @@ class CreatePlan(StoreCase):
             "depends on itself": [part("x", ["x.py"], ["x"])],
             "go round in a circle": [part("x", ["x.py"], ["z"]), part("y", ["y.py"], ["x"]), part("z", ["z.py"], ["y"])],
             "two parts are named x": [part("x", ["x.py"]), part("x", ["y.py"])],
-            "both own api.py / api.py": [part("x", ["api.py"]), part("y", ["api.py"])],
-            "both own pkg/ / pkg/x.py": [part("x", ["pkg/"]), part("y", ["pkg/x.py"])],
-            "both own pkg / pkg/x.py": [part("x", ["pkg"]), part("y", ["pkg/x.py"])],  # a file cannot be a directory
-            "both own Config.py / config.py": [part("x", ["Config.py"]), part("y", ["config.py"])],  # macOS folds case
-            "lists app.py and App.py": [part("x", ["app.py", "App.py"])],
             "needs at least two acceptance checks": [dict(part("x", ["x.py"]), checks=["only one"])],
-            "must list the files it owns": [dict(part("x", ["x.py"]), files=[])],
-            "not a path inside the repository": [part("x", ["../x.py"])],
             "needs a `title`": [dict(part("x", ["x.py"]), title=" ")],
         }
         for expected, parts in cases.items():
             with self.subTest(expected):
                 self.assertIn(expected, self.refusal(*parts))
 
+    def test_files_are_a_hint_and_refuse_nothing(self):
+        # v0.12, stage 0 (design 5.2). Each of these was refused until then (D10's ownership rule): two parts on
+        # one place, a file that is also a directory, names that differ only in case, no files at all, a path
+        # outside the repository. What two parts both change is merged, or resolved by a session of its own (7.3).
+        cases = {
+            "the same file": [part("x", ["api.py"]), part("y", ["api.py"])],
+            "a directory and a file in it": [part("x", ["pkg/"]), part("y", ["pkg/x.py"])],
+            "a file that is also a directory": [part("x", ["pkg"]), part("y", ["pkg/x.py"])],
+            "case only": [part("x", ["Config.py"]), part("y", ["config.py"])],
+            "case only, in one part": [part("x", ["app.py", "App.py"])],
+            "no files": [dict(part("x", ["x.py"]), files=[])],
+            "no `files` key": [{k: v for k, v in part("x", ["x.py"]).items() if k != "files"}],
+            "outside the repository": [part("x", ["../x.py", "x.py"])],
+        }
+        for what, parts in cases.items():
+            with self.subTest(what):
+                rid, made = self.plan_of(*parts)
+                self.assertEqual(self.s.requirement(rid)["status"], "awaiting_approval")
+        self.assertEqual(json.loads(self.s.task(made["parts"]["x"])["files"]), ["x.py"], "the bad entry is dropped")
+
     def test_every_problem_is_said_at_once(self):
-        text = self.refusal(part("x", ["api.py"], ["nope"]), part("y", ["api.py"]))
+        text = self.refusal(dict(part("x", ["api.py"], ["nope"]), checks=["only one"]), part("y", ["api.py"]))
         self.assertIn("nope", text)
-        self.assertIn("both own api.py", text)
+        self.assertIn("needs at least two acceptance checks", text)
 
     def test_preconditions(self):
         rid, _ = self.plan_of(part("x", ["x.py"]))
         with self.assertRaisesRegex(RuleError, "only while it is `draft`"):
             self.do("planner", "create_plan", requirement_id=rid, summary="s", tasks=[part("y", ["y.py"])])
         other = self.submit("另一个")
-        self.do("planner", "escalate", requirement_id=other, question="哪个？", options=["甲", "乙"])
+        self.do("system", "escalate", requirement_id=other, question="哪个？", options=["甲", "乙"])
         with self.assertRaisesRegex(RuleError, "still open"):
             self.do("planner", "create_plan", requirement_id=other, summary="s", tasks=[part("y", ["y.py"])])
         self.assertIn("summary", self.refusal(part("x", ["x.py"]), summary=" "))
@@ -383,11 +399,11 @@ class CreatePlan(StoreCase):
             self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (ids[name],))
         for name in ("a", "b"):
             self.do("system", "start_work", task_id=ids[name])
-            self.do("implementer", "escalate", task_id=ids[name], question=f"{name}？", options=["是", "否"])
+            self.do("planner", "escalate", task_id=ids[name], question=f"{name}？", options=["是", "否"])
         self.assertEqual(len([d for d in self.s.decisions(rid) if d["status"] == "open"]), 2)
         self.s.db.execute("UPDATE tasks SET status = 'in_progress' WHERE id = ?", (ids["a"],))
         with self.assertRaisesRegex(RuleError, "already waiting"):
-            self.do("implementer", "escalate", task_id=ids["a"], question="又一个？", options=["是", "否"])
+            self.do("planner", "escalate", task_id=ids["a"], question="又一个？", options=["是", "否"])
 
     def test_the_page_says_only_the_stage_while_parts_are_written_at_once(self):
         from freehands import timeline
@@ -415,7 +431,7 @@ class CreatePlan(StoreCase):
         rid, ids = self.approved_graph()
         self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (ids["base"],))
         self.do("system", "start_work", task_id=ids["a"])
-        did = self.do("implementer", "escalate", task_id=ids["a"], question="日期用哪种格式？", options=["ISO", "美式"])["decision_id"]
+        did = self.do("planner", "escalate", task_id=ids["a"], question="日期用哪种格式？", options=["ISO", "美式"])["decision_id"]
         self.do("human", "answer_decision", decision_id=did, choice=0, note="ISO 8601")
         for name in ids:
             self.s.db.execute("UPDATE tasks SET status = 'merged' WHERE id = ?", (ids[name],))

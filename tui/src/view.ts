@@ -10,11 +10,16 @@ export type Block =
   | { kind: "say"; markdown: string }
   | { kind: "line"; text: string; tone: "muted" | "warning" | "success" | "error" }
 
-/** What sits at the bottom, above the key hints. */
+export type Status = { kind: "status"; text: string; tone: "muted" | "warning" | "error"; spinner: boolean; since?: number }
+
+/** What sits at the bottom, above the key hints. Before the plan is approved the person may always speak (v0.12,
+ * design 5.13), so the editor can come with the planner's status line above it, and `start` says whether ctrl+s
+ * ("stop asking, plan with what you have") is open. */
 export type Input =
-  | { kind: "editor"; action: "submit" | "replan" | "answer" | "reply"; placeholder: string; decision?: string; back: boolean }
+  | { kind: "editor"; action: "submit" | "say" | "answer" | "reply"; placeholder: string; decision?: string; back: boolean
+      start?: boolean; status?: Status }
   | { kind: "choice"; question: string; items: { label: string; value: string }[]; decision?: string }
-  | { kind: "status"; text: string; tone: "muted" | "warning" | "error"; spinner: boolean; since?: number }
+  | Status
 
 export const CUSTOM = "自定义输入…"
 const CUSTOM_VALUE = "custom"
@@ -34,10 +39,19 @@ export function blocksOf(items: Item[]): Block[] {
       case "reply":
         out.push({ kind: "you", text: i.text || "" })
         break
+      case "say": // the person's turn before the plan; said while a plan waited, it set that plan aside
+        out.push({ kind: "you", text: i.text || "" })
+        break
+      case "start":
+        out.push({ kind: "you", text: "别再问了，按现有的信息写计划" })
+        break
+      case "ask": // the planner's turn in the conversation: FreeHands speaking
+        out.push({ kind: "say", markdown: i.text || "" })
+        break
       case "approval": {
         const extra = [...(i.add || []).map((t) => `另外：${t}`), ...(i.edit || []).map((t) => `改成：${t}`),
           ...(i.drop || []).map((t) => `不要：${t}`)]
-        out.push({ kind: "you", text: ["开始做", ...extra].join("\n") })
+        out.push({ kind: "you", text: ["确认，开工", ...extra].join("\n") })
         break
       }
       case "answer":
@@ -74,9 +88,11 @@ export function inputOf(state: State, custom: boolean): Input {
   switch (c.mode) {
     case "new":
       return { kind: "editor", action: "submit", placeholder: "说说你要做什么，比如「给导出接口加上按日期筛选」", back: false }
+    case "talk":
+      return { kind: "editor", action: "say", placeholder: "用你自己的话回答，几个问题可以一起答", back: false, start: c.can_start }
     case "approve":
-      if (custom) return { kind: "editor", action: "replan", placeholder: "说说哪里要改，FreeHands 会重新规划", back: true }
-      return { kind: "choice", question: "计划可以吗？", items: [{ label: "开始做", value: "approve" }, { label: CUSTOM, value: CUSTOM_VALUE }] }
+      if (custom) return { kind: "editor", action: "say", placeholder: "哪里不同意、想补充什么，FreeHands 会按你的话重写计划", back: true }
+      return { kind: "choice", question: "计划可以吗？", items: [{ label: "确认，开工", value: "approve" }, { label: CUSTOM, value: CUSTOM_VALUE }] }
     case "answer":
       if (custom && c.free) {
         return { kind: "editor", action: "answer", placeholder: "写下你的回答", decision: c.decision, back: true }
@@ -90,10 +106,18 @@ export function inputOf(state: State, custom: boolean): Input {
     case "done":
       return { kind: "status", text: c.status === "aborted" ? "这条需求已经终止" : "这条需求已经交付", tone: "muted", spinner: false }
     case "working":
-      return { kind: "status", text: working?.doing ? `正在${working.doing}` : "正在准备", tone: "muted", spinner: true, since: working?.started }
-    case "idle":
-      if (state.error) return { kind: "status", text: `停下了：${state.error}`, tone: "error", spinner: false }
-      return { kind: "status", text: "等着开始", tone: "muted", spinner: false }
+    case "idle": {
+      const status: Status = c.mode === "working"
+        ? { kind: "status", text: working?.doing ? `正在${working.doing}` : "正在准备", tone: "muted", spinner: true, since: working?.started }
+        : state.error ? { kind: "status", text: `停下了：${state.error}`, tone: "error", spinner: false }
+        : { kind: "status", text: "等着开始", tone: "muted", spinner: false }
+      // Before the plan (the planner reads the requirement, the reviewer scans the code) the person may still
+      // speak: the box stays. Once the plan is approved it hides.
+      if (state.detail?.requirement.status === "draft") {
+        return { kind: "editor", action: "say", placeholder: "想补充什么可以直接说，FreeHands 会读到", back: false, start: !!c.can_start, status }
+      }
+      return status
+    }
   }
 }
 
@@ -103,6 +127,7 @@ export const isCustom = (value: string) => value === CUSTOM_VALUE
 export function statusOf(state: State): { text: string; tone: "muted" | "warning" | "success" } {
   const c = state.composer
   if (c.mode === "new") return { text: "新需求", tone: "muted" }
+  if (c.mode === "talk") return { text: "等你回答", tone: "warning" }
   if (c.mode === "approve") return { text: "等你确认计划", tone: "warning" }
   if (c.mode === "answer") return { text: "停下来等你回答", tone: "warning" }
   if (c.mode === "accept") return { text: "等你验收", tone: "warning" }
@@ -112,7 +137,7 @@ export function statusOf(state: State): { text: string; tone: "muted" | "warning
 }
 
 const WORDS: Record<string, string> = {
-  draft: "规划中", awaiting_approval: "等你确认计划", approved: "开发中", awaiting_acceptance: "等你验收",
+  draft: "规划中", talking: "等你回答", awaiting_approval: "等你确认计划", approved: "开发中", awaiting_acceptance: "等你验收",
   delivered: "已交付", aborted: "已终止",
 }
 

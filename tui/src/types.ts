@@ -19,6 +19,7 @@ export interface Item {
   detail?: string
   doing?: string
   started?: number
+  objects?: boolean
 }
 
 export interface LogItem {
@@ -39,12 +40,13 @@ export interface Requirement {
 
 export type Composer =
   | { mode: "new" }
+  | { mode: "talk"; can_start: boolean }
   | { mode: "approve"; task: string | null }
   | { mode: "answer"; decision: string; question: string; options: string[]; can_add_check: boolean; free: boolean }
   | { mode: "accept"; reports: number }
   | { mode: "done"; status: string }
-  | { mode: "working" }
-  | { mode: "idle" }
+  | { mode: "working"; can_start?: boolean }
+  | { mode: "idle"; can_start?: boolean }
 
 export interface State {
   project: { name: string; path: string }

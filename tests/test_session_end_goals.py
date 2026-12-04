@@ -82,27 +82,68 @@ class PlanGoal(GoalCase):
         self.assertEqual(self.s.requirement(rid)["status"], "awaiting_approval")
         self.assertTrue(reached())
 
-    def test_reached_by_the_planner_escalating(self):
+    def test_reached_by_the_planner_asking(self):
+        # Design 5.13: before the plan the planner asks in the conversation; the person is next.
         rid = self.submit()
         reached = self.goal(rid, None, "plan")
-        self.do("planner", "escalate", requirement_id=rid, question="非法参数抛哪种异常？",
-                options=["ValueError", "TypeError"])
+        self.do("planner", "reply", requirement_id=rid, kind="ask", text="非法参数抛哪种异常？")
+        self.assertEqual(self.s.requirement(rid)["status"], "talking")
+        self.assertTrue(reached())
+
+    def test_reached_by_a_question_of_the_systems_on_the_requirement(self):
+        rid = self.submit()
+        reached = self.goal(rid, None, "plan")
+        self.do("system", "escalate", requirement_id=rid, question="git 出了问题", options=["重试"])
         self.assertEqual(self.s.requirement(rid)["status"], "draft")
         self.assertTrue(reached())
 
     def test_answered_question_on_a_draft_is_no_longer_reached(self):
         rid = self.submit()
         reached = self.goal(rid, None, "plan")
-        did = self.do("planner", "escalate", requirement_id=rid, question="非法参数抛哪种异常？",
-                      options=["ValueError", "TypeError"])["decision_id"]
+        did = self.do("system", "escalate", requirement_id=rid, question="git 出了问题", options=["重试"])["decision_id"]
         self.do("human", "answer_decision", decision_id=did, choice=0)
         self.assertFalse(reached(), "a fresh plan session after the answer has work to do again")
 
-    def test_replanned_requirement_is_draft_again(self):
+    def test_a_plan_the_person_did_not_agree_with_is_draft_again(self):
         rid = self.submit()
         self.plan(rid)
-        self.do("human", "replan", requirement_id=rid, note="分页从 0 开始")
+        self.do("human", "say", requirement_id=rid, text="分页从 0 开始")
         self.assertEqual(self.s.requirement(rid)["status"], "draft")
+        self.assertFalse(self.goal(rid, None, "plan")())
+        self.assertFalse(self.goal(rid, None, "converse")())
+
+    def test_a_scan_under_way_goes_on_when_the_person_speaks(self):
+        # Design 5.14: their words wait; the scan's session ends with its report, and only then is it the planner's turn.
+        rid = self.submit(settled=False)
+        self.do("planner", "reply", requirement_id=rid, kind="settled", reading="1-based pages")
+        self.do("system", "begin_scan", requirement_id=rid)
+        scanning, conversing = self.goal(rid, None, "scan"), self.goal(rid, None, "converse")
+        self.do("human", "say", requirement_id=rid, text="每页最多 100 条")
+        self.assertFalse(scanning(), "the person spoke: the scan goes on")
+        self.assertFalse(conversing(), "the planner has not replied to their words")
+        self.do("reviewer", "report_scan", requirement_id=rid, asked="P1", code="pager.py: nothing there yet")
+        self.assertTrue(scanning(), "the report is in")
+        self.assertFalse(conversing())
+
+    def test_a_turn_of_the_conversation_ends_when_the_planner_replied(self):
+        # Design 5.13: one session of purpose `converse` is one turn of the planner's.
+        rid = self.submit(settled=False)
+        reached = self.goal(rid, None, "converse")
+        self.assertFalse(reached())
+        self.do("planner", "reply", requirement_id=rid, kind="ask", text="页码从 0 还是 1 开始？")
+        self.assertTrue(reached(), "it asked: the person is next")
+        self.do("human", "say", requirement_id=rid, text="从 1 开始")
+        self.assertFalse(reached(), "the person answered: the planner's turn again")
+        self.do("planner", "get_requirement", requirement_id=rid)
+        self.do("planner", "reply", requirement_id=rid, kind="settled", reading="1-based pages")
+        self.assertTrue(reached(), "it said the direction is settled: the plan is next")
+        # Design 5.14: the scan comes first. A plan session has nothing to do until it is in, and ends at once.
+        self.assertTrue(self.goal(rid, None, "plan")(), "no scan yet: a plan session cannot plan")
+        scanning = self.goal(rid, None, "scan")
+        self.do("system", "begin_scan", requirement_id=rid)
+        self.assertFalse(scanning(), "the scan is under way")
+        self.do("reviewer", "report_scan", requirement_id=rid, asked="P1", code="pager.py: nothing there yet")
+        self.assertTrue(scanning(), "the report is in")
         self.assertFalse(self.goal(rid, None, "plan")())
 
 
@@ -145,23 +186,23 @@ class ImplementGoal(GoalCase):
     def test_one_disputed_and_one_still_open_is_not_reached(self):
         rid, tid, d1, d2 = self.two_defects_in_rework()
         reached = self.goal(rid, tid, "implement")
-        self.do("implementer", "dispute_defect", task_id=tid, defect_id=d1, reason="this is out of scope")
+        self.note(tid, "implementer", text="this is out of scope", defect_id=d1)
         self.assertEqual({d["id"]: d["status"] for d in self.s.defects(tid)}, {d1: "disputed", d2: "open"})
-        self.assertFalse(reached(), "the open defect is still the implementer's to fix or dispute")
+        self.assertFalse(reached(), "the open defect is still the implementer's to fix or to leave a note about")
 
     def test_every_remaining_defect_disputed_is_reached(self):
         rid, tid, d1, d2 = self.two_defects_in_rework()
         reached = self.goal(rid, tid, "implement")
-        self.do("implementer", "dispute_defect", task_id=tid, defect_id=d1, reason="this is out of scope")
-        self.do("implementer", "dispute_defect", task_id=tid, defect_id=d2, reason="also out of scope")
+        self.note(tid, "implementer", text="this is out of scope", defect_id=d1)
+        self.note(tid, "implementer", text="also out of scope", defect_id=d2)
         self.assertTrue(reached())
 
     def test_one_disputed_and_the_other_fixed_is_reached(self):
         rid, tid, d1, d2 = self.two_defects_in_rework()
         reached = self.goal(rid, tid, "implement")
-        self.do("implementer", "dispute_defect", task_id=tid, defect_id=d1, reason="this is out of scope")
+        self.note(tid, "implementer", text="this is out of scope", defect_id=d1)
         self.do("implementer", "mark_fixed", task_id=tid, defect_id=d2, note="added the check")
-        # submit_change is refused while a defect is disputed: nothing is left for this session
+        # submit_change is refused while a defect has a note the planner has not ruled on: nothing is left here
         with self.assertRaises(RuleError):
             self.do("implementer", "submit_change", task_id=tid, summary="fixed")
         self.assertTrue(reached())
@@ -170,16 +211,21 @@ class ImplementGoal(GoalCase):
         rid, tid, did = self.disputed()
         reached = self.goal(rid, tid, "implement")
         self.assertTrue(reached())
-        self.do("planner", "rule_dispute", task_id=tid, defect_id=did, verdict="uphold", reason="in scope",
-                quote=REQ[:12])
+        self.rule(tid, verdict="refuse", reason="in scope", quote=REQ[:12])
         self.assertFalse(reached(), "an upheld defect is open again: the next implementer has work")
 
-    def test_reached_by_the_implementer_asking_a_person(self):
+    def test_reached_by_a_note_that_waits_for_the_planner_with_nothing_submitted(self):
+        # v0.12 (design 5.12): the implementer cannot go on, so it leaves the note and ends. Before, it asked a
+        # person, which was the goal of any session.
         rid, tid = self.approved()
         self.do("system", "start_work", task_id=tid)
         reached = self.goal(rid, tid, "implement")
-        self.do("implementer", "escalate", task_id=tid, question="页码要不要允许 0？", options=["不允许", "允许"])
+        self.note(tid, "implementer", kind="info", text="I looked around")
+        self.assertFalse(reached(), "telling the planner something is not the end of a session")
+        self.note(tid, "implementer", kind="person", text="页码要不要允许 0？")
         self.assertTrue(reached())
+        self.hold(tid)
+        self.assertTrue(reached(), "the task left in_progress: it waits for the planner")
 
 
 class ReviewGoal(GoalCase):
@@ -215,56 +261,53 @@ class ReviewGoal(GoalCase):
         reached = self.goal(rid, tid, "review")
         self.assertFalse(reached())
         result = self.do("reviewer", "verify_fix", task_id=tid, defect_id=did, passed=False, note="still []")
-        self.assertIn("escalated", result)
-        self.assertEqual(self.s.task(tid)["status"], "escalated")
+        self.assertIn("noted", result)
+        self.assertEqual(self.s.task(tid)["status"], "noted")
         self.assertTrue(reached())
+
+    def test_reached_by_a_note_for_the_planner_even_without_a_verdict(self):
+        rid, tid = self.in_review()
+        reached = self.goal(rid, tid, "review")
+        self.note(tid, "reviewer", text="no check covers an empty list")
+        self.assertTrue(reached(), "the reviewer may end here: the planner rules, then the review goes on")
 
 
 class RulingGoal(GoalCase):
-    def ruling_with_a_dispute(self) -> tuple[str, str, str]:
-        rid, tid = self.ruling_pending()
-        task = self.s.task(tid)
-        self.assertEqual((task["status"], task["ruling"]), ("rework", 1))
-        did = self.open_defects(tid)[0]
-        self.do("implementer", "dispute_defect", task_id=tid, defect_id=did, reason="this is out of scope")
-        return rid, tid, did
+    """The planner's session that rules on a task's notes (v0.12, design 5.12): over once the task has gone on,
+    which it does when every note is ruled; or once the planner has asked the person."""
 
-    def test_dispute_alone_is_reached_once_ruled(self):
+    def test_a_note_about_a_defect_alone_is_reached_once_ruled(self):
         rid, tid, did = self.disputed()
+        self.hold(tid)
         reached = self.goal(rid, tid, "ruling")
         self.assertFalse(reached())
-        self.do("planner", "rule_dispute", task_id=tid, defect_id=did, verdict="dismiss", reason="out of scope",
-                quote=REQ[:12])
+        self.rule(tid, verdict="let_through", reason="out of scope", quote=REQ[:12])
         self.assertTrue(reached())
 
-    def test_round_ruling_alone_is_reached_by_extend_rounds(self):
+    def test_the_round_limit_alone_is_reached_by_letting_its_note_through(self):
         rid, tid = self.ruling_pending()
         reached = self.goal(rid, tid, "ruling")
         self.assertFalse(reached())
-        self.do("planner", "extend_rounds", task_id=tid, reason="the rest can be fixed")
+        self.rule(tid, verdict="let_through", reason="the rest can be fixed")
         self.assertTrue(reached())
 
-    def test_ruling_cleared_but_dispute_left_is_not_reached(self):
-        rid, tid, did = self.ruling_with_a_dispute()
+    def test_more_rounds_alone_do_not_end_it_the_note_still_waits(self):
+        rid, tid = self.ruling_pending()
         reached = self.goal(rid, tid, "ruling")
-        self.assertFalse(reached())
         self.do("planner", "extend_rounds", task_id=tid, reason="the rest can be fixed")
-        self.assertFalse(self.s.task(tid)["ruling"])
-        self.assertTrue(self.s.has_disputes(tid))
-        self.assertFalse(reached(), "the dispute still waits for the planner")
-        self.do("planner", "rule_dispute", task_id=tid, defect_id=did, verdict="dismiss", reason="out of scope",
+        self.do("planner", "dismiss_defect", task_id=tid, defect_id=self.open_defects(tid)[0], reason="beyond",
                 quote=REQ[:12])
-        self.assertTrue(reached())
+        self.assertFalse(reached(), "the task still waits: its note is not ruled")
 
-    def test_dispute_ruled_but_ruling_flag_left_is_not_reached(self):
-        rid, tid, did = self.ruling_with_a_dispute()
+    def test_one_note_ruled_and_another_left_is_not_reached(self):
+        rid, tid = self.approved()
+        self.do("system", "start_work", task_id=tid)
+        first, second = self.note(tid, "implementer", text="one"), self.note(tid, "implementer", kind="person", text="two")
+        self.hold(tid)
         reached = self.goal(rid, tid, "ruling")
-        self.do("planner", "rule_dispute", task_id=tid, defect_id=did, verdict="uphold", reason="in scope",
-                quote=REQ[:12])
-        self.assertFalse(self.s.has_disputes(tid))
-        self.assertTrue(self.s.task(tid)["ruling"])
-        self.assertFalse(reached(), "the rounds still wait for a ruling")
-        self.do("planner", "extend_rounds", task_id=tid, reason="the rest can be fixed")
+        self.do("planner", "rule_note", task_id=tid, note_id=first, verdict="let_through", reason="fine")
+        self.assertFalse(reached(), "the second note still waits for the planner")
+        self.do("planner", "rule_note", task_id=tid, note_id=second, verdict="let_through", reason="fine")
         self.assertTrue(reached())
 
     def test_reached_by_handing_the_round_ruling_to_a_person(self):
@@ -348,7 +391,7 @@ class AnyPurpose(GoalCase):
     def test_a_void_task_reaches_a_session_bound_to_it(self):
         rid = self.submit()
         tid = self.plan(rid)
-        self.do("human", "replan", requirement_id=rid, note="分页从 0 开始")
+        self.do("human", "say", requirement_id=rid, text="分页从 0 开始")
         self.assertEqual(self.s.task(tid)["status"], "void")
         for purpose in ("implement", "review", "ruling"):
             with self.subTest(purpose=purpose):
@@ -490,6 +533,9 @@ class EndToEnd(FlowCase):
 
     def setUp(self):
         super().setUp()
+        # When an implementer goes nowhere twice, the planner gets a note (v0.12). Here it puts the note to the
+        # person at once, so these flows stop after the sessions they are about.
+        os.environ["FH_RULING_MODE"] = "escalate"
         self.bg = os.path.join(self.tmp, "bg")
         os.makedirs(self.bg)
         os.environ["FH_BG_DIR"] = self.bg
@@ -557,6 +603,16 @@ class EndToEnd(FlowCase):
     def sessions(self, purpose: str = "implement") -> list[dict]:
         return [s for s in self.store().sessions("R-1") if s["purpose"] == purpose]
 
+    def assert_went_to_the_planner(self) -> None:
+        """Two sessions that moved nothing: the system's note for the planner, who (in these flows) asks."""
+        store = self.store()
+        (note,) = store.memos("R-1")
+        self.assertEqual((note["author"], note["topic"]), ("system", "stalled"))
+        self.assertIn(f"{MAX_STALLS} sessions in a row", note["text"])
+        d = store.open_decision("R-1")
+        self.assertIsNotNone(d)
+        self.assertEqual((d["role"], d["task_id"]), ("planner", "T-1"))
+
     def assert_nudges(self, session: dict, n: int) -> None:
         error = session["error"] or ""
         for i in range(1, n + 1):
@@ -580,7 +636,7 @@ class WaitsForItsBackgroundJob(EndToEnd):
         self.assertEqual(code, 0, out)
         store = self.store()
         self.assertEqual(store.requirement("R-1")["status"], "delivered")
-        self.assertEqual(self.purposes(), ["plan", "implement", "review", "report"])
+        self.assertEqual(self.purposes(), ["converse", "plan", "implement", "review", "report"])
         impl = self.sessions()[0]
         self.assertEqual((impl["progressed"], impl["ok"]), (1, 1), impl["error"])
         self.assert_nudges(impl, 1)
@@ -616,10 +672,7 @@ class NeverSubmits(EndToEnd):
         for g in groups:
             self.assert_resumed_in_the_same_session(g, nudges)
         self.assertEqual(self.raw_invocations(), [1 + nudges] * MAX_STALLS)
-        d = self.store().open_decision("R-1")
-        self.assertIsNotNone(d)
-        self.assertEqual(d["raised_by"], "system")
-        self.assertIn(f"连续 {MAX_STALLS} 次尝试都没有任何进展", d["question"])
+        self.assert_went_to_the_planner()
 
     def test_default_two_nudges_then_no_progress_and_a_question(self):
         self.run_until_question()
@@ -715,7 +768,7 @@ class StuckNotSlow(EndToEnd):
             self.assertIn("stuck", s["error"])
             self.assertNotIn("timed out", s["error"])
             self.assertNotIn("nudged", s["error"], "a stuck turn is cut off, not nudged")
-        self.assertIn(f"连续 {MAX_STALLS} 次尝试都没有任何进展", self.store().open_decision("R-1")["question"])
+        self.assert_went_to_the_planner()
 
     def test_a_long_silent_step_busy_on_cpu_outlives_stall_and_is_delivered(self):
         self.config("harness.implementer", f"fake:{ME}:trains_for_a_while")
@@ -745,7 +798,7 @@ class Spinning(EndToEnd):
         for s in sessions:
             self.assertEqual((s["ok"], s["progressed"]), (0, 0))
             self.assertIn("spinning", s["error"])
-        self.assertIn(f"连续 {MAX_STALLS} 次尝试都没有任何进展", self.store().open_decision("R-1")["question"])
+        self.assert_went_to_the_planner()
 
     def test_an_agent_that_talks_while_its_code_grows_is_left_alone_and_delivered(self):
         self.config("harness.implementer", f"fake:{ME}:talks_while_it_writes")

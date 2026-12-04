@@ -1,5 +1,5 @@
 // The FreeHands terminal page, built from tui/ by `npm run build`. Do not edit by hand.
-// sources: 595f37f08f265eec1a67dbbfaca7b4b47c4e8186a0f2ed6cf7c047be3e0a5d28
+// sources: 51c2f1302215644efe2a32db7f61e7ef744cf4680c022f5924f9bf97fbde15ce
 // Bundles @earendil-works/pi-tui (MIT, Earendil Inc.), marked (MIT), marked-cjk-friendly (MIT) and
 // get-east-asian-width (MIT, Sindre Sorhus); their licence texts are in freehands/tui/THIRD_PARTY.txt.
 import { performance as performance$1 } from "node:perf_hooks";
@@ -14166,6 +14166,24 @@ function blocksOf(items) {
 				text: i.text || ""
 			});
 			break;
+		case "say":
+			out.push({
+				kind: "you",
+				text: i.text || ""
+			});
+			break;
+		case "start":
+			out.push({
+				kind: "you",
+				text: "别再问了，按现有的信息写计划"
+			});
+			break;
+		case "ask":
+			out.push({
+				kind: "say",
+				markdown: i.text || ""
+			});
+			break;
 		case "approval": {
 			const extra = [
 				...(i.add || []).map((t) => `另外：${t}`),
@@ -14174,7 +14192,7 @@ function blocksOf(items) {
 			];
 			out.push({
 				kind: "you",
-				text: ["开始做", ...extra].join("\n")
+				text: ["确认，开工", ...extra].join("\n")
 			});
 			break;
 		}
@@ -14242,18 +14260,25 @@ function inputOf(state, custom) {
 			placeholder: "说说你要做什么，比如「给导出接口加上按日期筛选」",
 			back: false
 		};
+		case "talk": return {
+			kind: "editor",
+			action: "say",
+			placeholder: "用你自己的话回答，几个问题可以一起答",
+			back: false,
+			start: c.can_start
+		};
 		case "approve":
 			if (custom) return {
 				kind: "editor",
-				action: "replan",
-				placeholder: "说说哪里要改，FreeHands 会重新规划",
+				action: "say",
+				placeholder: "哪里不同意、想补充什么，FreeHands 会按你的话重写计划",
 				back: true
 			};
 			return {
 				kind: "choice",
 				question: "计划可以吗？",
 				items: [{
-					label: "开始做",
+					label: "确认，开工",
 					value: "approve"
 				}, {
 					label: CUSTOM,
@@ -14292,26 +14317,35 @@ function inputOf(state, custom) {
 			tone: "muted",
 			spinner: false
 		};
-		case "working": return {
-			kind: "status",
-			text: working?.doing ? `正在${working.doing}` : "正在准备",
-			tone: "muted",
-			spinner: true,
-			since: working?.started
-		};
-		case "idle":
-			if (state.error) return {
+		case "working":
+		case "idle": {
+			const status = c.mode === "working" ? {
+				kind: "status",
+				text: working?.doing ? `正在${working.doing}` : "正在准备",
+				tone: "muted",
+				spinner: true,
+				since: working?.started
+			} : state.error ? {
 				kind: "status",
 				text: `停下了：${state.error}`,
 				tone: "error",
 				spinner: false
-			};
-			return {
+			} : {
 				kind: "status",
 				text: "等着开始",
 				tone: "muted",
 				spinner: false
 			};
+			if (state.detail?.requirement.status === "draft") return {
+				kind: "editor",
+				action: "say",
+				placeholder: "想补充什么可以直接说，FreeHands 会读到",
+				back: false,
+				start: !!c.can_start,
+				status
+			};
+			return status;
+		}
 	}
 }
 const isCustom = (value) => value === CUSTOM_VALUE;
@@ -14321,6 +14355,10 @@ function statusOf(state) {
 	if (c.mode === "new") return {
 		text: "新需求",
 		tone: "muted"
+	};
+	if (c.mode === "talk") return {
+		text: "等你回答",
+		tone: "warning"
 	};
 	if (c.mode === "approve") return {
 		text: "等你确认计划",
@@ -14348,6 +14386,7 @@ function statusOf(state) {
 }
 const WORDS = {
 	draft: "规划中",
+	talking: "等你回答",
 	awaiting_approval: "等你确认计划",
 	approved: "开发中",
 	awaiting_acceptance: "等你验收",
@@ -14466,6 +14505,7 @@ function logLines(items) {
 // src/app.ts
 const KEYS = {
 	editor: "enter 发送 · ctrl+r 切换需求 · ctrl+o 工作记录 · ctrl+c 退出",
+	start: "enter 发送 · ctrl+s 别再问了，直接写计划 · ctrl+o 工作记录",
 	back: "enter 发送 · esc 回到选项 · ctrl+o 工作记录",
 	choice: "↑↓ 选择 · enter 确定 · ctrl+r 切换需求 · ctrl+o 工作记录",
 	status: "ctrl+n 新需求 · ctrl+r 切换需求 · ctrl+o 工作记录 · ctrl+c 退出（下次打开接着做）",
@@ -14615,6 +14655,10 @@ var App = class {
 		if (input?.kind === "editor") {
 			this.editor.placeholder = input.placeholder;
 			if (was?.kind !== "editor" || was.action !== input.action) this.editor.setText("");
+			if (input.status) {
+				this.showStatus(input.status);
+				this.bottom.addChild(this.status);
+			}
 			this.bottom.addChild(this.editor);
 			focus = this.editor;
 		} else if (input?.kind === "choice") {
@@ -14622,20 +14666,23 @@ var App = class {
 			this.bottom.addChild(this.choice);
 			focus = this.choice;
 		} else if (input?.kind === "status") {
-			this.status.text = input.text;
-			this.status.paint = input.tone === "error" ? this.theme.fg.error : this.theme.fg.text;
-			this.status.spinning = input.spinner;
-			this.status.detail = input.spinner ? elapsed(input.since, Date.now() / 1e3) : "";
+			this.showStatus(input);
 			this.bottom.addChild(this.status);
 		}
 		this.bottom.addChild(this.footer);
 		if (!this.switcher) this.tui.setFocus(focus);
 	}
+	showStatus(status) {
+		this.status.text = status.text;
+		this.status.paint = status.tone === "error" ? this.theme.fg.error : this.theme.fg.text;
+		this.status.spinning = status.spinner;
+		this.status.detail = status.spinner ? elapsed(status.since, Date.now() / 1e3) : "";
+	}
 	renderFooter(state) {
 		const input = this.input;
 		if (Date.now() < this.flashUntil) this.footer.left = this.flashText;
 		else if (this.showLog || !input) this.footer.left = KEYS.log;
-		else if (input.kind === "editor") this.footer.left = input.back ? KEYS.back : KEYS.editor;
+		else if (input.kind === "editor") this.footer.left = input.back ? KEYS.back : input.start ? KEYS.start : KEYS.editor;
 		else this.footer.left = input.kind === "choice" ? KEYS.choice : KEYS.status;
 		const s = statusOf(state);
 		this.footer.right = s.text;
@@ -14643,14 +14690,15 @@ var App = class {
 	}
 	tick() {
 		const input = this.input;
+		const status = input?.kind === "status" ? input : input?.kind === "editor" ? input.status : void 0;
 		if (this.flashUntil && Date.now() >= this.flashUntil) {
 			this.flashUntil = 0;
 			if (this.state) this.renderFooter(this.state);
 			this.tui.requestRender();
 		}
-		if (input?.kind === "status" && input.spinner) {
+		if (status?.spinner) {
 			this.status.tick();
-			const since = elapsed(input.since, Date.now() / 1e3);
+			const since = elapsed(status.since, Date.now() / 1e3);
 			this.status.detail = [since, "需要你的时候会停下来问你"].filter(Boolean).join(" · ");
 			this.tui.requestRender();
 		}
@@ -14668,7 +14716,7 @@ var App = class {
 		this.editor.setText("");
 		try {
 			if (input.action === "submit") await this.gateway.call("submit", { text: raw });
-			else if (input.action === "replan") await this.gateway.call("replan", { note: raw });
+			else if (input.action === "say") await this.gateway.call("say", { text: raw });
 			else if (input.action === "answer") await this.gateway.call("answer", {
 				decision: input.decision,
 				choice: null,
@@ -14727,6 +14775,10 @@ var App = class {
 		}
 		if (matchesKey(data, "ctrl+r")) {
 			this.openSwitcher();
+			return { consume: true };
+		}
+		if (matchesKey(data, "ctrl+s") && this.input?.kind === "editor" && this.input.start) {
+			this.gateway.call("start").catch((error) => this.flash(`没有发出去：${error.message}`, 8e3));
 			return { consume: true };
 		}
 		if (matchesKey(data, "escape") && this.custom) {

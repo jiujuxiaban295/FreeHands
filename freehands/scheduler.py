@@ -14,7 +14,8 @@ thread). Ctrl-C and SIGTERM reach the main thread only: it sets every session's 
 for each to stop its harness, ends them in the store as interrupted, then exits.
 
     exit code 0   every requirement is delivered or aborted
-    exit code 3   something waits for a person (a plan to approve, a question to answer, or a delivery to accept)
+    exit code 3   something waits for a person (their turn in the conversation, a plan to approve, a question to
+                  answer, or a delivery to accept)
     exit code 1   the step fuse blew, or something failed that needs looking at
     exit code 4   another scheduler is already running on this home
     exit code 5   what is left only waits for an account's usage limit to come back (design 8.6);
@@ -35,11 +36,18 @@ import time
 from . import adapters, gitops, prompts
 from .adapters.base import DEFAULT_CHURN_S, DEFAULT_STALL_S, DEFAULT_TIMEOUT_S, Launch, Run, kill_group
 from .adapters.dsh import FORBIDDEN
-from .store import AWAITING, TERMINAL_REQUIREMENT, RuleError, Store, owns
+from .store import AWAITING, SCAN_OVER, TALKING, TERMINAL_REQUIREMENT, RuleError, Store
 
 # A research session's hard limit: the person is waiting for the plan. Three minutes at first (E6); five since
 # M10's real runs (2026-11-30), where two of four researchers were cut off at three, reading, with nothing recorded.
 RESEARCH_TIMEOUT_S = 300
+# The scan before the plan (design 5.14): the person is waiting for the plan here too. The one scan of the spike
+# (E1, a large repository) took 101 seconds; ten minutes leaves room, and a scan cut off is tried once more.
+SCAN_TIMEOUT_S = 600
+SCAN_TRIES = 2  # scan sessions that end without a report before the plan is made without one
+# Files that only tell git what to do. A repository with nothing else at its top has no code to scan: a project
+# `freehands init` just made holds one .gitignore.
+NOT_CODE = (".gitignore", ".gitattributes", ".gitkeep")
 
 SYS = ("scheduler", "system")
 WAITING = 3
@@ -122,8 +130,9 @@ def reviewer_launch(paths: Paths, spec: str, role: str, writable: bool, token: s
 
 
 def overlap(a: list[str], b: list[str]) -> bool:
-    """Do two lists of owned paths claim a common file? Folded for case (a default macOS disk does not tell
-    Config.py from config.py), and a path overlaps everything under it (design 5.2)."""
+    """Do two lists of paths (what two requirements' plans name) share a file? Folded for case (a default macOS
+    disk does not tell Config.py from config.py), and a path overlaps everything under it (design 7.6). The
+    lists are hints since v0.12, so the gate that asks this cannot see a file a plan did not name."""
     for x in a:
         for y in b:
             p, q = x.casefold().rstrip("/"), y.casefold().rstrip("/")
@@ -392,7 +401,8 @@ class Scheduler:
         """Do the one thing the state of `rid` calls for. Returns continue | wait | done | fail.
 
         A git failure in FreeHands' own worktrees, or in merging, becomes a question for a person
-        rather than a crash that would repeat on every run."""
+        rather than a crash that would repeat on every run. Not a conflict between two parts of a plan:
+        that goes to a resolve session (part_conflict)."""
         try:
             try:
                 outcome = self._step(rid, n)
@@ -474,7 +484,7 @@ class Scheduler:
             # Every worktree of the requirement goes; its branches are kept.
             trees = [self.paths.impl(t["id"]) for t in self.store._all(
                 "SELECT id FROM tasks WHERE requirement_id = ? AND status IN ('aborted', 'merged', 'developed', "
-                "'accepted')", rid)]
+                "'accepted', 'void')", rid)]
             trees += [self.paths.review_part(t["id"]) for t in self.store._all(
                 "SELECT id FROM tasks WHERE requirement_id = ? AND review_first = 1", rid)]
             trees += [self.paths.impl(rid), self.paths.review_for(rid)]
@@ -489,11 +499,30 @@ class Scheduler:
         if decision:
             self.show_once(("decision", decision["id"]), lambda: self.show_decision(decision))
             return "wait"
+        if req["status"] == TALKING:  # the planner asked: the person's turn in the conversation (design 5.13)
+            self.show_once(("talk", rid, len(self.store.turns(rid))), lambda: self.show_talk(rid))
+            return "wait"
         if req["status"] == "awaiting_approval":
             self.show_once(("plan", rid, task and task["id"]), lambda: self.show_plan(rid))
             return "wait"
         review = self.paths.review_for(rid)
         if req["status"] == "draft":
+            under_way = self.store.scanning(rid)
+            if under_way:
+                # Design 5.14: a scan that began ends before anything else on the requirement, also when the
+                # person has spoken meanwhile. Their words wait; the planner's turn comes after the scan.
+                return self.step_scan(rid, under_way, waiting=not req["settled"])
+        if req["status"] == "draft" and not req["settled"]:
+            # The conversation before the plan: the planner reads what was said and replies, asking or saying
+            # the direction is settled. One session per round; a later round loads the earlier session.
+            self.room("planner")
+            self.review_at_main(rid)
+            self.start(rid, None, "planner", "converse", review)
+            return "started"
+        if req["status"] == "draft":
+            scan = self.store.scan(rid)
+            if scan is None or scan["status"] not in SCAN_OVER:  # design 5.14: settled, so the code is scanned first
+                return self.step_scan(rid, scan)
             research = self.store.research(rid)
             if research and research["status"] == "researching":  # design 5.11: after the questions, before the plan
                 return self.step_research(rid, research)
@@ -512,16 +541,16 @@ class Scheduler:
                 return "held"
         if status in ("todo", "in_progress", "rework"):
             impl = self.task_tree(tid)
+        if self.hold(task):
+            return "continue"
         if status == "todo":
             self.store.act(*SYS, "start_work", task_id=tid)
         elif status in ("in_progress", "rework") and task["pending_submission"]:
             # The submission still stands (an agent that asked a person since voided it): commit it. Right
             # after its session ended here, or left over from a scheduler that died before it could.
             self.commit(task, recovered=tid not in self.finished)
-        elif status == "rework" and (task["ruling"] or self.store.has_disputes(tid)):
-            self.room("planner")
-            self.review_at_change(rid, tid)
-            self.start(rid, tid, "planner", "ruling", review)
+        elif status == "noted":  # notes wait for the planner's ruling (design 5.12)
+            self.start_ruling(rid, task)
             return "started"
         elif status in ("in_progress", "rework"):
             self.room("implementer")
@@ -584,7 +613,7 @@ class Scheduler:
 
     def remove_trees(self, rid: str) -> None:
         """Best effort, as at delivery: every worktree of the requirement goes, its branches stay."""
-        tasks = self.store._active_tasks(rid)
+        tasks = self.store._all("SELECT * FROM tasks WHERE requirement_id = ?", rid)  # voided parts' too
         trees = [self.paths.impl(t["id"]) for t in tasks]
         trees += [self.paths.review_part(t["id"]) for t in tasks if t["review_first"]]
         trees += [self.paths.impl(rid), self.paths.review_for(rid)]
@@ -660,6 +689,62 @@ class Scheduler:
             self.start(rid, None, "planner", "settle", self.paths.review_for(rid))
         return "started"
 
+    def step_scan(self, rid: str, scan: dict | None, waiting: bool = False) -> str:
+        """The reviewer's scan of the code, between "the direction is settled" and the plan (design 5.14). It
+        cannot hold the plan up for good, and it never sends anybody to the person: a repository with nothing in
+        it is recorded as skipped; a session that ends without a report is tried once more; after that the scan
+        is recorded as failed and the planner plans without it (the person is told so where they read the plan).
+        An interrupted session and one cut short by a usage limit do not count as tries.
+
+        `waiting`: the person has spoken since the scan began. A scan session that runs then is left to end (this
+        is not reached while it runs: one session at a time before the plan). But no session is started for the
+        scan any more, neither a first one nor another try: it was begun for a reading the planner is about to
+        replace, so it is recorded as failed, and the planner reads the person's words next. Its new reading is
+        scanned, since there is no report to keep."""
+        has_code = self.has_code()
+        if scan is None or scan["status"] == "cancelled":
+            begun = self.store.act(*SYS, "begin_scan", requirement_id=rid)
+            self.say(f"  {rid}: the direction is settled; the reviewer scans the code before the plan "
+                     f"(scan #{begun['scan']}, for reading #{begun['reading']})")
+            if has_code:
+                return "continue"
+        if not has_code:
+            self.store.act(*SYS, "skip_scan", requirement_id=rid,
+                           note="the repository holds no files yet: there is no code to read")
+            self.say(f"  {rid}: no scan: the repository holds no files yet; planning goes on")
+            return "continue"
+        if waiting:
+            ran = [x for x in self.store.sessions(rid) if x["purpose"] == "scan" and x["ended"] is not None
+                   and x["started"] >= scan["started"]]
+            how = (f"its session ended without a report ({(ran[-1]['error'] or 'no report handed in').strip()[:200]})"
+                   if ran else "it had not run yet")
+            self.store.act(*SYS, "end_scan", requirement_id=rid,
+                           note=f"the person spoke after this scan began, and {how}: it is not run again for the "
+                                "reading it was begun with")
+            self.say(f"  {rid}: the person spoke, and the scan under way has no report ({'ended without one' if ran else 'not run yet'}); "
+                     "it is not run again for the earlier reading, the planner reads their words next")
+            return "continue"
+        tried = [x for x in self.store.sessions(rid) if x["purpose"] == "scan" and x["ended"] is not None
+                 and x["started"] >= scan["started"] and not x["limited"] and "interrupted" not in (x["error"] or "")]
+        if len(tried) >= SCAN_TRIES:
+            last = tried[-1]
+            why = (last["error"] or "").strip()[:300] or "its session ended without handing in a report"
+            self.store.act(*SYS, "end_scan", requirement_id=rid,
+                           note=f"the reviewer's scan did not come back with a report, {len(tried)} times: {why}")
+            self.say(f"  {rid}: the scan did not come back with a report ({len(tried)} tries); the plan is made "
+                     "without it, and the person is told so with the plan")
+            return "continue"
+        self.room("reviewer")
+        self.review_at_main(rid)
+        self.start(rid, None, "reviewer", "scan", self.paths.review_for(rid))
+        return "started"
+
+    def has_code(self) -> bool:
+        """Is there anything in the main branch for a reviewer to read? Not in a project that was just made: no
+        files at all, or only the ones that tell git what to do."""
+        top = gitops.git(self.paths.repo, "ls-tree", "--name-only", self.main).splitlines()
+        return any(name not in NOT_CODE for name in top)
+
     def step_research(self, rid: str, row: dict) -> str:
         """The researcher, once the planner asked for it (design 5.11). It cannot hold the plan up: a session that
         did not finish (failed, cut off at its time limit) twice, or once without being interrupted, ends the
@@ -698,7 +783,8 @@ class Scheduler:
     def _step_plan(self, rid: str, req: dict, n: int) -> str:
         """One thing the plan calls for, or every session it can start now. The system's own steps come
         first, one per call: start a part whose dependencies are in, commit a submitted part, merge a done
-        part into the requirement branch, create the integration task, commit or merge it. Otherwise every
+        part into the requirement branch (a conflict there goes back to the part, for a resolve session),
+        create the integration task, commit or merge it. Otherwise every
         task that needs an agent and has none gets a session, as far as there is room; a part waiting for
         a person stops only itself and what depends on it."""
         tasks = self.store._active_tasks(rid)
@@ -737,6 +823,8 @@ class Scheduler:
             tid, status = t["id"], t["status"]
             if self.task_busy(rid, tid):
                 continue
+            if self.hold(t):
+                return "continue"
             ready = all(by_id.get(d, self.store.task(d))["status"] == "merged" for d in json.loads(t["depends_on"] or "[]"))
             if status == "todo" and ready and not held:
                 self._scope = None
@@ -748,11 +836,16 @@ class Scheduler:
                 return "continue"
             if status in ("in_progress", "rework") and t["pending_submission"]:
                 self._scope = tid
+                if t["conflict"]:
+                    return self.commit_resolution(rid, t)
                 self.commit(t, recovered=tid not in self.finished, tree=self.part_tree(rid, tid), start=self.branch(rid))
                 return "continue"
             if status == "developed" or (status == "accepted" and t["review_first"]):
                 self._scope = None
-                tip = gitops.merge_into(self.req_tree(rid), self.branch(tid), f"Merge {tid}: {t['title']}")
+                try:
+                    tip = gitops.merge_into(self.req_tree(rid), self.branch(tid), f"Merge {tid}: {t['title']}")
+                except gitops.Conflict:
+                    return self.part_conflict(rid, t)
                 self.store.act(*SYS, "merge", task_id=tid)
                 self.say(f"  merged {tid} into {self.branch(rid)} at {tip[:10]}")
                 for path in (self.paths.impl(tid), self.paths.review_part(tid)):
@@ -770,6 +863,8 @@ class Scheduler:
             return "continue"
         if integ and not self.task_busy(rid, integ["id"]):
             tid, status = integ["id"], integ["status"]
+            if self.hold(integ):
+                return "continue"
             if status in ("in_progress", "rework") and integ["pending_submission"]:
                 self._scope = None
                 if integ["conflict"]:
@@ -809,16 +904,20 @@ class Scheduler:
                         dict(d, options=json.loads(d["options"]))))
                 waits = True
                 continue
-            if status not in ("in_progress", "rework", "in_review"):
+            if status == "noted" and self.store._open_on(rid, tid):
+                # The planner asked the person about this task's notes: it rules once they have answered.
+                d = self.store._open_on(rid, tid)
+                self.show_once(("decision", d["id"]), lambda d=d: self.show_decision(
+                    dict(d, options=json.loads(d["options"]))))
+                waits = True
+                continue
+            if status not in ("in_progress", "rework", "in_review", "noted"):
                 continue
             try:
-                if status == "rework" and (t["ruling"] or self.store.has_disputes(tid)):
+                if status == "noted":  # notes wait for the planner's ruling (design 5.12)
                     if self.running(rid, "planner"):
                         continue  # one ruling at a time: the planner has one worktree (design 7.6)
-                    self.room("planner")
-                    self._scope = None
-                    self.review_at_change(rid, tid)
-                    self.start(rid, tid, "planner", "ruling", self.paths.review_for(rid))
+                    self.start_ruling(rid, t)
                 elif status in ("in_progress", "rework"):
                     self.room("implementer")
                     self._scope = tid if t["kind"] == "dev" else None
@@ -863,7 +962,52 @@ class Scheduler:
                  + ", ".join(f"{t['id']} `{t['status']}`" for t in tasks))
         return "fail"
 
+    def part_conflict(self, rid: str, t: dict) -> str:
+        """Merging a part into the requirement branch conflicted (design 7.3, v0.12): two parts built at once
+        changed the same lines. Nobody is asked. The requirement branch is merged into the part's own worktree
+        instead, where the same conflict shows as markers in the files, and the store sends the part back,
+        marked with the files and the parts on the other side; a resolve session follows. The requirement's
+        worktree stays clean meanwhile, so other parts go on merging into it.
+
+        Safe to repeat: after a crash the part is still `developed`, merging it conflicts again, and the merge
+        already in progress in its worktree is found, not started twice."""
+        tid = t["id"]
+        self._scope = tid  # from here on the git is in the part's own worktree: a failure stops that part only
+        tree = self.part_tree(rid, tid)
+        _, conflicted = gitops.merge_main_into(tree, self.branch(rid), f"Merge {self.branch(rid)} into {self.branch(tid)}")
+        if not conflicted:  # git merged it this way round after all; the part's branch now holds both: merge it
+            return "continue"
+        others = gitops.others_in(tree, conflicted)
+        made = self.store.act(*SYS, "record_conflict", task_id=tid, files=conflicted, conflict_with=others)
+        self.say(f"  merging {tid} into {self.branch(rid)} conflicts in {', '.join(conflicted)}"
+                 + (f" (the other side: {', '.join(made['conflict_with'])})" if made["conflict_with"] else "")
+                 + "; an implementer resolves it in the part's worktree, then it is merged")
+        return "continue"
+
     # --- pieces -------------------------------------------------------------------------------
+
+    def hold(self, t: dict) -> bool:
+        """A session on this task ended and left the planner a note to rule on, with nothing submitted and no
+        verdict: the task stops for the planner, where it is (design 5.12). Asked before anything else is done
+        for the task, and read from the store alone, so a scheduler that died in between loses nothing. A
+        submission still to be committed comes first: its commit stops the task by itself."""
+        if t["status"] not in ("in_progress", "rework", "in_review") or t["pending_submission"] \
+                or not self.store.blocking_notes(t["id"]):
+            return False
+        self.store.act(*SYS, "hold_for_notes", task_id=t["id"])
+        self.say(f"  {t['id']} stops where it is: a note waits for the planner's ruling")
+        return True
+
+    def start_ruling(self, rid: str, t: dict) -> None:
+        """The planner's session that rules on a task's notes. It sees the code as of the task's latest change
+        (or main, before the first one), as its rulings on rounds and disputes always did."""
+        self.room("planner")
+        self._scope = None
+        if self.store.latest_change(t["id"]):
+            self.review_at_change(rid, t["id"])
+        else:
+            self.review_at_main(rid)
+        self.start(rid, t["id"], "planner", "ruling", self.paths.review_for(rid))
 
     def branch(self, tid: str) -> str:
         """A task's branch, or (given a requirement id) the requirement's branch: freehands/<home id>/R-n."""
@@ -952,7 +1096,7 @@ class Scheduler:
         req = self.store.requirement(rid)
         if req["status"] in TERMINAL_REQUIREMENT:
             return "done"
-        if req["status"] in ("awaiting_approval", AWAITING):
+        if req["status"] in (TALKING, "awaiting_approval", AWAITING):
             return "wait"
         if self.planned(rid):  # a question on one part leaves the others work to do
             return "wait" if self.store._open_on(rid, None) else None
@@ -1053,61 +1197,88 @@ class Scheduler:
     def commit(self, task: dict, recovered: bool = False, tree: str | None = None, start: str | None = None) -> None:
         """Commit a submitted change and send it on. Safe to repeat after a crash. Where a branch starts
         decides what its first commit is measured from: main for v0.1's task, the requirement branch for a
-        part (D11: else the parts it depends on vanish from its branch), its last change for the integration."""
-        files = json.loads(task["files"])
+        part (D11: else the parts it depends on vanish from its branch), its last change for the integration.
+
+        Everything the implementer changed is committed, whatever the plan named (v0.12, stage 0): only new
+        caches, logs and big files are left out (gitops.hygiene). The change records what was left out, and
+        what it changed that the plan did not name."""
         impl = tree or self.task_tree(task["id"])
         latest = self.store.latest_change(task["id"])
         base = latest["sha"] if latest else gitops.git(impl, "merge-base", start or self.main, "HEAD")
         sha, ignored = gitops.commit_submission(
-            impl, lambda p: owns(files, p),
+            impl, gitops.hygiene(impl),
             f"{task['id']} round {task['round']}: {task['pending_summary']}", task["pending_submission"], base)
-        self.store.act(*SYS, "record_change", task_id=task["id"], sha=sha, author=self.store.config(
-            "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored)
+        made = self.store.act(*SYS, "record_change", task_id=task["id"], sha=sha, author=self.store.config(
+            "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored,
+            changed=gitops.changed_in(impl, sha))
         note = " (recovered: submitted before a crash, committed now)" if recovered else ""
-        where = "and sent to review" if self.store.task(task["id"])["status"] == "in_review" else "(developed)"
-        self.say(f"  committed {sha[:10]} {where}{note}"
-                 + (f"; not committed, outside the task: {ignored}" if ignored else ""))
+        where = {"in_review": "and sent to review", "noted": "; the planner rules on its notes before it goes on"}.get(
+            made["status"], "(developed)")
+        self.say(f"  committed {sha[:10]} {where}{note}" + self._left_out(ignored, made["unplanned"]))
 
-    def commit_resolution(self, rid: str, integ: dict) -> str:
+    @staticmethod
+    def _left_out(ignored: list[str], unplanned: list[str]) -> str:
+        return ((f"; not committed (caches, logs, big files): {ignored}" if ignored else "")
+                + (f"; changed though the plan did not name them: {unplanned}" if unplanned else ""))
+
+    def commit_resolution(self, rid: str, task: dict) -> str:
         """Commit an implementer's resolution of a merge conflict (design 7.3): a merge commit with both parents.
-        The conflicted files and the requirement's own may carry its edits; everything else stays as git merged it.
-        Markers left in a file mean it is not resolved: a person is asked."""
-        tree = self.req_tree(rid)
-        conflicted = json.loads(integ["conflict"])
-        if not gitops.resolution_pending(tree, integ["pending_submission"]):
+        For the integration task, main was merged into the requirement branch, in the requirement's worktree; for
+        a part (v0.12), the requirement branch into the part, in the part's own. Everything the resolver changed
+        is committed, conflicted or not, but new caches, logs and big files.
+
+        When it cannot be committed, the system leaves the planner a note (v0.12, stage 1; before that it asked
+        the person): the planner refuses with how to resolve it, or lets another session try, or voids the part
+        and plans its work again, or asks the person. Markers left in a file mean it is not resolved; a merge
+        undone behind FreeHands' back is merged again first."""
+        tid, part = task["id"], task["kind"] == "dev"
+        tree = self.part_tree(rid, tid) if part else self.req_tree(rid)
+        theirs = self.branch(rid) if part else self.main  # what was merged in
+        mine = self.branch(tid) if part else self.branch(rid)
+        conflicted = json.loads(task["conflict"])
+        if not gitops.resolution_pending(tree, task["pending_submission"]):
             # The merge was undone or committed behind FreeHands' back (an agent ran git): back to the last recorded
-            # change, merge main again, and ask before another try, so this cannot go round unseen.
-            latest = self.store.latest_change(integ["id"])
+            # change, merge again, and ask before another try, so this cannot go round unseen.
+            latest = self.store.latest_change(tid)
             gitops.git(tree, "reset", "-q", "--hard", latest["sha"])
             gitops.git(tree, "clean", "-q", "-fd")
-            _, again = gitops.merge_main_into(tree, self.main, f"Merge {self.main} into {self.branch(rid)}")
-            if again:
-                self.store.act(*SYS, "record_conflict", task_id=integ["id"], files=again)
-            self.store.act(*SYS, "escalate", requirement_id=rid, task_id=integ["id"], redo=True,
-                           question="处理合并冲突的一方自己动了 git，它的改动已经撤回，重新合并了一次。要再让它处理吗？",
-                           options=["再让它处理一次"], detail="the merge in progress was undone or committed by the session")
+            _, again = gitops.merge_main_into(tree, theirs, f"Merge {theirs} into {mine}")
+            if again and part:
+                self.store.act(*SYS, "record_conflict", task_id=tid, files=again,
+                               conflict_with=gitops.others_in(tree, again))
+            elif again:
+                self.store.act(*SYS, "record_conflict", task_id=tid, files=again)
+            self.store.act(*SYS, "system_note", task_id=tid, topic="conflict", text=(
+                "The session that was to resolve this merge conflict used git itself (it committed, or undid the "
+                "merge). Its work was taken back and the merge made again, so the conflicted files hold their markers "
+                "again. Rule on this note: either way another session resolves the conflict and reads your `reason`; "
+                "or void this part and plan its work again (amend_plan); or ask the person with escalate."))
+            self.say(f"  {tid}: the resolving session used git itself; its work was taken back, and the planner rules")
             return "continue"
         left = gitops.conflict_markers(tree, conflicted)
         if left:
-            self.store.act(*SYS, "escalate", requirement_id=rid, task_id=integ["id"], redo=True,
-                           question="把别的需求的改动合进来时有冲突，自动处理没有处理干净。要怎么办？",
-                           options=["再让它处理一次"],
-                           detail="these files still hold conflict markers: " + ", ".join(left))
+            self.store.act(*SYS, "system_note", task_id=tid, topic="conflict", text=(
+                "A session said it had resolved this merge conflict, but these files still hold conflict markers: "
+                + ", ".join(left) + ". Nothing was committed. Rule on this note: either way another session "
+                "resolves the conflict and reads your `reason` (say how the two sides should be put together); or "
+                "void this part and plan its work again (amend_plan); or ask the person with escalate."))
+            self.say(f"  {tid}: conflict markers are left in {', '.join(left)}; nothing committed, and the planner rules")
             return "continue"
-        files = self.store._task_files(integ)
         sha, ignored = gitops.commit_merge(
-            tree, lambda p: p in conflicted or owns(files, p),
-            f"{integ['id']}: merge {self.main} into {self.branch(rid)}, conflicts resolved: {integ['pending_summary']}",
-            integ["pending_submission"])
-        self.store.act(*SYS, "record_change", task_id=integ["id"], sha=sha, author=self.store.config(
-            "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored)
-        self.say(f"  committed the resolved merge {sha[:10]} and sent it to review"
-                 + (f"; not committed, outside the requirement: {ignored}" if ignored else ""))
+            tree, gitops.hygiene(tree),
+            f"{tid} round {task['round']}: merge {theirs} into {mine}, conflicts resolved: {task['pending_summary']}",
+            task["pending_submission"])
+        made = self.store.act(*SYS, "record_change", task_id=tid, sha=sha, author=self.store.config(
+            "harness.implementer", adapters.DEFAULTS["implementer"]).split(":")[0], ignored=ignored,
+            changed=gitops.changed_in(tree, sha))
+        where = {"in_review": "and sent it to review", "noted": "; the planner rules on its notes before it goes on"}.get(
+            made["status"], "(developed again; it is merged next)")
+        self.say(f"  committed the resolved merge {sha[:10]} {where}" + self._left_out(ignored, made["unplanned"]))
         return "continue"
 
     def goal(self, rid: str, tid: str | None, purpose: str):
         """What a session is for, as a check on the store. A reply is not the end of a session; this is.
-        Asking a person counts everywhere: after that the session has nothing left to do. Only a question
+        A question to a person counts everywhere: after that the session has nothing left to do. Only a question
         on this session's own task, or on the requirement itself, counts: a sibling task asking must not
         end this one (design 7.6). Opens its own connection, in the thread that calls this."""
         store = Store(self.paths.db)  # its own connection: adapters poll it while the harness writes
@@ -1119,9 +1290,18 @@ class Scheduler:
             req = store.requirement(rid)
             if req["status"] in TERMINAL_REQUIREMENT or (tid and store.task(tid)["status"] in ("aborted", "void")):
                 return True  # finished meanwhile (e.g. a person aborted it): nothing left for the session
-            if purpose == "plan":  # planned, or handed over to the researcher (design 5.11)
+            if purpose == "converse":  # it replied: it asked (the person is next), or the direction is settled
+                return req["status"] != "draft" or bool(req["settled"])
+            if purpose == "plan":  # planned (or asked), or handed over to the researcher (design 5.11)
                 research = store.research(rid)
-                return req["status"] != "draft" or bool(research and research["status"] == "researching")
+                if req["status"] != "draft" or bool(research and research["status"] == "researching"):
+                    return True
+                # Or it gave a new reading in this session (the person spoke meanwhile): that reading is scanned
+                # before any plan (design 5.14), so the session has nothing left to do.
+                scan = store.scan(rid)
+                return bool(req["settled"]) and (scan is None or scan["status"] not in SCAN_OVER)
+            if purpose == "scan":  # handed in. Not when the person speaks meanwhile: the scan goes on (design 5.14)
+                return not store._one("SELECT 1 FROM scans WHERE requirement_id = ? AND status = 'scanning'", rid)
             if purpose == "research":
                 research = store.research(rid)
                 return research is None or research["status"] != "researching"
@@ -1134,19 +1314,22 @@ class Scheduler:
                 fb = store.open_feedback(rid)
                 return fb is None or fb["status"] != "open" or store.task(tid)["status"] != "merged"
             task = store.task(tid)
+            if purpose == "ruling":  # every note ruled (the task went on), or the person asked (above)
+                return task["status"] != "noted"
+            # A note that waits for the planner's ruling ends any other session on the task once its turn is
+            # over (design 5.12): the planner is next, whether or not the session submitted or gave a verdict.
+            # Except while a defect is still open beside one the implementer left a note about: that one is
+            # still the implementer's to fix, or to leave a note about (as with disputes before v0.12).
+            waiting = store.blocking_notes(tid)
+            if waiting and (any(not n["defect_id"] for n in waiting) or purpose != "implement"
+                            or not any(d["status"] == "open" for d in store.defects(tid))):
+                return True
             if purpose == "resolve":
                 return bool(task["pending_submission"]) or task["status"] != "rework" or not task["conflict"]
             if purpose == "implement":
-                if task["pending_submission"] or task["status"] not in ("in_progress", "rework"):
-                    return True
-                # Disputed, with nothing else left open: the planner rules next; the session is done.
-                defects = store.defects(tid)
-                return any(d["status"] == "disputed" for d in defects) and \
-                    not any(d["status"] == "open" for d in defects)
+                return bool(task["pending_submission"]) or task["status"] not in ("in_progress", "rework")
             if purpose == "review":
                 return task["status"] != "in_review"
-            if purpose == "ruling":
-                return not task["ruling"] and not store.has_disputes(tid)
             return False
         return reached
 
@@ -1205,6 +1388,7 @@ class Scheduler:
             os.makedirs(tmp, exist_ok=True)
         os.makedirs(self.paths.raw, exist_ok=True)
         raw = os.path.join(self.paths.raw, f"{time.strftime('%Y%m%d-%H%M%S')}-{rid}-{purpose}-{agent}-{token[:8]}.jsonl")
+        resume = self.resume_of(rid, purpose, spec, key)
         settings = dict(timeout=float(self.store.config("timeout", str(DEFAULT_TIMEOUT_S))),
                         stall=float(self.store.config("stall", str(DEFAULT_STALL_S))),
                         churn=float(self.store.config("churn", str(DEFAULT_CHURN_S))),
@@ -1212,6 +1396,8 @@ class Scheduler:
                         effort=self.store.config(f"effort.{role}"))
         if purpose == "research":
             settings["timeout"] = float(self.store.config("research.timeout", str(RESEARCH_TIMEOUT_S)))
+        if purpose == "scan":
+            settings["timeout"] = float(self.store.config("scan.timeout", str(SCAN_TIMEOUT_S)))
 
         def body() -> None:
             """The session's thread. Everything that reads or writes the store here does it on this
@@ -1227,7 +1413,8 @@ class Scheduler:
                 launch = Launch(cwd=cwd, prompt=prompts.BY_PURPOSE[purpose], mcp_env=mcp_env, role=role,
                                 purpose=purpose, writable=writable, raw_path=raw, on_spawn=on_spawn,
                                 progress=self.progress(rid, cwd, writable, tid), goal=self.goal(rid, tid, purpose),
-                                nudge=prompts.CONTINUE, cancel=live.cancel, **settings, **confine)
+                                nudge=prompts.CONTINUE, cancel=live.cancel, resume_session=resume and resume[0],
+                                resume_prompt=resume[1] if resume else "", **settings, **confine)
                 run = adapters.run(spec, launch)
             except Exception as exc:  # the harness would not even start: a failed session, not a crash
                 run = Run(agent, False, error=f"{type(exc).__name__}: {exc}")
@@ -1250,6 +1437,27 @@ class Scheduler:
         live.thread.start()
         return live
 
+    def resume_of(self, rid: str, purpose: str, spec: str, key: str) -> tuple[str, str] | None:
+        """The harness session a planner's session before the plan goes on from, and what it is told there
+        (design 5.13, decision 1). The first round is a new session; a later one loads the session of the round
+        before, so the planner remembers what it read and said. Only when that one ended well and did what it
+        was for, on the same harness and model, and the harness can load a session at all; in every other case,
+        and whenever the load itself fails (the adapter then starts anew), a new session reads the stored
+        conversation. The store is the truth either way. A session that already heard this purpose's
+        instructions gets the short ones. `config resume off` turns loading off."""
+        if purpose not in prompts.AGAIN or spec.split(":")[0] not in adapters.RESUMABLE or \
+                (self.store.config("resume", "on") or "on").strip().lower() in ("off", "false", "no", "0"):
+            return None
+        last = self.store._one("SELECT * FROM sessions WHERE requirement_id = ? AND role = 'planner' AND purpose IN "
+                               f"({','.join('?' * len(prompts.AGAIN))}) AND ended IS NOT NULL ORDER BY n DESC LIMIT 1",
+                               rid, *prompts.AGAIN)
+        if last is None or not last["ok"] or not last["progressed"] or not last["harness_session"] \
+                or last["harness"] != key:
+            return None  # one that failed, or did nothing, is not a session worth going on from
+        heard = self.store._one("SELECT 1 FROM sessions WHERE requirement_id = ? AND harness_session = ? AND "
+                                "purpose = ? AND ended IS NOT NULL", rid, last["harness_session"], purpose)
+        return last["harness_session"], prompts.AGAIN[purpose] if heard else prompts.BY_PURPOSE[purpose]
+
     def finish(self, live: Live, interrupted: bool = False) -> None:
         """End a session in the store, here in the main thread, once its thread is over."""
         run = live.run or Run(live.agent, False, error="the session's thread ended without a report")
@@ -1260,11 +1468,12 @@ class Scheduler:
                                harness_session=run.session, seconds=run.seconds, tokens_in=run.tokens_in,
                                tokens_cached=run.tokens_cached, tokens_out=run.tokens_out, final_text=run.text,
                                error=run.error, limited=run.limited or "", resets_at=run.resets_at,
-                               limit_text=run.limit_text)
+                               limit_text=run.limit_text, resumed=run.resumed)
         if live.tid:
             self.finished.add(live.tid)
         self.runs.append((live.purpose, run))
-        self.say(f"  [{live.rid} {live.purpose}] {run.harness}: {'ok' if run.ok else 'FAILED'} in {run.seconds:.0f}s, "
+        self.say(f"  [{live.rid} {live.purpose}] {run.harness}{' (went on from its earlier session)' if run.resumed else ''}"
+                 f": {'ok' if run.ok else 'FAILED'} in {run.seconds:.0f}s, "
                  f"{run.tokens_in:,} in ({run.tokens_cached:,} cached) / {run.tokens_out:,} out tokens, "
                  f"onto calls: {', '.join(run.onto_calls()) or 'none'}"
                  + ("" if ended["progressed"] or run.limited else f" — no progress ({ended['stalls']} in a row)")
@@ -1292,13 +1501,23 @@ class Scheduler:
         for i, option in enumerate(d["options"]):
             self.say(f"      [{i}] {option}")
         self.say(f"  answer with: freehands answer {d['id']} <choice> [--note TEXT] [--check TEXT]")
+        if d.get("role") == "planner":
+            self.say("  (the choices are words for the planner: it reads your answer and carries it out)")
+
+    def show_talk(self, rid: str) -> None:
+        asked = [t for t in self.store.turns(rid) if t["who"] == "planner"]
+        self.say(f"  WAITING FOR A PERSON — the planner asks about {rid}:")
+        for line in (asked[-1]["text"] if asked else "").splitlines():
+            self.say("    " + line)
+        self.say(f"  answer in your own words: freehands say {rid} TEXT")
+        self.say(f"  or have it plan with what it has: freehands start {rid}")
 
     def show_plan(self, rid: str) -> None:
         self.say(f"  WAITING FOR A PERSON — the plan for {rid} needs approval:")
         for line in plan_lines(self.store, rid):
             self.say("    " + line)
-        self.say(f"  approve with: freehands approve {rid} [--add TEXT [--task T-n]] [--drop CHECK] [--edit CHECK TEXT]")
-        self.say(f"  or send back: freehands replan {rid} --note WHY")
+        self.say(f"  approve with: freehands approve {rid}")
+        self.say(f"  or say what should change, and the planner plans again: freehands say {rid} TEXT")
 
 
 def plan_lines(store: Store, rid: str) -> list[str]:
@@ -1306,18 +1525,24 @@ def plan_lines(store: Store, rid: str) -> list[str]:
     tasks = [t for t in store._active_tasks(rid) if t["kind"] != "integration"]
     if not tasks:
         return ["(no task yet)"]
+    scan = store.scan(rid)
+    if scan and scan["status"] == "failed":  # design 5.14: said to the person where they read the plan
+        lines += ["NOTE: this plan was made without the reviewer's scan of the existing code: the scan did not come "
+                  "back with a report. It rests on the conversation alone.", ""]
     summary = store.requirement(rid).get("summary")
     if summary:
         lines.extend(summary.splitlines())
         lines.append("")
     for task in tasks:
         deps = json.loads(task["depends_on"] or "[]")
-        lines.append(f"{task['id']}: {task['title']}  [files: {', '.join(json.loads(task['files']))}]"
+        files = json.loads(task["files"])  # a hint: what the plan expects the part to change
+        lines.append(f"{task['id']}: {task['title']}" + (f"  [files: {', '.join(files)}]" if files else "")
                      + (f"  [after: {', '.join(deps)}]" if deps else "")
                      + ("  [reviewed before the parts after it start]" if task["review_first"] else ""))
         lines.extend("  " + l for l in task["spec"].splitlines())
         for c in store.checks(task["id"]):
-            lines.append(f"  {c['id']} ({c['source']}): {c['text']}")
+            lines.append(f"  {c['id']} ({c['source']}): {c['text']}"
+                         + (f"  [the person's words: \"{c['quote']}\"]" if c["quote"] else ""))
     return lines
 
 
@@ -1339,6 +1564,27 @@ def report(store: Store, rid: str | None = None) -> list[str]:
             tout = sum(s["tokens_out"] or 0 for s in sessions)
             lines.append(f"  sessions: {len(sessions)} | tokens in {tin:,} ({tcached:,} cached) / out {tout:,} | "
                          f"questions to a person: {len(store.decisions(req['id']))}")
+        turns = store.turns(req["id"])
+        if turns:  # design 5.13: the conversation before the plan
+            lines.append(f"  conversation: the person spoke {sum(t['who'] == 'person' and t['kind'] == 'say' for t in turns)} "
+                         f"time(s), the planner asked {sum(t['who'] == 'planner' for t in turns)} time(s)"
+                         + (", the person said start" if any(t["kind"] == "start" for t in turns) else "")
+                         + f" | planner sessions that went on from an earlier one: {sum(bool(x['resumed']) for x in sessions)}")
+        scans = store.scans(req["id"])
+        if scans:  # design 5.14: the scans of the code before the plan, and what they cost
+            made_for = {x["n"]: x["reading"] for x in scans}
+            kept = sum(1 for r in store.readings(req["id"]) if r["scan"] and made_for.get(r["scan"]) != r["n"])
+            ran = [x for x in sessions if x["purpose"] == "scan"]
+            lines.append(f"  scans of the code before the plan: {len(scans)} (" + ", ".join(
+                f"{sum(x['status'] == k for x in scans)} {k}" for k in ("done", "skipped", "failed", "cancelled", "scanning")
+                if any(x["status"] == k for x in scans)) + f"), kept for a later reading {kept} time(s) | scan sessions: "
+                f"{len(ran)}, {sum(x['seconds'] or 0 for x in ran):.0f}s, {sum(x['tokens_in'] or 0 for x in ran):,} tokens in")
+        notes = [m for m in store.memos(req["id"]) if m["kind"] != "info"]
+        if notes:  # design 5.12: what stopped for the planner, and how it ruled
+            ruled = {v: sum(1 for m in notes if m["verdict"] == v) for v in ("let_through", "refuse")}
+            lines.append(f"  notes for the planner: {len(notes)} ({sum(m['author'] == 'system' for m in notes)} from the "
+                         f"system) | let through {ruled['let_through']}, refused {ruled['refuse']} | changes to the "
+                         f"plan: {len(store.plan_changes(req['id']))}")
     filed = [json.loads(e["detail"]) for e in store.events() if e["action"] == "report_defect" and e["ok"]]
     filed = [d for d in filed if not rid or d.get("requirement") == rid]
     if filed:  # design 5.4: what this share does decides whether the "known limits" gate comes back

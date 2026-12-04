@@ -15,8 +15,10 @@ stray print, or a harness started by the scheduler, cannot break the protocol.
 Methods:
     select   {rid}                    show this requirement (null: a new one)
     submit   {text}                   a new requirement; it becomes the one shown
-    approve  {}                       start the work on the plan shown
-    replan   {note}                   send the plan back, saying why
+    say      {text}                   the person's turn in the conversation before the plan is approved; said
+                                      while a plan waits, it voids that plan and the planner writes a new one
+    start    {}                       "stop asking, plan with what you have" (design 5.13)
+    approve  {}                       approve the plan as it is shown
     answer   {decision, choice, note} answer a question; choice null: the person's own words in `note`
     reply    {text}                   the person's words on a delivery; the planner judges them
     log      {on}                     include the work log in the state, or stop
@@ -115,8 +117,10 @@ class Gateway:
             raise RuleError("no requirement is shown")
         if method == "approve":
             return store.act(*HUMAN, "approve_plan", requirement_id=rid)
-        if method == "replan":
-            return store.act(*HUMAN, "replan", requirement_id=rid, note=_text(p, "note"))
+        if method == "say":
+            return store.act(*HUMAN, "say", requirement_id=rid, text=_text(p, "text"))
+        if method == "start":
+            return store.act(*HUMAN, "start", requirement_id=rid)
         if method == "reply":
             return store.act(*HUMAN, "reply_delivery", requirement_id=rid, text=_text(p, "text"))
         raise RuleError(f"unknown method {method}")

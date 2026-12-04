@@ -22,12 +22,13 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
-from freehands import limits, prompts  # noqa: E402
+from freehands import adapters, limits, prompts  # noqa: E402
 from freehands.adapters import base, codex  # noqa: E402
 from freehands.adapters.base import Launch, Run, mark_limit, usage_limit  # noqa: E402
 from freehands.store import (ABORT_OPTION, CONTINUE_OPTION, MAX_STALLS, PAUSE_FIRST_S, PAUSE_MAX_S,  # noqa: E402
@@ -176,7 +177,37 @@ class CodexSandbox(unittest.TestCase):
         args = codex._base(self.launch(model="gpt-6.1-terra", effort="medium"))
         self.assertEqual(args[args.index("-m") + 1], "gpt-6.1-terra")
         self.assertIn('model_reasoning_effort="medium"', args)
-        self.assertNotIn("-m", codex._base(self.launch()))  # nothing pinned: Codex's own configuration
+
+    def test_with_nothing_pinned_the_model_and_effort_are_freehands_own_defaults(self):
+        # The person's Codex configuration is not read (below), so their default model would be lost: one is
+        # always passed.
+        args = codex._base(self.launch())
+        self.assertEqual(args[args.index("-m") + 1], codex.DEFAULT_MODEL)
+        self.assertIn(f'model_reasoning_effort="{codex.DEFAULT_EFFORT}"', args)
+        self.assertEqual((adapters.MODELS["reviewer"]["codex"], adapters.EFFORTS["reviewer"]["codex"]),
+                         (codex.DEFAULT_MODEL, codex.DEFAULT_EFFORT), "what a new home pins is the same")
+
+    def test_codex_starts_without_the_persons_own_configuration_and_so_does_a_resumed_session(self):
+        # v0.12, decision 17 (2026-12-03): no memories, plugins, connected apps, hooks or rules of the person's
+        # own in a FreeHands session. The login is kept: nothing here touches CODEX_HOME.
+        wanted = ["--ignore-user-config", "--ignore-rules", "features.memories=false", "features.plugins=false",
+                  "features.chronicle=false", "features.hooks=false", "features.apps=false"]
+        for launch in (self.launch(), self.launch(tmp_dir="/home/fh/tmp/abcd1234"),
+                       Launch(cwd="/w", prompt="p", mcp_env={}, role="implementer", purpose="implement", writable=True)):
+            with mock.patch.object(codex, "headless") as headless:
+                codex.run(launch)
+            (_, harness, first, resume, _), _ = headless.call_args
+            resumed = resume("thread-1", "go on")
+            for args in (first, resumed):
+                for flag in wanted:
+                    self.assertIn(flag, args)
+                for feature in wanted[2:]:
+                    self.assertEqual(args[args.index(feature) - 1], "-c")
+                self.assertLess(args.index("--ignore-user-config"), args.index("-C"), "an option of `codex exec`")
+                self.assertTrue(any(a.startswith("mcp_servers.onto.command=") for a in args),
+                                "FreeHands' own MCP server is still passed on top")
+            self.assertEqual(resumed[-3:], ["resume", "thread-1", "go on"])
+            self.assertNotIn("CODEX_HOME", launch.env or {})
 
     def test_without_a_temp_directory_it_stays_read_only(self):
         self.assertEqual(codex.sandbox(self.launch()), ["-s", "read-only"])
@@ -515,7 +546,7 @@ class Pauses(StoreCase):
         self.expire()
         ended = self.plain_session(rid, tid)
         self.assertEqual(ended["stalls"], MAX_STALLS)  # the limited one between them neither counted nor broke it
-        self.assertIn("escalated", ended)
+        self.assertIn("noted", ended)  # the planner hears of it (v0.12); before, the person was asked
 
     def test_a_limited_review_that_filed_defects_is_passed_over(self):
         rid, tid = self.in_review()
@@ -585,7 +616,7 @@ class Pauses(StoreCase):
         self.limited_session(rid, tid, kind="balance", text="insufficient balance")
         self.assertEqual(len(self.s.open_account_decisions()), 1)  # one per harness at a time
         # The task can still stop for its own question while the account question is open.
-        self.do("reviewer", "escalate", task_id=tid, question="要继续吗？", options=["继续", "换个做法"])
+        self.do("system", "escalate", task_id=tid, question="git 出了问题", options=["重试"])
         self.assertEqual(self.s.task(tid)["status"], "escalated")
 
     def test_a_planner_can_plan_while_an_account_question_is_open(self):
@@ -615,7 +646,7 @@ class Pauses(StoreCase):
     def test_an_abort_by_another_question_closes_it_too(self):
         rid, tid = self.in_review()
         self.limited_session(rid, tid, kind="balance")
-        self.do("reviewer", "escalate", task_id=tid, question="要继续吗？", options=["继续", "换个做法"])
+        self.do("system", "escalate", task_id=tid, question="git 出了问题", options=["重试"])
         self.choose(rid, "abort")
         self.assertEqual(self.s.open_account_decisions(), [])
         self.assertIsNone(self.s.pause(self.H))

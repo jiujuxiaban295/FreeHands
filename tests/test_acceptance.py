@@ -94,9 +94,9 @@ def implementer(agent) -> str:
     task = view["task"]
     if agent.purpose == "resolve":
         mode = os.environ.get("FH_RESOLVE", "resolve")
-        if mode == "giveup":
-            agent.call("escalate", question="两边的改动没法同时保留，要保留哪一边？", options=["保留主分支的", "保留这一边的"])
-            return "asked"
+        if mode == "giveup":  # it never asks the person (v0.12): it leaves the planner a note and submits nothing
+            agent.call("leave_note", kind="person", text="两边的改动没法同时保留，要保留哪一边？")
+            return "left a note"
         if mode == "resolve":
             for f in view["merge_conflict"]["files"]:
                 kept = [line for line in agent.read(f).splitlines(keepends=True)
@@ -406,18 +406,31 @@ class PersonDefects(Flow):
         tid = self.integ()["id"]
         did = s.defects(tid)[0]["id"]
         s.db.execute("UPDATE defects SET status = 'open' WHERE id = ?", (did,))
-        s.db.execute("UPDATE tasks SET status = 'rework', ruling = 1 WHERE id = ?", (tid,))
+        s.db.execute("UPDATE memos SET status = 'ruled', settled = 1 WHERE task_id = ?", (tid,))
+        s.db.execute("UPDATE tasks SET status = 'rework', resume_status = NULL WHERE id = ?", (tid,))
         return s, tid, did
 
-    def test_the_implementer_cannot_dispute_them(self):
+    def test_the_implementer_may_say_it_cannot_be_done_but_no_agent_lets_it_go(self):
+        # v0.12 (design 5.12): before, the implementer could not dispute such a defect at all and had to ask the
+        # person itself. Now it leaves the planner a note; the planner may uphold the defect, and cannot close
+        # it by quoting what the person said in the send-back, or before it: only what they say later.
         s, tid, did = self.reopened()
-        with self.assertRaisesRegex(RuleError, "cannot be disputed"):
-            s.act("dsh", "implementer", "dispute_defect", task_id=tid, defect_id=did, reason="out of scope")
+        note = s.act("dsh", "implementer", "leave_note", task_id=tid, kind="ruling", text="cannot be done",
+                     defect_id=did)["note_id"]
+        s.act("scheduler", "system", "hold_for_notes", task_id=tid)
+        for quote in (NOTE[:8], s.requirement("R-1")["text"][:8]):
+            with self.assertRaisesRegex(RuleError, "comes from the person's own words"):
+                s.act("agy", "planner", "rule_note", task_id=tid, note_id=note, verdict="let_through", reason="beyond",
+                      quote=quote)
+        s.act("agy", "planner", "rule_note", task_id=tid, note_id=note, verdict="refuse", reason="they asked for it")
+        self.assertEqual(s.defects(tid)[0]["status"], "open")
 
     def test_a_ruling_cannot_dismiss_them(self):
         s, tid, did = self.reopened()
-        with self.assertRaisesRegex(RuleError, "only the person can let it go"):
+        s.db.execute("UPDATE tasks SET status = 'noted', resume_status = 'rework' WHERE id = ?", (tid,))
+        with self.assertRaisesRegex(RuleError, "comes from the person's own words"):
             s.act("agy", "planner", "dismiss_defect", task_id=tid, defect_id=did, reason="beyond", quote=NOTE[:8])
+        self.assertEqual(s.defects(tid)[0]["status"], "open")
 
 
 class Rules(Flow):
@@ -451,13 +464,18 @@ class Rules(Flow):
                 {"check_id": "person", "file": "app.py", "summary": "wrong", "quote": NOTE[:8], **d}])
         with self.assertRaisesRegex(RuleError, "copied exactly"):
             file(quote="意思差不多的话")
-        with self.assertRaisesRegex(RuleError, "not a file of this requirement"):
-            file(file="other.py")
-        with self.assertRaisesRegex(RuleError, "cannot write checks"):
+        with self.assertRaisesRegex(RuleError, "name the file"):
+            file(file=" ")
+        with self.assertRaisesRegex(RuleError, "C-99 is not an acceptance check"):
             file(check_id="C-99")
         with self.assertRaisesRegex(RuleError, "task that reviews the whole"):
             s.act("agy", "planner", "file_feedback", task_id=scenarios_task(s), defects=[])
-        file()
+        # v0.12, stage 0: a file the plan did not name is taken as it is, with no `add_file` (it was refused with
+        # "not a file of this requirement" before), and nothing is added to the plan's files for it
+        made = file(file="other.py")
+        self.assertEqual(made["files_added"], [])
+        self.assertEqual([d["file"] for d in s.defects(tid)], ["other.py"])
+        self.assertNotIn("other.py", s.act("scheduler", "system", "get_task", task_id=tid)["task"]["files"])
         with self.assertRaisesRegex(RuleError, "no words from the person"):
             file()
 
@@ -529,13 +547,20 @@ class Conflict(Flow):
         self.ok("accept", "R-2")
         self.run_to(0)
 
-    def test_markers_left_ask_a_person_and_answering_starts_a_new_resolver(self):
-        os.environ["FH_RESOLVE"] = "markers"
+    def test_markers_left_go_to_the_planner_and_after_its_ruling_a_new_resolver_starts(self):
+        # v0.12 (design 5.12, 7.3): the system's note, not its question. Here the planner puts it to the person
+        # (FH_RULING_MODE), and rules once they have answered; tests/test_v012_notes.py has it rule by itself.
+        os.environ.update(FH_RESOLVE="markers", FH_RULING_MODE="escalate")
         self.two_at_once()
         second = self.conflicted()
-        d = self.store().open_decision(second)
+        s = self.store()
+        (note,) = s.memos(second)
+        self.assertEqual((note["author"], note["topic"]), ("system", "conflict"))
+        self.assertIn("still hold conflict markers", note["text"])
+        d = s.open_decision(second)
         self.assertIsNotNone(d)
-        self.assertIn("没有处理干净", d["question"])
+        self.assertEqual((d["role"], d["task_id"]), ("planner", s.integration(second)["id"]))
+        self.assertEqual(s.integration(second)["status"], "noted")
         os.environ["FH_RESOLVE"] = "resolve"
         self.ok("answer", d["id"], "0")
         self.run_to(3)
@@ -543,13 +568,18 @@ class Conflict(Flow):
         self.assertEqual(self.store().requirement(second)["status"], AWAITING)
         self.assertNotIn("<<<<<<<", self.main_file("shared.py"))
 
-    def test_a_resolver_that_gives_up_asks_a_person(self):
-        os.environ["FH_RESOLVE"] = "giveup"
+    def test_a_resolver_that_gives_up_leaves_the_planner_a_note_and_only_the_planner_asks(self):
+        os.environ.update(FH_RESOLVE="giveup", FH_RULING_MODE="escalate")
         self.two_at_once()
         second = self.conflicted()
-        d = self.store().open_decision(second)
+        s = self.store()
+        (note,) = s.memos(second)
+        self.assertEqual((note["author"], note["kind"]), ("implementer", "person"))
+        self.assertIn("没法同时保留", note["text"])
+        d = s.open_decision(second)
         self.assertIsNotNone(d)
-        self.assertIn("没法同时保留", d["question"])
+        self.assertEqual(d["role"], "planner")
+        self.assertEqual([e["role"] for e in self.events("escalate")], ["planner"])
 
     def test_gate_on_makes_the_second_wait_and_nothing_conflicts(self):
         self.ok("config", "gate", "on")

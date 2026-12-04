@@ -96,6 +96,7 @@ class Run:
     limited: str | None = None  # the account's usage limit was hit: "timed" (comes back) or "balance" (a person must act)
     resets_at: float | None = None  # when a timed limit says it comes back, if it says
     limit_text: str = ""  # the harness's own words about the limit
+    resumed: bool = False  # the session went on from an earlier one it loaded (`Launch.resume_session`)
 
     def onto_calls(self) -> list[str]:
         return [f"{name}{'' if ok else '✗'}" for name, ok in self.tools]
@@ -105,6 +106,7 @@ class Run:
         self.ok = part.ok
         self.text = part.text or self.text
         self.session = part.session or self.session
+        self.resumed = self.resumed or part.resumed
         self.tokens_in += part.tokens_in
         self.tokens_cached += part.tokens_cached
         self.tokens_out += part.tokens_out
@@ -138,6 +140,12 @@ class Launch:
     stall: float = DEFAULT_STALL_S  # no sign of life for this long = stuck; 0 = never judged stuck
     progress: Callable[[], str] | None = None  # a value that changes when the work moves; None = not watched
     churn: float = DEFAULT_CHURN_S  # this much talk with no progress = spinning; 0 = never judged spinning
+    # v0.12, stage 3 (design 5.13): go on from an earlier, ended session of the same harness, by the id the
+    # harness gave it then. Where the harness can load it, the agent remembers that session and is sent
+    # `resume_prompt`; where it cannot (no such session, an error, a harness that has no way to), a new session
+    # starts with `prompt`, as if nothing had been asked. `Run.resumed` says which happened.
+    resume_session: str | None = None
+    resume_prompt: str = ""
     tmp_dir: str | None = None  # a read-only session's own temp directory, the one place it may write (TMPDIR)
     model: str | None = None  # the model to run, in the harness's own naming; None = the harness's default
     effort: str | None = None  # reasoning effort, for a harness that takes it apart from the model (Codex)

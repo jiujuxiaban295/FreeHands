@@ -8,6 +8,9 @@ Whatever the session started is killed at the end, setsid'd or re-parented proce
 The fake agent (AGENT below) follows a plan, a JSON file:
     {"new": [actions run while answering session/new],
      "turns": [[actions for the 1st session/prompt], [actions for the 2nd], ...]}
+Two more keys, for going on from an earlier session (design 5.13): "hello" is merged into the answer to
+`initialize` (the agent's capabilities), and "load" says how `session/load` is answered: {"ok": true or false,
+"replay": [texts replayed as message chunks], "replay_calls": [titles replayed as finished tool calls]}.
 Actions: ["chunk", text], ["end"] (answers the prompt with end_turn; later actions in the same
 turn run after it, as an agent going on by itself), ["sleep", s], ["goal"] (writes the flag),
 ["job", s, name] (a background job that sleeps s, then writes its end time to <dir>/<name>),
@@ -99,8 +102,21 @@ while True:
     msg = read()
     m = msg.get("method")
     if m == "initialize":
-        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1}})
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, **(plan.get("hello") or {})}})
+    elif m == "session/load":
+        note("loads.jsonl", json.dumps(msg["params"]))
+        load = plan.get("load") or {}
+        for text in load.get("replay") or []:  # an agent replays the loaded session's turns as updates
+            update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+        for title in load.get("replay_calls") or []:
+            update({"sessionUpdate": "tool_call", "toolCallId": "old-" + title, "title": title})
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "old-" + title, "status": "completed"})
+        if load.get("ok", True):
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": {}})
+        else:
+            send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32002, "message": "session not found"}})
     elif m == "session/new":
+        note("news.jsonl", json.dumps(msg["params"]))
         act_new = plan.get("new") or []
         for a in act_new:
             if a[0] == "spawn": spawn(a[1], a[2])
@@ -121,7 +137,9 @@ def running(pid: int) -> bool:
     return bool(out) and not out.startswith("Z")
 
 
-class AcpSessionEnd(unittest.TestCase):
+class AcpCase(unittest.TestCase):
+    """A scripted ACP agent in a directory of its own, and acp.run driven against it."""
+
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="fh-acp-end-")
         self.agent = os.path.join(self.dir, "agent.py")
@@ -180,7 +198,8 @@ class AcpSessionEnd(unittest.TestCase):
             time.sleep(0.1)
         self.assertEqual([p for p in pids if running(p)], [], "every process the session started is dead")
 
-    # tests
+
+class AcpSessionEnd(AcpCase):
 
     def test_background_job_is_waited_for_then_one_continue_nudge_follows(self):
         run, _ = self.run_plan({"turns": [
@@ -408,6 +427,68 @@ class AcpSessionEnd(unittest.TestCase):
             signal.signal(signal.SIGTERM, old)
         self.assertEqual(len(self.prompts()), 1)
         self.assert_all_dead()
+
+
+class AcpLoad(AcpCase):
+    """Design 5.13, decision 1: a later round of the planner's goes on from the session of the round before
+    (`Launch.resume_session`, ACP `session/load`); when that cannot be loaded, a new session starts instead."""
+
+    TURN = {"turns": [[["chunk", "settled"], ["goal"], ["end"]]]}
+
+    def loads(self) -> list[dict]:
+        return [json.loads(line) for line in self.lines("loads.jsonl")]
+
+    def test_it_loads_the_earlier_session_and_says_only_that_it_is_its_turn_again(self):
+        run, _ = self.run_plan({**self.TURN, "load": {"ok": True}}, prompt="the full instructions",
+                               resume_session="earlier-1", resume_prompt="your turn again",
+                               mcp_env={"FREEHANDS_TOKEN": "the-new-token"})
+        self.assertTrue(run.ok, run.error)
+        self.assertTrue(run.resumed)
+        self.assertEqual(run.session, "earlier-1", "the same harness session goes on")
+        self.assertEqual([p["text"] for p in self.prompts()], ["your turn again"])
+        self.assertEqual(self.lines("news.jsonl"), [], "no new session was started")
+        (load,) = self.loads()
+        self.assertEqual((load["sessionId"], load["cwd"]), ("earlier-1", os.path.abspath(self.dir)))
+        # The MCP server is handed over again: it carries this session's token, the earlier one's was revoked.
+        (server,) = load["mcpServers"]
+        self.assertEqual(server["name"], "onto")
+        self.assertIn({"name": "FREEHANDS_TOKEN", "value": "the-new-token"}, server["env"])
+
+    def test_what_the_agent_replays_of_the_earlier_turns_is_not_this_sessions(self):
+        run, _ = self.run_plan({**self.TURN, "load": {"ok": True, "replay": ["an old question"],
+                                                      "replay_calls": ["mcp_onto_get_requirement", "mcp_onto_reply"]}},
+                               resume_session="earlier-1", resume_prompt="your turn again")
+        self.assertTrue(run.resumed)
+        self.assertEqual(run.text, "settled")
+        self.assertEqual(run.tools, [])
+
+    def test_a_session_that_cannot_be_loaded_falls_back_to_a_new_one_with_the_full_instructions(self):
+        run, _ = self.run_plan({**self.TURN, "load": {"ok": False}}, prompt="the full instructions",
+                               resume_session="gone-1", resume_prompt="your turn again")
+        self.assertTrue(run.ok, run.error)
+        self.assertFalse(run.resumed)
+        self.assertEqual(run.session, "s1", "a new harness session")
+        self.assertEqual([p["text"] for p in self.prompts()], ["the full instructions"])
+        self.assertEqual(len(self.lines("news.jsonl")), 1)
+        self.assertIn("could not load the earlier session", run.error)
+        self.assertIn("session not found", run.error)
+
+    def test_an_agent_that_says_it_cannot_load_is_not_asked_to(self):
+        run, _ = self.run_plan({**self.TURN, "hello": {"agentCapabilities": {"loadSession": False}}},
+                               prompt="the full instructions", resume_session="earlier-1",
+                               resume_prompt="your turn again")
+        self.assertTrue(run.ok, run.error)
+        self.assertFalse(run.resumed)
+        self.assertEqual(self.loads(), [])
+        self.assertEqual([p["text"] for p in self.prompts()], ["the full instructions"])
+        self.assertIn("cannot load an earlier session", run.error)
+
+    def test_without_an_earlier_session_nothing_is_loaded(self):
+        run, _ = self.run_plan(self.TURN, prompt="the full instructions")
+        self.assertTrue(run.ok, run.error)
+        self.assertFalse(run.resumed)
+        self.assertEqual(self.loads(), [])
+        self.assertEqual(run.error, "")
 
 
 if __name__ == "__main__":

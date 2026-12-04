@@ -23,11 +23,25 @@ describe("the input box", () => {
     expect(inputOf({ ...base, selected: null, detail: null }, false)).toMatchObject({ kind: "editor", action: "submit" })
   })
 
-  it("offers the plan as choices, the last one the person's own words", () => {
+  it("offers the plan as choices, the last one the person's own words, which go back into the conversation", () => {
     const input = inputOf(st({ mode: "approve", task: "T-1" }), false)
     expect(input).toMatchObject({ kind: "choice", question: "计划可以吗？" })
-    expect(input.kind === "choice" && input.items.map((i) => i.label)).toEqual(["开始做", CUSTOM])
-    expect(inputOf(st({ mode: "approve", task: "T-1" }), true)).toMatchObject({ kind: "editor", action: "replan", back: true })
+    expect(input.kind === "choice" && input.items.map((i) => i.label)).toEqual(["确认，开工", CUSTOM])
+    expect(inputOf(st({ mode: "approve", task: "T-1" }), true)).toMatchObject({ kind: "editor", action: "say", back: true })
+  })
+
+  it("is an editor when the planner asks, with ctrl+s to stop the questions while that is open", () => {
+    expect(inputOf(st({ mode: "talk", can_start: true }), false)).toMatchObject({ kind: "editor", action: "say", start: true })
+    expect(inputOf(st({ mode: "talk", can_start: false }), false)).toMatchObject({ kind: "editor", start: false })
+    expect(statusOf(st({ mode: "talk", can_start: true }))).toEqual({ text: "等你回答", tone: "warning" })
+  })
+
+  it("stays open before the plan, under the line that says what FreeHands is doing", () => {
+    const items = [{ id: "live1", kind: "working", who: "freehands", ts: 1, doing: "看现有的代码", started: 100 }]
+    const draft = { ...st({ mode: "working", can_start: true }, items), detail: { ...base.detail!, items, requirement: { ...base.detail!.requirement, status: "draft" } } }
+    expect(inputOf(draft, false)).toMatchObject({
+      kind: "editor", action: "say", start: true, status: { kind: "status", text: "正在看现有的代码", spinner: true },
+    })
   })
 
   it("adds the custom answer only where the question takes one", () => {
@@ -58,8 +72,11 @@ describe("the conversation", () => {
       { id: "3", kind: "answer", who: "human", ts: 3, choice: null, text: "我自己的回答" },
       { id: "4", kind: "report", who: "freehands", ts: 4, text: "好了" },
       { id: "5", kind: "working", who: "freehands", ts: 5, doing: "写代码" },
+      { id: "6", kind: "ask", who: "freehands", ts: 6, text: "给谁用？" },
+      { id: "7", kind: "say", who: "human", ts: 7, text: "运营" },
+      { id: "8", kind: "start", who: "human", ts: 8 },
     ])
-    expect(blocks.map((b) => b.kind)).toEqual(["you", "say", "line", "you", "line", "say"])
+    expect(blocks.map((b) => b.kind)).toEqual(["you", "say", "line", "you", "line", "say", "say", "you", "you"])
     expect(blocks[3]).toEqual({ kind: "you", text: "我自己的回答" })
   })
 
